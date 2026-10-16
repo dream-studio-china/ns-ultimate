@@ -8,6 +8,8 @@ Administrators manage counters under `/api/v1/manage/counters`. Store staff mana
 
 Authenticated customers can list enabled counters for an active store at `/api/v1/app/stores/{storeUuid}/counters`. Store staff can list, bind, and unbind order counters under `/api/v1/store/{scopeId}/order-counters`; the app order-counter endpoint only returns bindings for the authenticated customer's own order. Administrators can inspect bindings at `/api/v1/manage/order-counters`.
 
+The public `GET /api/v1/public/counters/{id}` bootstrap endpoint accepts a counter ID or UUID and returns only the enabled counter plus its active Store's UUID/code/name. It lets a scanned-table H5 resolve the Store UUID needed by Store-specific WeChat OAuth before a customer token exists. Customers with a JWT can read up to 100 active table orders, including other diners' submitted item snapshots, from `GET /api/v1/app/counters/{counterUuid}/orders`. The response marks whether each order belongs to the caller; only draft, pending, and confirmed orders are included. Each customer's unsubmitted browser cart remains private and is not synchronized by this API.
+
 Run `php bin/console app:counter:seed-authorization` after migrations to register the store-scoped permissions and the `store_counter_manager` system role. Assign that role to store memberships through the existing Authorization workflow.
 
 The `/api/v1` routes are the canonical API used by Admin. The earlier unprefixed Counter routes remain available for compatibility, with the same authorization requirements.

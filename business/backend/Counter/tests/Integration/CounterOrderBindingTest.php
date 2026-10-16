@@ -9,6 +9,7 @@ use App\Identity\Entity\User;
 use App\Identity\Security\TokenManager;
 use App\Store\Entity\Store;
 use App\Trade\Entity\Order;
+use App\Trade\Entity\OrderItem;
 use App\Trade\Entity\OrderStoreLifecycle;
 use App\Authorization\Entity\Permission;
 use App\Authorization\Entity\Role;
@@ -55,6 +56,8 @@ final class CounterOrderBindingTest extends KernelTestCase
         self::assertInstanceOf(Route::class, $routes->get('app-store-counters-list'));
         self::assertInstanceOf(Route::class, $routes->get('manage-order-counters-list'));
         self::assertInstanceOf(Route::class, $routes->get('app-order-counters-list'));
+        self::assertInstanceOf(Route::class, $routes->get('api-v1-public-counters-bootstrap'));
+        self::assertInstanceOf(Route::class, $routes->get('api-v1-app-counter-shared-orders-list'));
         self::assertContains(Counter::class, $entityNames);
         self::assertContains(OrderCounter::class, $entityNames);
         foreach ([
@@ -64,10 +67,84 @@ final class CounterOrderBindingTest extends KernelTestCase
             'store-order-counters-list' => '/store/{scopeId}/order-counters',
             'app-store-counters-list' => '/app/stores/{storeUuid}/counters',
             'app-order-counters-list' => '/app/orders/{orderUuid}/counters',
+            'api-v1-public-counters-bootstrap' => '/api/v1/public/counters/{id}',
+            'api-v1-app-counter-shared-orders-list' => '/api/v1/app/counters/{counterUuid}/orders',
         ] as $name => $path) {
             self::assertSame($path, $routes->get($name)?->getPath());
-            self::assertSame('/api/v1'.$path, $routes->get('api-v1-'.$name)?->getPath());
+            if (!str_starts_with($name, 'api-v1-')) {
+                self::assertSame('/api/v1'.$path, $routes->get('api-v1-'.$name)?->getPath());
+            }
         }
+    }
+
+    public function testPublicCounterBootstrapAndSharedOrdersExposeTableScopedOrderContent(): void
+    {
+        $entityManager = self::getContainer()->get(EntityManagerInterface::class);
+        $store = new Store('shared-order-test', 'Shared order test');
+        $counter = (new Counter())
+            ->setStoreUuid($store->getUuid())
+            ->setCode('T01')
+            ->setName('Table 1');
+        $users = [
+            (new User())->setEmail('diner-one@example.test')->setUsername('diner-one')->setRoles(['ROLE_USER']),
+            (new User())->setEmail('diner-two@example.test')->setUsername('diner-two')->setRoles(['ROLE_USER']),
+        ];
+        $orders = [];
+        foreach ($users as $index => $user) {
+            $order = (new Order())
+                ->setUser($user)
+                ->setStatus(Order::STATUS_PENDING)
+                ->setTotalAmount(($index + 1) * 1250)
+                ->setMetadata(['guests' => $index + 1]);
+            $order->addItem((new OrderItem())
+                ->setSpecificationUuid(UUID::v4())
+                ->setSpecificationTitle('Beef cut '.($index + 1))
+                ->setQuantity($index + 1)
+                ->setUnitPrice(1250)
+                ->setPrice(($index + 1) * 1250)
+                ->setSpecSnapshot(['name' => 'Beef cut '.($index + 1)])
+                ->setProductSnapshot(['name' => 'Beef '.($index + 1)]));
+            $orders[] = $order;
+            $entityManager->persist($user);
+            $entityManager->persist($order);
+        }
+        foreach ($orders as $order) {
+            $entityManager->persist((new OrderCounter())
+                ->setTradeOrderUuid($order->getUuid())
+                ->setCounter($counter)
+                ->setStoreUuid($store->getUuid()));
+        }
+        $entityManager->persist($store);
+        $entityManager->persist($counter);
+        $entityManager->flush();
+
+        $bootstrapRequest = Request::create('/api/v1/public/counters/'.$counter->getId(), 'GET');
+        $bootstrapResponse = self::$kernel->handle($bootstrapRequest);
+        self::assertSame(200, $bootstrapResponse->getStatusCode(), $bootstrapResponse->getContent());
+        $bootstrap = json_decode($bootstrapResponse->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame($counter->getUuid(), $bootstrap['data']['counter']['uuid']);
+        self::assertSame($store->getUuid(), $bootstrap['data']['store']['uuid']);
+        self::$kernel->terminate($bootstrapRequest, $bootstrapResponse);
+
+        $token = self::getContainer()->get(TokenManager::class)->createAccessToken($users[0]);
+        $ordersRequest = Request::create('/api/v1/app/counters/'.$counter->getUuid().'/orders', 'GET', [], [], [], [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$token,
+        ]);
+        $ordersResponse = self::$kernel->handle($ordersRequest);
+        self::assertSame(200, $ordersResponse->getStatusCode(), $ordersResponse->getContent());
+        $payload = json_decode($ordersResponse->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(0, $payload['code']);
+        self::assertCount(2, $payload['data']);
+        self::assertCount(1, $payload['data'][0]['items']);
+        self::assertEqualsCanonicalizing([true, false], array_column($payload['data'], 'isMine'));
+        $specificationTitles = [];
+        foreach ($payload['data'] as $orderPayload) {
+            foreach ($orderPayload['items'] as $itemPayload) {
+                $specificationTitles[] = $itemPayload['specificationTitle'];
+            }
+        }
+        self::assertEqualsCanonicalizing(['Beef cut 1', 'Beef cut 2'], $specificationTitles);
+        self::$kernel->terminate($ordersRequest, $ordersResponse);
     }
 
     public function testCounterMetadataLabelsAreTranslatedForSupportedLocales(): void
