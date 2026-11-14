@@ -3,7 +3,10 @@ import { t } from '@/i18n'
 import Layout from '@/layout'
 import coreRoutes from '../../core/crud-admin/src/configs/routes'
 import OrderRefundRecords from './config/components/OrderRefundRecords.vue'
+import StoreMembers from './config/components/StoreMembers.vue'
 
+const storeRoute = coreRoutes.find(route => route.name === 'StoreManage')
+if (!storeRoute) throw new Error('The admin core must expose the StoreManage route.')
 const orderRoute = coreRoutes.find(route => route.name === 'OrderManage')
 if (!orderRoute) throw new Error('The admin core must expose the OrderManage route.')
 const promotionRoute = coreRoutes.find(route => route.name === 'PromotionManage')
@@ -105,6 +108,17 @@ export default {
     }
   ],
   replace: [{
+    ...storeRoute,
+    children: [
+      ...storeRoute.children,
+      {
+        path: '/store/members',
+        name: 'StoreMembers',
+        component: StoreMembers,
+        meta: { title: t('Store members'), icon: 'el-icon-user-solid' }
+      }
+    ]
+  }, {
     ...orderRoute,
     children: [
       ...orderRoute.children,
