@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from 'antd-mobile'
-import { ArrowDown, ArrowUp, ArrowUpDown, Ban, ChevronDown, CookingPot, Layers3, Pencil, Plus, RotateCcw, Tag, Trash2 } from 'lucide-react'
+import { Archive, ArrowDown, ArrowUp, ArrowUpDown, Ban, ChevronDown, CookingPot, Layers3, Pencil, Plus, RotateCcw, Tag, Trash2 } from 'lucide-react'
 import { useI18n } from '../../shared/i18n'
 import { can, type StoreAccess, StoreApi, type LiveProduct, type LiveCategory, type LiveSpecification } from '../adapters/live'
 import { parseAmount } from '../domain'
@@ -163,6 +163,7 @@ function ProductPrices({ api, access, product }: { api: StoreApi; access: StoreA
 function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t } = useI18n()
   const [category, setCategory] = useState('')
+  const [showUnlisted, setShowUnlisted] = useState(false)
   const loadProducts = useCallback(() => api.allProducts(), [api])
   const loadCategories = useCallback(() => api.allCategories(), [api])
   const list = usePage(loadProducts, can(access, 'product', 'read'))
@@ -197,7 +198,7 @@ function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
     group.products.push(product)
     grouped.set(key, group)
   }
-  for (const group of grouped.values()) group.products.sort((left, right) => left.sortOrder - right.sortOrder)
+  for (const group of grouped.values()) group.products.sort((left, right) => productListingRank(left) - productListingRank(right) || left.sortOrder - right.sortOrder)
   const categoryGroups = [...grouped.values()].sort((left, right) => left.sort - right.sort || left.name.localeCompare(right.name))
   const firstCategory = categoryGroups[0] ? categoryGroups[0].uuid ?? 'uncategorized' : ''
   const selectedCategory = category || firstCategory
@@ -205,7 +206,10 @@ function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
     if (!category && firstCategory) setCategory(firstCategory)
   }, [category, firstCategory])
   if (!can(access, 'product', 'read')) return <AccessNotice />
-  const visibleGroups = selectedCategory === 'all' ? categoryGroups : categoryGroups.filter((group) => (group.uuid ?? 'uncategorized') === selectedCategory)
+  const unlistedProducts = list.items.filter((product) => product.status === 'inactive')
+  const visibleGroups = showUnlisted
+    ? categoryGroups.map((group) => ({ ...group, products: group.products.filter((product) => product.status === 'inactive') })).filter((group) => group.products.length > 0)
+    : selectedCategory === 'all' ? categoryGroups : categoryGroups.filter((group) => (group.uuid ?? 'uncategorized') === selectedCategory)
   const visible = visibleGroups.flatMap((group) => group.products)
   const soldoutProducts = list.items.filter((product) => product.isSoldout && product.extensionEditable)
   const updateRecommendation = async (product: LiveProduct, recommendationLevel: number) => {
@@ -282,14 +286,15 @@ function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
   return <>
     {sortError && <p className="workspace-sort-status error" role="alert">{t(sortError)}</p>}
     {sorting && <p className="workspace-sort-status" role="status">{t('sortingRecords')}</p>}
-    <div className="workspace-toolbar catalog-toolbar"><Button className="catalog-restore-button" aria-label={t('restoreAll')} disabled={restoringAll || availabilityBusy.size > 0 || recommendationBusy.size > 0 || sorting || !soldoutProducts.length} aria-busy={restoringAll} onClick={() => void restoreAll()}><RotateCcw size={15} className={restoringAll ? 'is-spinning' : ''} />{t('restoreAll')}</Button>{can(access, 'product', 'create') && <Button className="workspace-primary" color="primary" disabled={restoringAll} onClick={() => setEditing(null)}><Plus size={17} />{t('addProduct')}</Button>}</div>
-    {categoryGroups.length > 0 && <div className="workspace-filters catalog-category-filters" aria-label={t('diningCategoryFilter')}><button className={selectedCategory === 'all' ? 'active' : ''} aria-pressed={selectedCategory === 'all'} onClick={() => setCategory('all')}>{t('all')}</button>{categoryGroups.map((group) => <button key={group.uuid ?? 'uncategorized'} className={selectedCategory === (group.uuid ?? 'uncategorized') ? 'active' : ''} aria-pressed={selectedCategory === (group.uuid ?? 'uncategorized')} onClick={() => setCategory(group.uuid ?? 'uncategorized')}>{group.name}</button>)}</div>}
+    <div className="workspace-toolbar catalog-toolbar"><Button className={`catalog-unlisted-filter ${showUnlisted ? 'is-active' : ''}`} aria-label={`${t('listingInactive')} ${unlistedProducts.length}`} aria-pressed={showUnlisted} disabled={!unlistedProducts.length && !showUnlisted} onClick={() => setShowUnlisted((current) => !current)}><Archive size={15} />{t('listingInactive')}<span className="catalog-unlisted-count">{unlistedProducts.length}</span></Button><Button className="catalog-restore-button" aria-label={t('restoreAll')} disabled={restoringAll || availabilityBusy.size > 0 || recommendationBusy.size > 0 || sorting || !soldoutProducts.length} aria-busy={restoringAll} onClick={() => void restoreAll()}><RotateCcw size={15} className={restoringAll ? 'is-spinning' : ''} />{t('restoreAll')}</Button>{can(access, 'product', 'create') && <Button className="workspace-primary" color="primary" disabled={restoringAll} onClick={() => setEditing(null)}><Plus size={17} />{t('addProduct')}</Button>}</div>
+    {categoryGroups.length > 0 && !showUnlisted && <div className="workspace-filters catalog-category-filters" aria-label={t('diningCategoryFilter')}><button className={selectedCategory === 'all' ? 'active' : ''} aria-pressed={selectedCategory === 'all'} onClick={() => setCategory('all')}>{t('all')}</button>{categoryGroups.map((group) => <button key={group.uuid ?? 'uncategorized'} className={selectedCategory === (group.uuid ?? 'uncategorized') ? 'active' : ''} aria-pressed={selectedCategory === (group.uuid ?? 'uncategorized')} onClick={() => setCategory(group.uuid ?? 'uncategorized')}>{group.name}</button>)}</div>}
     {availabilityError && <div className="workspace-error" role="alert"><p>{t(availabilityError)}</p></div>}
     {recommendationError && <div className="workspace-error" role="alert"><p>{t(recommendationError)}</p></div>}
-    <ListFeedback state={{ ...list, items: visible }} empty={selectedCategory && selectedCategory !== 'all' ? 'noSearchResults' : 'firstProduct'} hint={selectedCategory && selectedCategory !== 'all' ? 'adjustSearch' : 'firstProductHint'} icon={CookingPot} />
+    <ListFeedback state={{ ...list, items: visible }} empty={showUnlisted || selectedCategory && selectedCategory !== 'all' ? 'noSearchResults' : 'firstProduct'} hint={showUnlisted || selectedCategory && selectedCategory !== 'all' ? 'adjustSearch' : 'firstProductHint'} icon={CookingPot} />
     <div className="catalog-category-sections">{visibleGroups.map((group) => <section className="catalog-category-section" key={group.uuid ?? 'uncategorized'}>
       <div className="catalog-category-heading"><h2>{group.name}</h2><span>{group.products.length}</span></div>
-      <div className="catalog-product-grid">{group.products.map((product, index) => <article className="catalog-product-card" key={product.uuid}>
+      <div className="catalog-product-grid">{group.products.map((product, index) => <article className={`catalog-product-card ${product.status === 'inactive' ? 'is-unlisted' : ''}`} key={product.uuid}>
+        {product.status === 'inactive' && <div className="catalog-product-listing-state"><span className="catalog-unlisted-stamp" role="status">{t('listingInactive')}</span></div>}
         <div className="catalog-product-top"><ProductVisual product={product} /><div className="catalog-product-info"><div className="catalog-product-statuses"><StatusPill tone={product.isSoldout ? 'negative' : 'positive'}>{t(product.isSoldout ? 'soldOut' : 'onSale')}</StatusPill><span className={`catalog-label-print-flag ${product.settings.kitchenPrinterEnable ? 'is-enabled' : 'is-disabled'}`} aria-label={`${t('labelPrint')}: ${t(product.settings.kitchenPrinterEnable ? 'labelPrintEnabled' : 'labelPrintDisabled')}`}>{t(product.settings.kitchenPrinterEnable ? 'labelPrintEnabled' : 'labelPrintDisabled')}</span><span className={`catalog-print-flag ${product.settings.kitchenTicketDisabled ? 'is-disabled' : 'is-enabled'}`} aria-label={`${t('kitchenTicketSkip')}: ${t(product.settings.kitchenTicketDisabled ? 'kitchenTicketSkipped' : 'kitchenTicketPrinted')}`}>{t(product.settings.kitchenTicketDisabled ? 'kitchenTicketSkipped' : 'kitchenTicketPrinted')}</span></div><h2>{product.name}</h2><RecommendationThumbs value={product.recommendationLevel} disabled={recommendationBusy.has(product.uuid) || availabilityBusy.has(product.uuid) || sorting || restoringAll} onChange={canUpdateProducts && product.extensionEditable ? (value) => void updateRecommendation(product, value) : undefined} className="catalog-product-recommendation" /><ProductPrices api={api} access={access} product={product} />{product.metadata?.subtitle && <p>{product.metadata.subtitle}</p>}</div></div>
         {(canUpdateProducts || product.extensionEditable || can(access, 'specification', 'read')) ? <div className="catalog-product-actions">{canUpdateProducts && <div className="catalog-sort-actions" role="group" aria-label={`${t('sortOrder')} ${product.name}`}><button type="button" className="workspace-icon" aria-label={`${t('moveUp')} ${product.name}`} disabled={sorting || restoringAll || recommendationBusy.size > 0 || index === 0 || group.products.some((item) => !item.extensionEditable)} onClick={() => void reorderProducts(group.products, index, -1)}><ArrowUp size={16} /></button><button type="button" className="workspace-icon" aria-label={`${t('moveDown')} ${product.name}`} disabled={sorting || restoringAll || recommendationBusy.size > 0 || index === group.products.length - 1 || group.products.some((item) => !item.extensionEditable)} onClick={() => void reorderProducts(group.products, index, 1)}><ArrowDown size={16} /></button></div>}{canUpdateProducts && <Button disabled={sorting || restoringAll || recommendationBusy.has(product.uuid)} onClick={() => setEditing(product)}><Pencil size={14} />{t('edit')}</Button>}{can(access, 'specification', 'read') && <Button disabled={sorting || restoringAll || recommendationBusy.has(product.uuid)} onClick={() => setSpecs(product)}><Layers3 size={14} />{t('specManagement')}</Button>}{product.extensionEditable && <Button className={`catalog-availability-action ${product.isSoldout ? 'is-restore' : ''}`} disabled={sorting || restoringAll || availabilityBusy.has(product.uuid) || recommendationBusy.has(product.uuid)} aria-busy={availabilityBusy.has(product.uuid)} onClick={() => void toggleAvailability(product)}>{product.isSoldout ? <RotateCcw size={14} /> : <Ban size={14} />}{t(product.isSoldout ? 'restoreSoldOutAction' : 'soldOutAction')}</Button>}</div> : null}
         <RecordIdentity id={product.uuid} />
@@ -300,6 +305,11 @@ function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
     {specs && <Sheet open title={`${specs.name} · ${t('specifications')}`} onClose={() => setSpecs(null)}><SpecificationList key={specs.uuid} api={api} access={access} product={specs} /></Sheet>}
   </>
 }
+
+function productListingRank(product: LiveProduct): number {
+  return product.status === 'inactive' ? 1 : 0
+}
+
 function CategoryList({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t } = useI18n()
   const [query, setQuery] = useState('')

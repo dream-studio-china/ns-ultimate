@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CounterSessionView } from '../../src/staff/adapters/live'
-import { hasUnsettledDiningOrders, isOccupiedDiningTable, unsettledDiningOrders } from '../../src/staff/dining-table-state'
+import { cancellableDiningOrders, hasUnsettledDiningOrders, isOccupiedDiningTable, unsettledDiningOrders } from '../../src/staff/dining-table-state'
 
 const id = '00000000-0000-4000-8000-000000000001'
 const version = 'a'.repeat(64)
@@ -39,5 +39,37 @@ describe('dining table occupancy', () => {
     const value = table(['draft'])
     expect(unsettledDiningOrders(value)).toEqual([])
     expect(isOccupiedDiningTable(value)).toBe(false)
+  })
+
+  it('only exposes the latest confirmed order and ignores pending or merged batches', () => {
+    const value = table(['pending', 'confirmed', 'merged', 'confirmed'])
+    if (!value.ordersVisible) throw new Error('Expected visible orders')
+    expect(value.orders.every((order) => order.canCancel === false)).toBe(true)
+    expect(cancellableDiningOrders(value).map((order) => order.uuid)).toEqual([value.orders[3]!.uuid])
+  })
+
+  it('does not expose an older confirmed batch when the current batch already has payment', () => {
+    const value = table(['confirmed', 'confirmed'])
+    if (!value.ordersVisible) throw new Error('Expected visible orders')
+    value.orders[1]!.paymentStatus = 'paid'
+    expect(cancellableDiningOrders(value)).toEqual([])
+  })
+
+  it('does not use invoice linkage alone to block cancellation', () => {
+    const value = table(['confirmed'])
+    if (!value.ordersVisible) throw new Error('Expected visible orders')
+    value.orders[0]!.hasInvoice = true
+    value.orders[0]!.paymentStatus = 'failed'
+    value.orders[0]!.cancelBlockedReason = 'payment_started'
+    expect(cancellableDiningOrders(value).map((order) => order.uuid)).toEqual([value.orders[0]!.uuid])
+  })
+
+  it('lets payment close resolve an in-progress invoice before final cancellation checks', () => {
+    const value = table(['confirmed'])
+    if (!value.ordersVisible) throw new Error('Expected visible orders')
+    value.orders[0]!.hasInvoice = true
+    value.orders[0]!.paymentStatus = 'paying'
+    value.orders[0]!.cancelBlockedReason = 'payment_started'
+    expect(cancellableDiningOrders(value).map((order) => order.uuid)).toEqual([value.orders[0]!.uuid])
   })
 })

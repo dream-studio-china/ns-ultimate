@@ -8,10 +8,12 @@ import { can, type CounterSessionView, type StoreAccess, StoreApi, type LiveCoun
 import { OrderAmountSummary } from './OrderAmountSummary'
 import { ApiError } from '../adapters/api-client'
 import { minorUnitsToInput, paidOrderCanRefund, paymentStatusMessage, refundReasonBytes, refundResultKind, validateRefundAmount } from '../order-refund'
+import { CancellationInvoiceError, releaseInvoiceBeforeCancellation } from '../order-cancellation'
 import { OrderRefundDetails } from './OrderRefundDetails'
 import { DEFAULT_TRADE_ORDER_STATUSES, filterTradeOrders } from './order-filters'
 import { counterQrFileNames, customerOrderingUrl } from '../table-qr'
-import { AccessNotice, EditorAdvanced, EditorSection, EditorSheet, EditorToggle, ListFeedback, MutationForm, Notice, PageControls, StatusPill, useCommand, usePage, LiveSheet as Sheet } from './ui'
+import { diningOrderCanCancel } from '../dining-table-state'
+import { AccessNotice, EditorAdvanced, EditorSection, EditorSheet, EditorToggle, ListFeedback, Notice, PageControls, StatusPill, useCommand, usePage, LiveSheet as Sheet } from './ui'
 import { LiveDining } from './dining'
 import { canManuallyPrintOrderStatus, ManualPrintSheet } from './ManualPrintSheet'
 
@@ -126,7 +128,6 @@ interface CounterTradeOrder {
   order: SessionOrder
   counter: CounterSessionView['counter']
   currency: string
-  version: string
 }
 
 export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess }) {
@@ -145,7 +146,7 @@ export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess
       if (!table.ordersVisible) continue
       for (const order of table.orders) {
         if (hiddenOrderStatuses.has(order.status)) continue
-        orders.set(order.uuid, { order, counter: table.counter, currency: table.currency, version: table.version })
+        orders.set(order.uuid, { order, counter: table.counter, currency: table.currency })
       }
     }
     const items = [...orders.values()].sort((left, right) => right.order.createdAt.localeCompare(left.order.createdAt) || right.order.uuid.localeCompare(left.order.uuid))
@@ -156,7 +157,7 @@ export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess
   const [refunding, setRefunding] = useState<CounterTradeOrder | null>(null)
   const [cancelling, setCancelling] = useState<CounterTradeOrder | null>(null)
   const [printing, setPrinting] = useState<CounterTradeOrder | null>(null)
-  const counterCodes = [...new Set(list.items.map(({ counter }) => counter.code).filter(Boolean))].sort((left, right) => left.localeCompare(right))
+  const counterOptions = [...new Map(list.items.filter(({ counter }) => counter.code).map(({ counter }) => [counter.code, counter])).values()].sort((left, right) => left.name.localeCompare(right.name))
   const allStatusesSelected = selectableOrderStatuses.every(([value]) => statuses.has(value))
   const visible = filterTradeOrders(list.items, { statuses, tableCode, date, timeZone: access.store.timezone })
   const toggleStatus = (value: string) => setStatuses((current) => {
@@ -178,7 +179,7 @@ export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess
     {!canReadOrders ? <AccessNotice /> : <>
       <section className="trade-order-filters" aria-label={t('orderFilters')}>
         <div className="trade-order-filter-grid">
-          <label className="field"><span>{t('tableNumber')}</span><select aria-label={t('tableNumber')} value={tableCode} onChange={(event) => setTableCode(event.target.value)}><option value="">{t('allTables')}</option>{counterCodes.map((code) => <option key={code} value={code}>{code}</option>)}</select></label>
+          <label className="field"><span>{t('tableNumber')}</span><select aria-label={t('tableNumber')} value={tableCode} onChange={(event) => setTableCode(event.target.value)}><option value="">{t('allTables')}</option>{counterOptions.map((counter) => <option key={counter.code} value={counter.code}>{counter.name}</option>)}</select></label>
           <label className="field"><span>{t('tradeOrderDate')}</span><input aria-label={t('tradeOrderDate')} type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
         </div>
         <div className="trade-order-statuses" role="group" aria-label={t('orderStatus')}>
@@ -194,9 +195,9 @@ export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess
         const refundable = paidOrderCanRefund(order)
         const paymentLabel = paymentStatusMessage(order.paymentStatus)
         const confirmed = order.status === 'confirmed'
-        return <article key={order.uuid}><div className="order-card-heading"><span><ReceiptText size={19} />{t('tableNumber')} {counter.code}</span><StatusPill muted={order.status !== 'pending' && order.status !== 'confirmed'}>{statusLabels[order.status] ? t(statusLabels[order.status]) : order.status}</StatusPill></div>
+        return <article key={order.uuid}><div className="order-card-heading"><span className="order-card-reference" title={order.uuid}><ReceiptText size={14} /><small>{t('orderNo')}</small><strong>#{order.uuid.slice(0, 8).toUpperCase()}</strong></span><StatusPill muted={order.status !== 'pending' && order.status !== 'confirmed'}>{statusLabels[order.status] ? t(statusLabels[order.status]) : order.status}</StatusPill></div>
           {paymentLabel && <p>{t('diningPaymentState')} · {t(paymentLabel)}</p>}
-          <div className="order-card-body"><div><h2 title={order.uuid}>#{order.uuid.slice(0, 8).toUpperCase()}</h2><p><Clock3 size={12} /><time dateTime={order.createdAt}>{formatDate(order.createdAt, locale)}</time></p></div><strong>{formatOrderAmount(order, currency, locale)}</strong></div><div className="order-card-footer"><span>{t('diningMode')} · {order.diningModeName ?? t('diningModeNotRecorded')}</span><div className="order-card-actions">{canPrintOrders && canManuallyPrintOrderStatus(order.status) && <Button className="order-card-print" onClick={() => setPrinting(item)}><Printer size={14} />{t('manualPrintAction')}</Button>}{confirmed && <Button color="danger" fill="outline" disabled={!canCancelOrders} aria-label={canCancelOrders ? t('cancelOrder') : t('cancelOrderPermissionRequired')} onClick={() => setCancelling(item)}><XCircle size={14} />{t('cancelOrder')}</Button>}{refundable && <Button disabled={!canRefundOrders} aria-label={canRefundOrders ? t('refund') : t('refundPermissionRequired')} onClick={() => openRefund(item)}><RotateCcw size={14} />{t('refund')}</Button>}<Button onClick={() => setSelected(item)}>{t('view')}<ChevronDown size={14} /></Button></div></div></article>
+          <div className="order-card-body"><div className="order-card-table"><span>{t('tableNumber')}</span><h2>{counter.name}</h2><p><Clock3 size={12} /><time dateTime={order.createdAt}>{formatDate(order.createdAt, locale)}</time></p></div><strong className="order-card-amount">{formatOrderAmount(order, currency, locale)}</strong></div><div className="order-card-footer"><span>{t('diningMode')} · {order.diningModeName ?? t('diningModeNotRecorded')}</span><div className="order-card-actions">{canPrintOrders && canManuallyPrintOrderStatus(order.status) && <Button className="order-card-print" onClick={() => setPrinting(item)}><Printer size={14} />{t('manualPrintAction')}</Button>}{confirmed && <Button color="danger" fill="outline" disabled={!canCancelOrders} aria-label={canCancelOrders ? t('cancelOrder') : t('cancelOrderPermissionRequired')} onClick={() => setCancelling(item)}><XCircle size={14} />{t('cancelOrder')}</Button>}{refundable && <Button disabled={!canRefundOrders} aria-label={canRefundOrders ? t('refund') : t('refundPermissionRequired')} onClick={() => openRefund(item)}><RotateCcw size={14} />{t('refund')}</Button>}<Button onClick={() => setSelected(item)}>{t('view')}<ChevronDown size={14} /></Button></div></div></article>
       })}</div>
       <PageControls state={list} />
     </>}
@@ -215,7 +216,7 @@ function OrderDetail({ order, counter, currency, canCancel, cancelAllowed, onCan
   const { t, locale } = useI18n()
   return <div className="workspace-order-detail">
     <div className="order-detail-hero"><span><ReceiptText size={28} strokeWidth={1.3} /></span><p>{t('amount')}</p><strong>{formatOrderAmount(order, currency, locale)}</strong><StatusPill>{statusLabels[order.status] ? t(statusLabels[order.status]) : order.status}</StatusPill><small>{order.status}</small></div>
-    <dl className="order-detail-meta"><dt>{t('tableNumber')}</dt><dd>{counter.name} · {counter.code}</dd><dt>{t('orderNo')}</dt><dd>{order.uuid}</dd><dt>{t('createdAt')}</dt><dd>{formatDate(order.createdAt, locale)}</dd><dt>{t('diningMode')}</dt><dd>{order.diningModeName ?? t('diningModeNotRecorded')}</dd><dt>{t('diningPaymentState')}</dt><dd>{order.paymentStatus ?? t('diningNoPayment')}</dd></dl>
+    <dl className="order-detail-meta"><dt>{t('orderNo')}</dt><dd>{order.uuid}</dd><dt>{t('tableNumber')}</dt><dd>{counter.name}</dd><dt>{t('createdAt')}</dt><dd>{formatDate(order.createdAt, locale)}</dd><dt>{t('diningMode')}</dt><dd>{order.diningModeName ?? t('diningModeNotRecorded')}</dd><dt>{t('diningPaymentState')}</dt><dd>{order.paymentStatus ?? t('diningNoPayment')}</dd></dl>
     <h3>{t('orderItems')}</h3><div className="order-snapshot-items">{order.items.map((item, index) => <div key={`${item.specificationUuid ?? item.productName}-${index}`}><span className="snapshot-item-index">{String(index + 1).padStart(2, '0')}</span><span>{item.productName}{item.specificationName ? ` · ${item.specificationName}` : ''}</span><strong>×{item.quantity}</strong></div>)}</div>
     <OrderAmountSummary order={order} />
     {canCancel && <Button block color="danger" fill="outline" disabled={!cancelAllowed} aria-label={cancelAllowed ? t('cancelOrder') : t('cancelOrderPermissionRequired')} onClick={onCancel}><XCircle size={15} />{t('cancelOrder')}</Button>}
@@ -229,18 +230,77 @@ function CancelOrderSheet({ api, target, onClose, onCancelled }: { api: StoreApi
   const formId = useId()
   const [reason, setReason] = useState(() => t('cancelConfirmedReason'))
   const [busy, setBusy] = useState(false)
-  const commandUuid = useCommand({ version: target.version, orderUuid: target.order.uuid, reason })
+  const [error, setError] = useState('')
+  const commandUuid = useCommand({ orderUuid: target.order.uuid, reason: reason.trim() })
+  const submit = async () => {
+    if (busy) return
+    setError('')
+    if (!navigator.onLine) { setError(t('networkFailed')); return }
+    if (!reason.trim()) { setError(t('validInput')); return }
+    setBusy(true)
+    try {
+      // The trade-order list can be old. Resolve the order and version from the current
+      // counter session immediately before cancelling so a batch change does not stale-lock it.
+      let current = await api.counterSession(target.counter.uuid)
+      if (!current.ordersVisible) throw new Error(t('cancelFailureOrderState').replace('{order}', `#${target.order.uuid.slice(0, 8).toUpperCase()}`))
+      let order = current.orders.find((entry) => entry.uuid === target.order.uuid)
+      if (!order) throw new Error(t('cancelFailureOrderMissing').replace('{order}', `#${target.order.uuid.slice(0, 8).toUpperCase()}`))
+      if (!diningOrderCanCancel(order)) throw new Error(cancelBlockedMessage(order, t))
+      if (order.cancelBlockedReason && order.cancelBlockedReason !== 'payment_started') throw new Error(cancelBlockedMessage(order, t))
+      if (await releaseInvoiceBeforeCancellation(api, order)) {
+        current = await api.counterSession(target.counter.uuid)
+        if (!current.ordersVisible) throw new Error(t('cancelFailureOrderState').replace('{order}', `#${target.order.uuid.slice(0, 8).toUpperCase()}`))
+        order = current.orders.find((entry) => entry.uuid === target.order.uuid)
+        if (!order) throw new Error(t('cancelFailureOrderMissing').replace('{order}', `#${target.order.uuid.slice(0, 8).toUpperCase()}`))
+        if (!diningOrderCanCancel(order)) throw new Error(cancelBlockedMessage(order, t))
+        if (order.cancelBlockedReason && order.cancelBlockedReason !== 'payment_started') throw new Error(cancelBlockedMessage(order, t))
+      }
+      await api.counterCommand(target.counter.uuid, 'cancel', {
+        version: current.version,
+        orderUuid: order.uuid,
+        reason: reason.trim(),
+        commandUuid,
+      })
+      onCancelled()
+    } catch (cause) {
+      setError(cancelFailureMessage(cause, t))
+    } finally {
+      setBusy(false)
+    }
+  }
   return <Sheet open title={t('cancelConfirmedTitle')} onClose={() => { if (!busy) onClose() }} footer={<div className="editor-footer"><p><XCircle size={13} />{t('orderCancelHint')}</p><div><Button disabled={busy} onClick={onClose}>{t('cancel')}</Button><Button type="submit" form={formId} color="danger" loading={busy}><XCircle size={15} />{t('cancelPendingConfirm')}</Button></div></div>}>
-    <MutationForm id={formId} actions={false} submit={() => api.counterCommand(target.counter.uuid, 'cancel', {
-      version: target.version,
-      orderUuid: target.order.uuid,
-      reason: reason.trim(),
-      commandUuid,
-    })} onDone={onCancelled} onBusyChange={setBusy}>
+    <form id={formId} className="form-stack" aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void submit() }}>
+      <fieldset disabled={busy} className="form-stack">
       <Notice title="cancelConfirmedTitle">{t('cancelConfirmedHint').replace('{order}', `#${target.order.uuid.slice(0, 8).toUpperCase()}`)}</Notice>
       <label className="field"><span>{t('cancelReason')}</span><textarea required rows={3} maxLength={500} value={reason} disabled={busy} onChange={(event) => setReason(event.target.value)} /></label>
-    </MutationForm>
+      </fieldset>
+      {error && <div className="workspace-error" role="alert"><XCircle size={18} /><p>{error}</p></div>}
+    </form>
   </Sheet>
+}
+
+function cancelBlockedMessage(order: SessionOrder, t: (key: MessageKey) => string): string {
+  const reason = order.cancelBlockedReason
+  if (reason === 'payment_started') return t('cancelBlockedPaymentStarted')
+  if (reason === 'inventory_reserved') return t('cancelBlockedInventoryReserved')
+  if (reason === 'projection_pending') return t('cancelBlockedProjectionPending')
+  if (reason === 'order_processed') return t('cancelBlockedOrderProcessed')
+  if (reason === 'order_ineligible') return t('cancelBlockedOrderIneligible')
+  return reason ? t('cancelBlockedServerReason').replace('{reason}', reason) : t('cancelBlockedOrderState')
+}
+
+function cancelFailureMessage(cause: unknown, t: (key: MessageKey) => string): string {
+  if (cause instanceof CancellationInvoiceError) {
+    if (cause.code === 'payment_already_paid') return t('cancelBlockedPaymentPaid')
+    if (cause.code === 'payment_close_unconfirmed') return t('cancelPaymentCloseUnconfirmed')
+    if (cause.code === 'invoice_reference_missing') return t('cancelPaymentInvoiceMissing')
+    return t('cancelPaymentCloseFailed')
+  }
+  if (cause instanceof ApiError) {
+    const detail = [cause.status ? `HTTP ${cause.status}` : null, cause.serverMessage ?? cause.kind].filter(Boolean).join(' · ')
+    return detail || t('requestFailed')
+  }
+  return cause instanceof Error ? cause.message : t('requestFailed')
 }
 
 function OrderRefundSheet({ api, target, onClose, onRefunded }: { api: StoreApi; target: CounterTradeOrder; onClose: () => void; onRefunded: () => void }) {
@@ -314,7 +374,7 @@ function OrderRefundSheet({ api, target, onClose, onRefunded }: { api: StoreApi;
   }
   return <Sheet open title={t('refundOrder')} onClose={close} footer={<div className="editor-footer order-refund-footer">{outcome ? <><p><RotateCcw size={13} />{t(outcome)}</p><Button block color="primary" onClick={close}>{t('confirm')}</Button></> : <><p><RotateCcw size={13} />{confirming && preview && validation.cents ? t('refundConfirm').replace('{amount}', formatMoney(validation.cents, preview.currency)) : t('refundHint')}</p><div><Button disabled={submitting} onClick={() => confirming ? setConfirming(false) : close()}>{t(confirming ? 'refundBackToEdit' : 'cancel')}</Button><Button type="submit" form={formId} color="primary" loading={submitting} disabled={!loaded || loading}>{t(confirming ? 'confirm' : 'refundSubmit')}</Button></div></>}</div>}>
     <form id={formId} className="order-refund-form" onSubmit={(event) => { event.preventDefault(); void submit() }}>
-      <header className="order-refund-heading"><span><ReceiptText size={22} /></span><div><small>{t('orderNo')}</small><strong>#{target.order.uuid.slice(0, 8).toUpperCase()}</strong><p>{target.counter.name} · {target.counter.code}</p></div></header>
+      <header className="order-refund-heading"><span><ReceiptText size={22} /></span><div><small>{t('orderNo')}</small><strong>#{target.order.uuid.slice(0, 8).toUpperCase()}</strong><p>{target.counter.name}</p></div></header>
       {loading && <div className="workspace-skeleton compact" role="status"><div><span /><i /><i /></div></div>}
       {error && <div className="workspace-error" role="alert"><RotateCcw size={18} /><p>{error}</p></div>}
       {preview && <>

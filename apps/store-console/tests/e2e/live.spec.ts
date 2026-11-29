@@ -8,6 +8,7 @@ const specId = '00000000-0000-4000-8000-000000000005'
 const counterId = '00000000-0000-4000-8000-000000000006'
 const tradeOrderId = '00000000-0000-4000-8000-000000000007'
 const store = { uuid: storeId, name: 'Contract store', code: 'S1', currency: 'CNY', timezone: 'Asia/Shanghai' }
+const secondStore = { uuid: '00000000-0000-4000-8000-000000000008', name: 'Second contract store', code: 'S2', role: 'manager' }
 
 // The daily summary intentionally excludes earlier settled orders. Keep the
 // fixture inside the current Shanghai calendar day so this test does not start
@@ -30,7 +31,7 @@ function operationalList(route: Route, records: Record<string, unknown>[], hasNe
   return route.fulfill({ json: { code: 0, data: { items, total: items.length, page: Number(url.searchParams.get('page') ?? 1), hasNext } } })
 }
 
-async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?: boolean; membership?: string; malformed?: boolean; denyWrite?: boolean; orderOperations?: boolean; refundAccess?: boolean; cancelAccess?: boolean; confirmedOrder?: boolean; auditor?: boolean; grants?: string[]; kitchenPrint?: boolean; kitchenTicketDisabled?: boolean; kitchenTicketDisabledSupported?: boolean; productCount?: number; soldOut?: boolean; productCover?: string; extensionEditable?: boolean; specifications?: { uuid: string; name: string; price: number; status: string; sort: number }[] } = {}) {
+async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?: boolean; membership?: string; malformed?: boolean; denyWrite?: boolean; orderOperations?: boolean; refundAccess?: boolean; cancelAccess?: boolean; confirmedOrder?: boolean; confirmedInvoiceOrder?: boolean; freshCancelVersion?: boolean; auditor?: boolean; grants?: string[]; kitchenPrint?: boolean; kitchenTicketDisabled?: boolean; kitchenTicketDisabledSupported?: boolean; productCount?: number; soldOut?: boolean; productCover?: string; extensionEditable?: boolean; specifications?: { uuid: string; name: string; price: number; status: string; sort: number }[]; storeChoices?: { uuid: string; name: string; code: string; role?: string }[] } = {}) {
   const requests: { path: string; method: string; body: Record<string, unknown> | null; rawBody: string }[] = []
   let products: { uuid: string; name: string; category: { uuid: string } | null; status: string; [key: string]: unknown }[] = Array.from({ length: options.productCount ?? 1 }, (_, index) => ({
     uuid: index === 0 ? productId : `00000000-0000-4000-8000-${String(index + 2).padStart(12, '0')}`,
@@ -46,7 +47,9 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
   let specifications: { uuid: string; name: string; price: number; status: string; sort: number }[] = options.specifications?.map((item) => ({ ...item })) ?? []
   let counters: { uuid: string; name: string; code: string; capacity: number | null; sort: number; enabled: boolean }[] = [{ uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, sort: 0, enabled: true }]
   let order = { uuid: orderId, tradeOrderUuid: orderId, operationalStatus: 'pending_validation', totalAmount: 1590, currency: 'CNY', createdAt: '2026-10-30T10:00:00+08:00', orderSnapshot: { items: [{ productName: 'API product', quantity: 1 }] }, allowedActions: options.orderOperations ? ['accept', 'reject'] : [], verificationRequired: true }
-  let reportingOrder = { uuid: orderId, tradeOrderUuid: tradeOrderId, status: options.confirmedOrder ? 'confirmed' : 'paid', paymentStatus: options.confirmedOrder ? null : options.partialRefund ? 'partial_refunded' : 'paid', hasInvoice: !options.confirmedOrder && !!options.partialRefund, totalAmount: 1590, currency: 'CNY', notes: null, createdAt: reportingCreatedAt, items: [{ specificationUuid: specId, productName: 'API product', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }], canReplace: Boolean(options.confirmedOrder), canCancel: Boolean(options.confirmedOrder) }
+  let reportingOrder = { uuid: orderId, tradeOrderUuid: tradeOrderId, status: options.confirmedOrder || options.confirmedInvoiceOrder ? 'confirmed' : 'paid', paymentStatus: options.confirmedInvoiceOrder ? 'pending' : options.confirmedOrder ? null : options.partialRefund ? 'partial_refunded' : 'paid', hasInvoice: Boolean(options.confirmedInvoiceOrder || (!options.confirmedOrder && options.partialRefund)), ...(options.confirmedInvoiceOrder ? { invoiceUuid: specId, cancelBlockedReason: 'payment_started' } : {}), totalAmount: 1590, currency: 'CNY', notes: null, createdAt: reportingCreatedAt, items: [{ specificationUuid: specId, productName: 'API product', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }], canReplace: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder), canCancel: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder) }
+  const counterVersion = options.freshCancelVersion ? 'b'.repeat(64) : version
+  const counterView = () => ({ counter: { uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, enabled: true }, session: null, ordersVisible: true, orders: [reportingOrder], openAmount: 0, orderedAmount: 1590, openOrderCount: 0, currency: 'CNY', canEnd: true, version: counterVersion, paymentHold: false })
   await page.route('**/api/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -66,7 +69,7 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
     if (path === '/api/auth/login') return route.fulfill({ json: { access_token: 'test-staff-access', refresh_token: 'test-staff-refresh', expires_in: 60 } })
     if (path === '/api/auth/logout') return route.fulfill({ status: 204 })
     expect(request.headers().authorization).toBe('Bearer test-staff-access')
-    if (path === '/api/v1/app/stores') return respond([store], true)
+    if (path === '/api/v1/app/me/stores') return respond(options.storeChoices ?? [store], true)
     if (path === `/api/v1/app/stores/${storeId}`) return respond(store)
     if (path.endsWith('/membership')) return respond({ status: options.membership ?? 'active', role: 'manager' })
     if (path === '/api/v1/app/users/me') return respond({ uuid: storeId, username: 'contract-staff', roles: ['ROLE_USER'] })
@@ -82,15 +85,22 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
       if (options.orderOperations && !options.readOnly) for (const action of ['accept', 'reject', 'fulfill', 'verify']) scopes[`store:order:${action}`] = [storeId]
       if (options.refundAccess) scopes['store:order:refund'] = [storeId]
       if (options.cancelAccess) scopes['store:counter_order:cancel'] = [storeId]
+      if (options.confirmedInvoiceOrder) scopes['store:order:payment_close'] = [storeId]
       if (options.auditor) scopes['store:operation:read'] = [storeId]
       return respond({ permissions: Object.keys(scopes), storeScopes: scopes })
     }
     if (options.denyWrite && method !== 'GET') return route.fulfill({ status: 403, json: { code: 403, message: 'denied' } })
-    if (actualPath.endsWith('/counter-operations/counters')) return respond({ items: [{ counter: { uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, enabled: true }, session: null, ordersVisible: true, orders: [reportingOrder], openAmount: 0, orderedAmount: 1590, openOrderCount: 0, currency: 'CNY', canEnd: true, version, paymentHold: false }], total: 1, page: 1, hasNext: false })
+    if (actualPath.endsWith('/counter-operations/counters')) return respond({ items: [{ ...counterView(), version }], total: 1, page: 1, hasNext: false })
+    if (actualPath === `/api/v1/store/${storeId}/counter-operations/counters/${counterId}` && method === 'GET') return respond(counterView())
     if (actualPath === `/api/v1/store/${storeId}/counter-operations/counters/${counterId}/orders/cancel` && method === 'POST') {
-      expect(body).toMatchObject({ version, orderUuid: orderId, reason: expect.any(String), commandUuid: expect.any(String) })
+      expect(body).toMatchObject({ version: counterVersion, orderUuid: orderId, reason: expect.any(String), commandUuid: expect.any(String) })
       reportingOrder = { ...reportingOrder, status: 'cancelled', canCancel: false, canReplace: false }
       return respond({ counterUuid: counterId, sessionUuid: storeId, orderUuid: orderId, status: 'cancelled' })
+    }
+    if (actualPath === `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}/payment/close` && method === 'POST') {
+      expect(body).toMatchObject({ invoiceUuid: specId, reason: 'Release linked invoice before cancelling order.', commandUuid: expect.any(String) })
+      reportingOrder = { ...reportingOrder, paymentStatus: null, hasInvoice: false, cancelBlockedReason: undefined }
+      return respond({ status: 'closed', tradeOrderUuid: tradeOrderId, invoiceUuid: specId, invoiceStatus: 'cancelled', released: true })
     }
     if (actualPath === `/api/v1/public/orders/${tradeOrderId}/payment`) return respond({ orderUuid: tradeOrderId, amount: 1590, currency: 'CNY', invoice: { uuid: specId, status: options.partialRefund ? 'partial_refunded' : 'paid', amount: 1590, refundedAmount: options.partialRefund ? 500 : 0, currency: 'CNY', payment: 'wechat' } })
     if (actualPath === `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}/refunds`) return respond(options.partialRefund ? [{ uuid: counterId, tradeOrderUuid: tradeOrderId, invoiceUuid: specId, amount: 500, reason: 'Customer request', status: 'succeeded', actorUuid: storeId, createdAt: '2026-11-05T10:00:00+08:00', invoiceStatus: 'partial_refunded', refundedAmount: 500 }] : [])
@@ -156,7 +166,6 @@ async function login(page: Page, entry = '/', workspace: 'kitchen' | 'tables' = 
   await page.getByLabel('账号', { exact: true }).fill('contract-staff')
   await page.getByLabel('密码', { exact: true }).fill('test-only-password')
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await page.getByRole('button', { name: 'Contract store S1', exact: true }).click()
   const nav = page.getByRole('navigation')
   await expect(nav.or(page.getByRole('alert')).first()).toBeVisible()
   if (!(await nav.isVisible())) return
@@ -166,6 +175,26 @@ async function login(page: Page, entry = '/', workspace: 'kitchen' | 'tables' = 
     await expect(kitchen).toHaveAttribute('aria-current', 'page')
   }
 }
+
+test('login enters the only authorized store directly through the current-user stores endpoint', async ({ page }) => {
+  const requests = await mockApi(page, { storeChoices: [{ uuid: storeId, name: 'Contract store', code: 'S1', role: 'manager' }] })
+  await login(page)
+  await expect(page.getByRole('heading', { name: 'API product', exact: true })).toBeVisible()
+  expect(requests.some((request) => request.path === '/api/v1/app/me/stores')).toBe(true)
+  expect(requests.some((request) => request.path === '/api/v1/app/stores')).toBe(false)
+})
+
+test('login shows the store selection page when the account has multiple stores', async ({ page }) => {
+  await mockApi(page, { storeChoices: [store, secondStore] })
+  await page.goto('/')
+  await page.getByLabel('账号', { exact: true }).fill('contract-staff')
+  await page.getByLabel('密码', { exact: true }).fill('test-only-password')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '选择门店', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Contract store S1', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Second contract store S2', exact: true })).toBeVisible()
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+})
 
 test('live catalog, separate variants, categories, tables and read-only orders use employee APIs', async ({ page }) => {
   const requests = await mockApi(page)
@@ -371,6 +400,43 @@ test('kitchen product card toggles availability directly and shows every specifi
     await page.setViewportSize({ width, height: 800 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
+})
+
+test('unlisted kitchen products show a top-right stamp, sort last, and filter from the toolbar', async ({ page }) => {
+  await mockApi(page)
+  await page.route('**/api/v1/store/**/products?**', (route) => operationalList(route, [
+    { uuid: productId, name: 'Listed later', category: { uuid: categoryId }, status: 'active', sortOrder: 20 },
+    { uuid: '00000000-0000-4000-8000-000000000012', name: 'Unlisted first by sort', category: { uuid: categoryId }, status: 'inactive', sortOrder: 0 },
+    { uuid: '00000000-0000-4000-8000-000000000013', name: 'Listed first', category: { uuid: categoryId }, status: 'active', sortOrder: 10 },
+  ]))
+  await login(page, '/?view=kitchen')
+
+  const cards = page.locator('.catalog-product-card')
+  await expect(cards.locator('.catalog-product-info h2')).toHaveText(['Listed first', 'Listed later', 'Unlisted first by sort'])
+  const unlisted = cards.filter({ hasText: 'Unlisted first by sort' })
+  await expect(unlisted).toHaveClass(/is-unlisted/)
+  const stamp = unlisted.locator('.catalog-unlisted-stamp')
+  await expect(stamp).toHaveText('已下架')
+  expect(await stamp.evaluate((element) => getComputedStyle(element).transform)).not.toBe('none')
+
+  const cardBox = await unlisted.boundingBox()
+  const stampBox = await stamp.boundingBox()
+  expect(cardBox).not.toBeNull()
+  expect(stampBox).not.toBeNull()
+  expect(stampBox!.x).toBeGreaterThan(cardBox!.x + cardBox!.width / 2)
+  expect(stampBox!.y).toBeLessThan(cardBox!.y + 40)
+
+  const unlistedFilter = page.locator('.catalog-unlisted-filter')
+  const restoreAll = page.getByRole('button', { name: '全部恢复', exact: true })
+  await expect(unlistedFilter).toContainText('已下架')
+  await expect(unlistedFilter.locator('.catalog-unlisted-count')).toHaveText('1')
+  expect((await unlistedFilter.boundingBox())!.x).toBeLessThan((await restoreAll.boundingBox())!.x)
+  await unlistedFilter.click()
+  await expect(unlistedFilter).toHaveClass(/is-active/)
+  await expect(cards).toHaveCount(1)
+  await expect(cards.locator('.catalog-product-info h2')).toHaveText(['Unlisted first by sort'])
+  await unlistedFilter.click()
+  await expect(cards).toHaveCount(3)
 })
 
 test('cashier staff land on dining without product configuration, fulfillment or payment', async ({ page }) => {
@@ -599,9 +665,13 @@ test('trade orders default to paid and filter by table and date', async ({ page 
   await expect(refunded).toHaveAttribute('aria-pressed', 'false')
   await expect(confirmed).toHaveAttribute('aria-pressed', 'false')
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
+  const card = page.locator('.workspace-order-list article')
+  await expect(card.locator('.order-card-reference')).toContainText('订单号')
+  await expect(card.locator('.order-card-reference')).toContainText('#00000000')
+  await expect(card.locator('.order-card-table h2')).toHaveText('Real A01')
 
   const table = filters.getByLabel('台号', { exact: true })
-  await expect(table.getByRole('option', { name: 'A01', exact: true })).toHaveCount(1)
+  await expect(table.getByRole('option', { name: 'Real A01', exact: true })).toHaveCount(1)
   await table.selectOption('A01')
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
 
@@ -629,7 +699,7 @@ test('trade orders default to paid and filter by table and date', async ({ page 
 })
 
 test('confirmed orders can be cancelled from the trade order list', async ({ page }) => {
-  const requests = await mockApi(page, { confirmedOrder: true, cancelAccess: true })
+  const requests = await mockApi(page, { confirmedOrder: true, cancelAccess: true, freshCancelVersion: true })
   await login(page)
   await page.getByRole('navigation').getByRole('button', { name: '门店订单（只读）', exact: true }).click()
   await page.locator('.trade-order-filters').getByRole('button', { name: '已确认', exact: true }).click()
@@ -644,11 +714,33 @@ test('confirmed orders can be cancelled from the trade order list', async ({ pag
 
   await expect.poll(() => requests.filter((request) => request.path.endsWith('/orders/cancel')).length).toBe(1)
   expect(requests.find((request) => request.path.endsWith('/orders/cancel'))?.body).toEqual({
-    version,
+    version: 'b'.repeat(64),
     orderUuid: orderId,
     reason: '收银端取消已确认订单',
     commandUuid: expect.any(String),
   })
+  await expect(card).toHaveCount(0)
+})
+
+test('trade order cancellation releases a linked invoice before cancelling', async ({ page }) => {
+  const requests = await mockApi(page, { confirmedInvoiceOrder: true, cancelAccess: true })
+  await login(page)
+  await page.getByRole('navigation').getByRole('button', { name: '门店订单（只读）', exact: true }).click()
+  await page.locator('.trade-order-filters').getByRole('button', { name: '已确认', exact: true }).click()
+
+  const card = page.locator('.workspace-order-list article')
+  await card.getByRole('button', { name: '取消订单', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '确认取消这笔订单？' })
+  await dialog.getByRole('button', { name: '确认取消', exact: true }).click()
+
+  await expect.poll(() => requests.filter((request) => request.path.endsWith('/payment/close') || request.path.endsWith('/orders/cancel')).length).toBe(2)
+  const writes = requests.filter((request) => request.path.endsWith('/payment/close') || request.path.endsWith('/orders/cancel'))
+  expect(writes.map((request) => request.path)).toEqual([
+    `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}/payment/close`,
+    `/api/v1/store/${storeId}/counter-operations/counters/${counterId}/orders/cancel`,
+  ])
+  expect(writes[0]!.body).toMatchObject({ invoiceUuid: specId, reason: 'Release linked invoice before cancelling order.' })
+  expect(writes[1]!.body).toMatchObject({ orderUuid: orderId, reason: '收银端取消已确认订单' })
   await expect(card).toHaveCount(0)
 })
 
@@ -1016,7 +1108,7 @@ test('redesigned workspace remains usable across phone, tablet and desktop layou
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await mockApi(page)
+  await mockApi(page, { storeChoices: [store, secondStore] })
   await page.route('**/api/v1/store/**/products?**', (route) => operationalList(route, [
     { uuid: productId, name: 'Fresh-cut beef', category: null, status: 'active' },
     { uuid: '00000000-0000-4000-8000-000000000012', name: 'Garden vegetables', category: null, status: 'active' },

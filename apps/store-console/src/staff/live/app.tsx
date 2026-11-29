@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Button } from 'antd-mobile'
 import { ArrowRight, CalendarDays, Calculator, CheckCircle2, ChevronDown, ChevronRight, ChartNoAxesCombined, CircleHelp, CookingPot, Globe2, KeyRound, LayoutGrid, LockKeyhole, LogOut, MapPin, ReceiptText, ShieldCheck, Store, UserRound, WifiOff } from 'lucide-react'
 import { ApiClient, ApiError } from '../adapters/api-client'
-import { can, StoreApi, StoreConnectionError, storeSchema, type StoreAccess, type ConnectionStep } from '../adapters/live'
+import { can, StoreApi, StoreConnectionError, storeChoicesSchema, type StoreAccess, type ConnectionStep } from '../adapters/live'
 import { useI18n, type MessageKey } from '../../shared/i18n'
 import { useOnline } from '../../shared/use-online'
 import { ThemePicker } from '../../shared/theme-picker'
@@ -48,6 +48,7 @@ export function LiveApp() {
   const [error, setError] = useState<MessageKey | null>(null)
   const [restoreStoreUuid, setRestoreStoreUuid] = useState<string | null>(() => client.hasSession() ? client.rememberedStoreUuid() : null)
   const [restoringSession, setRestoringSession] = useState(() => client.hasSession() && Boolean(client.rememberedStoreUuid()))
+  const [autoConnectSingleStore, setAutoConnectSingleStore] = useState(true)
   const [page, setPage] = useState<WorkspacePage>('mine')
   const visibleNavigation = access ? navigation.filter(({ key }) => workspacePages(access).includes(key)) : []
   const api = useRef<StoreApi | null>(null)
@@ -77,13 +78,13 @@ export function LiveApp() {
     return () => { active = false }
   }, [access, client, connectStore, restoreStoreUuid, signedIn])
   const logout = async () => {
-    setAccess(null); api.current = null; setRestoreStoreUuid(null); setRestoringSession(false)
+    setAccess(null); api.current = null; setRestoreStoreUuid(null); setRestoringSession(false); setAutoConnectSingleStore(true)
     try { await client.logout(); setError(null) } catch { setError('logoutFailed') }
   }
-  const changeStore = () => { setAccess(null); api.current = null; setRestoreStoreUuid(null); setRestoringSession(false) }
+  const changeStore = () => { setAccess(null); api.current = null; setRestoreStoreUuid(null); setRestoringSession(false); setAutoConnectSingleStore(false) }
   const completeLogin = () => {
     const storeUuid = client.rememberedStoreUuid()
-    setError(null); setSignedIn(true); setRestoreStoreUuid(storeUuid); setRestoringSession(Boolean(storeUuid))
+    setError(null); setSignedIn(true); setRestoreStoreUuid(storeUuid); setRestoringSession(Boolean(storeUuid)); setAutoConnectSingleStore(true)
   }
   return <main className={`mobile-app live-app ${access ? 'is-connected' : 'is-onboarding'}`}>
     <header className="workspace-header">
@@ -96,7 +97,7 @@ export function LiveApp() {
     {access && <nav className="workspace-nav" aria-label={t('app')}>{visibleNavigation.map(({ key, icon: Icon, title }) => <button aria-label={t(title)} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => setPage(key)}><span><Icon size={21} strokeWidth={page === key ? 1.9 : 1.6} /></span><small>{t(key === 'orders' ? 'orderReference' : title)}</small></button>)}</nav>}
     <div className="workspace-body">
       {error && <div className="workspace-error" role="alert"><CircleHelp size={19} /><p>{t(error)}</p></div>}
-      {!signedIn ? <Login client={client} done={completeLogin} /> : restoringSession ? <SessionRestore /> : !access ? <StoreSelection client={client} connected={connectStore} /> : <WorkspaceRefreshProvider>
+      {!signedIn ? <Login client={client} done={completeLogin} /> : restoringSession ? <SessionRestore /> : !access ? <StoreSelection client={client} connected={connectStore} autoConnectSingle={autoConnectSingleStore} /> : <WorkspaceRefreshProvider>
         <div className="workspace-page" key={`${access.store.uuid}:${page}`}>
           {page === 'products' && <LiveCatalog api={api.current!} access={access} />}
           {page === 'tables' && <LiveTables api={api.current!} access={access} />}
@@ -152,15 +153,18 @@ function Login({ client, done }: { client: ApiClient; done: () => void }) {
   </div>
 }
 
-function StoreSelection({ client, connected }: { client: ApiClient; connected: (access: StoreAccess) => void }) {
+function StoreSelection({ client, connected, autoConnectSingle }: { client: ApiClient; connected: (access: StoreAccess) => void; autoConnectSingle: boolean }) {
   const { t } = useI18n()
-  const load = useCallback(() => client.all('/api/v1/app/stores', storeSchema), [client])
+  const load = useCallback(async () => {
+    const items = await client.data('/api/v1/app/me/stores', storeChoicesSchema)
+    return { items, page: 1 as const, hasNext: false, total: items.length }
+  }, [client])
   const list = usePage(load)
   const [connecting, setConnecting] = useState<string | null>(null)
   const [error, setError] = useState<MessageKey | null>(null)
   const [detail, setDetail] = useState<{ step: ConnectionStep; status: number } | null>(null)
   const lock = useRef(false)
-  const connect = (storeUuid: string) => {
+  const connect = useCallback((storeUuid: string) => {
     if (lock.current) return
     if (!navigator.onLine) { setError('offline'); return }
     lock.current = true
@@ -177,7 +181,12 @@ function StoreSelection({ client, connected }: { client: ApiClient; connected: (
       lock.current = false
       setConnecting(null)
     })
-  }
+  }, [client, connected])
+  useEffect(() => {
+    if (!autoConnectSingle || list.loading || list.error || list.items.length !== 1) return
+    connect(list.items[0].uuid)
+  }, [autoConnectSingle, connect, list.error, list.items, list.loading])
+  if (!error && !list.loading && !list.error && autoConnectSingle && list.items.length === 1) return <SessionRestore />
   return <section className="store-selection">
     <div className="selection-intro"><span className="selection-icon"><Store size={28} strokeWidth={1.4} /></span><p className="workspace-eyebrow">{t('staffWorkspace')}</p><h1>{t('selectStore')}</h1><p>{t('selectStoreSubtitle')}</p></div>
     <Notice icon={ShieldCheck} subtle>{t('storeDirectoryHint')}</Notice>

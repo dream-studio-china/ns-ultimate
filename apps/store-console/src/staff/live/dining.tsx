@@ -10,8 +10,9 @@ import { checkoutMergeBlockers, type CheckoutMergeBlocker } from '../checkout-me
 import { submitCheckoutReplacement } from '../checkout-replacement'
 import { waitForStoreOrderProjection } from '../checkout-store-order'
 import { confirmedOrderCanCollect, failedInvoiceNeedsRelease, invoiceReferenceUuid, paymentStatusIsPaid, paymentStatusIsPaying } from '../order-payment'
+import { CancellationInvoiceError, paymentCloseCommandUuid, releaseInvoiceBeforeCancellation } from '../order-cancellation'
 import { customerPaymentUrl } from '../order-payment-url'
-import { isOccupiedDiningTable as isDining, unsettledDiningOrders as effectiveDiningOrders } from '../dining-table-state'
+import { cancellableDiningOrders, currentConfirmedDiningOrder, diningOrderCanCancel, isOccupiedDiningTable as isDining, unsettledDiningOrders as effectiveDiningOrders } from '../dining-table-state'
 import { ApiError } from '../adapters/api-client'
 import { reportingOrdersFromCounterSessions, summarizeReport } from '../reporting'
 import { errorKey, ListFeedback, LiveSheet, MutationForm, Notice, PageControls, RecommendationThumbs, StatusPill, useCommand, usePage, usePageRefresh } from './ui'
@@ -20,8 +21,6 @@ import { OrderAmountSummary } from './OrderAmountSummary'
 import './dining.css'
 
 const tradeLabels: Record<string, MessageKey> = { draft: 'diningDraft', pending: 'diningPending', confirmed: 'diningConfirmed', paid: 'diningPaid', fulfilled: 'stateFulfilled', completed: 'diningCompleted', cancelled: 'stateCancelled', refunded: 'diningRefunded', merged: 'diningMerged' }
-const effectiveDiningStatuses = new Set(['pending', 'confirmed'])
-
 function effectiveDiningAmount(table: CounterSessionView): number {
   return effectiveDiningOrders(table).reduce((total, order) => total + order.totalAmount, 0)
 }
@@ -30,26 +29,6 @@ const staffProjectionTimeout = 10_000
 const staffProjectionInterval = 250
 const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 const paymentCloseReason = 'Payment failed; release invoice before retry or order changes.'
-const paymentCloseCommandPrefix = 'ns-store-console.payment-close.'
-const paymentCloseCommandFallback = new Map<string, string>()
-
-/** Keep the same command across manual retries, including after a page reload. */
-function paymentCloseCommandUuid(tradeOrderUuid: string, invoiceUuid: string): string {
-  const key = `${tradeOrderUuid}:${invoiceUuid}`
-  const remembered = paymentCloseCommandFallback.get(key)
-  if (remembered) return remembered
-  try {
-    const stored = sessionStorage.getItem(`${paymentCloseCommandPrefix}${key}`)
-    if (stored && invoiceReferenceUuid(stored) === stored) {
-      paymentCloseCommandFallback.set(key, stored)
-      return stored
-    }
-  } catch { /* In-memory reuse still protects retries when session storage is unavailable. */ }
-  const commandUuid = crypto.randomUUID()
-  paymentCloseCommandFallback.set(key, commandUuid)
-  try { sessionStorage.setItem(`${paymentCloseCommandPrefix}${key}`, commandUuid) } catch { /* Keep the in-memory command. */ }
-  return commandUuid
-}
 
 /** Workers project and confirm a newly created order asynchronously after the command response. */
 async function retryCheckoutConflict<T>(attempt: () => Promise<T>): Promise<T> {
@@ -353,7 +332,7 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
       for (const order of orders) {
         let invoiceUuid = invoiceReferenceUuid(order)
         try {
-          invoiceUuid ??= await api.orderInvoiceReference(order.tradeOrderUuid)
+          invoiceUuid ??= await api.tradeOrderInvoiceReference(order.tradeOrderUuid)
         } catch {
           failed += 1
           continue
@@ -415,7 +394,10 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
       if (!order.diningModeUuid && !order.diningModeName && tableDiningMode) return tableDiningMode.name || tableDiningMode.uuid
       return order.diningModeName ?? order.diningModeUuid ?? t('diningModeNotRecorded')
     }
-    const cancellableOrders = table.ordersVisible ? effectiveDiningOrders(table).filter((order) => order.canCancel) : []
+    const cancellableOrders = cancellableDiningOrders(table)
+    const currentCancelOrder = currentConfirmedDiningOrder(table)
+    const displayedOrders = cancelMode ? currentCancelOrder ? [currentCancelOrder] : [] : orders
+    const showOrderRows = cancelMode ? currentCancelOrder !== null : hasOrders
     const selectedCancelOrders = cancellableOrders.filter((order) => cancelSelection.has(order.uuid))
     const allCancellableSelected = cancellableOrders.length > 0 && selectedCancelOrders.length === cancellableOrders.length
     const toggleCancelOrder = (uuid: string) => setCancelSelection((current) => {
@@ -428,33 +410,33 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
       <div className="dining-detail-fixed">
         <div className="dining-detail-hero"><div className="dining-detail-heading"><div><h3>{table.counter.name}</h3></div><StatusPill muted={!dining}>{t(dining ? 'dining' : table.counter.enabled ? 'idle' : 'tableDisabled')}</StatusPill></div>{hasOrders && table.session && <div className="dining-detail-summary"><span><UsersRound size={15} />{table.session.participantCount ?? '—'} {t('guestUnit')}</span><span><Clock3 size={15} /><time dateTime={table.session.startedAt}>{formatDiningDate(table.session.startedAt, locale)}</time></span></div>}{showTableDiningMode && <div className="dining-detail-mode"><span>{t('diningMode')}</span><strong>{tableDiningModeName ?? t('diningModeNotRecorded')}</strong></div>}{hasOrders && <div className="dining-detail-amount"><span>{t('diningOpenAmount')}</span><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: table.currency }).format(effectiveDiningAmount(table) / 100)}</strong></div>}</div>
         {hasOrders && table.session?.notes && <p className="dining-notes dining-party-notes"><strong>{t('diningPartyNotes')}</strong>{table.session.notes}</p>}
-        <div className="order-operation-actions">{orderable && <Button color="primary" disabled={!table.counter.enabled || hasPendingOrders || paymentConfirmedLocally || (table.ordersVisible && table.paymentHold)} onClick={() => onOrder(table)}>{t(hasOrders ? 'addDining' : 'placeNewDining')}</Button>}{hasOrders && <Button color="danger" fill="outline" disabled={!canCancelOrders} onClick={() => cancelMode ? closeCancelSelection() : setCancelMode(true)}>{t(cancelMode ? 'cancelSelectionExit' : 'cancelOrder')}</Button>}{hasOrders && (permitted(access, 'create') || permitted(access, 'replace')) && <Button disabled={hasPendingOrders || paymentConfirmedLocally} onClick={() => onCheckout(table)}>{t('checkoutDining')}</Button>}</div>
+        <div className="order-operation-actions">{orderable && <Button color="primary" disabled={!table.counter.enabled || hasPendingOrders || paymentConfirmedLocally || (table.ordersVisible && table.paymentHold)} onClick={() => onOrder(table)}>{t(hasOrders ? 'addDining' : 'placeNewDining')}</Button>}{(hasOrders || cancellableOrders.length > 0) && <Button color="danger" fill="outline" disabled={!canCancelOrders} onClick={() => cancelMode ? closeCancelSelection() : setCancelMode(true)}>{t(cancelMode ? 'cancelSelectionExit' : 'cancelOrder')}</Button>}{hasOrders && (permitted(access, 'create') || permitted(access, 'replace')) && <Button disabled={hasPendingOrders || paymentConfirmedLocally} onClick={() => onCheckout(table)}>{t('checkoutDining')}</Button>}</div>
         {hasPendingOrders && <p className="helper dining-pending-confirmation" role="status">{t('confirmPendingBeforeContinue')}</p>}
         {hasOrders && !canCancelOrders && <p className="helper dining-cancel-permission" role="status">{t('cancelOrderPermissionRequired')}</p>}
         {table.ordersVisible && table.paymentHold && <Notice>{t('diningPaymentHold')}</Notice>}
       </div>
       <div className="dining-detail-scroll">
-        {!table.ordersVisible ? <Notice subtle>{t('sessionOrdersRestricted')}</Notice> : hasOrders ? <>
-          <div className="dining-section-heading"><h3>{t('diningBatches')}</h3><span>{orders.length}</span></div>{!orders.length && <p className="dining-empty-orders">{t('noItems')}</p>}
-          {[...orders].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.uuid.localeCompare(b.uuid)).map((order, index) => <article className={`dining-round ${cancelMode ? 'is-cancel-selectable' : ''} ${cancelSelection.has(order.uuid) ? 'is-cancel-selected' : ''}`} key={order.uuid}>
-            <header><div className="dining-round-heading">{cancelMode && <input className="dining-cancel-checkbox" aria-label={`${t('selectOrder')} #${order.uuid.slice(0, 8).toUpperCase()}`} type="checkbox" checked={cancelSelection.has(order.uuid)} disabled={!order.canCancel} onChange={() => toggleCancelOrder(order.uuid)} />}<strong>{String(index + 1).padStart(2, '0')} · #{order.uuid.slice(0, 8)}</strong></div><StatusPill>{tradeLabels[order.status] ? t(tradeLabels[order.status]) : order.status} ({order.status})</StatusPill></header>
+        {!table.ordersVisible ? <Notice subtle>{t('sessionOrdersRestricted')}</Notice> : showOrderRows ? <>
+          <div className="dining-section-heading"><h3>{t('diningBatches')}</h3><span>{displayedOrders.length}</span></div>{!displayedOrders.length && <p className="dining-empty-orders">{t('noItems')}</p>}
+          {[...displayedOrders].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.uuid.localeCompare(b.uuid)).map((order, index) => <article className={`dining-round ${cancelMode ? 'is-cancel-selectable' : ''} ${cancelSelection.has(order.uuid) ? 'is-cancel-selected' : ''}`} key={order.uuid}>
+            <header><div className="dining-round-heading">{cancelMode && <input className="dining-cancel-checkbox" aria-label={`${t('selectOrder')} #${order.uuid.slice(0, 8).toUpperCase()}`} type="checkbox" checked={cancelSelection.has(order.uuid)} disabled={!cancellableOrders.some((candidate) => candidate.uuid === order.uuid)} onChange={() => toggleCancelOrder(order.uuid)} />}<strong>{String(index + 1).padStart(2, '0')} · #{order.uuid.slice(0, 8)}</strong></div><StatusPill>{tradeLabels[order.status] ? t(tradeLabels[order.status]) : order.status} ({order.status})</StatusPill></header>
             <p><time dateTime={order.createdAt}>{formatDiningDate(order.createdAt, locale)}</time></p>
             <p>{t('diningMode')} · {orderDiningModeName(order)}</p>
             <p>{t('diningPaymentState')} · {order.paymentStatus ?? t('diningNoPayment')}{order.hasInvoice && ` · ${t('diningHasInvoice')}`}</p>
             <DiningLines items={order.items} currency={order.currency} /><OrderAmountSummary order={order} />
             {order.notes && <p className="dining-notes">{order.notes}</p>}
+            {cancelMode && !diningOrderCanCancel(order) && <p className="dining-cancel-unavailable" role="status">{cancelBlockedMessage(order, t)}</p>}
             {order.status === 'pending' && permitted(access, 'confirm') && <ConfirmPendingOrder api={api} table={table} order={order} onDone={() => { detail.reload(); changed() }} />}
             {(canManuallyPrintOrderStatus(order.status) || (confirmedOrderCanCollect(order) && !failedInvoiceNeedsRelease(order) && !paymentAlreadyConfirmed.has(order.tradeOrderUuid))) && <div className="dining-round-actions">
               {can(access, 'order', 'print') && canManuallyPrintOrderStatus(order.status) && <ManualPrintButton label="manualPrintAction" onClick={() => setPrintOrder(order)} />}
               {confirmedOrderCanCollect(order) && !failedInvoiceNeedsRelease(order) && !paymentAlreadyConfirmed.has(order.tradeOrderUuid) && <Button className="dining-collect-payment" color="primary" fill="outline" onClick={() => setCollectOrder({ table, order })}><CreditCard size={16} />{t('collectPayment')}</Button>}
             </div>}
-            {cancelMode && !order.canCancel && <p className="dining-cancel-unavailable">{t('cancelOrderUnavailable')}</p>}
           </article>)}
           {cancelMode && <div className="dining-cancel-selection">
             <header><span>{selectedCancelOrders.length} / {cancellableOrders.length} · {t('selectedOrders')}</span><button type="button" disabled={!cancellableOrders.length} onClick={() => setCancelSelection(allCancellableSelected ? new Set() : new Set(cancellableOrders.map((order) => order.uuid)))}>{t(allCancellableSelected ? 'cancelClearSelection' : 'cancelSelectAll')}</button></header>
             {cancellableOrders.length > 0 ? <CancelSelectedOrders api={api} access={access} legacy={legacy} table={table} selectedOrders={selectedCancelOrders} onDone={() => { closeCancelSelection(); detail.reload(); changed(); onClose() }} /> : <Notice>{t('cancelPendingNoEligible')}</Notice>}
           </div>}
-        </> : <p className="dining-empty-orders">{t('noItems')}</p>}
+        </> : cancelMode ? <Notice>{t('cancelPendingNoEligible')}</Notice> : <p className="dining-empty-orders">{t('noItems')}</p>}
         <PageControls state={detail} detail />
       </div>
     </section>})}{replaceOrder && <DiningEditor api={api} access={access} mode="replace" table={replaceOrder.table} order={replaceOrder.order} onClose={() => setReplaceOrder(null)} done={done} />}
@@ -528,7 +510,7 @@ function CancelSelectedOrders({ api, access, legacy, table, selectedOrders, onDo
   const { t, locale } = useI18n()
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
-  const [result, setResult] = useState<string | null>(null)
+  const [result, setResult] = useState<{ message: string; details: string[] } | null>(null)
   const commandUuids = useRef(new Map<string, string>())
   const amount = selectedOrders.reduce((total, order) => total + order.totalAmount, 0)
   const formattedAmount = new Intl.NumberFormat(locale, { style: 'currency', currency: selectedOrders[0]?.currency ?? table.currency }).format(amount / 100)
@@ -538,22 +520,33 @@ function CancelSelectedOrders({ api, access, legacy, table, selectedOrders, onDo
   const cancelSelected = async () => {
     if (busy || !selectedOrders.length) return
     if (!navigator.onLine) {
-      setResult(t('networkFailed'))
+      setResult({ message: t('networkFailed'), details: [] })
       return
     }
     setBusy(true)
     setResult(null)
     let cancelled = 0
-    let failed = 0
+    const failures: string[] = []
     try {
       for (const target of selectedOrders) {
+        const orderLabel = `#${target.uuid.slice(0, 8).toUpperCase()}`
         try {
-          const current = await loadTable()
-          if (!current.ordersVisible) { failed += 1; continue }
-          const order = current.orders.find((entry) => entry.uuid === target.uuid)
-          if (!order) { failed += 1; continue }
+          let current = await loadTable()
+          if (!current.ordersVisible) { failures.push(t('cancelFailureOrderState').replace('{order}', orderLabel)); continue }
+          let order = current.orders.find((entry) => entry.uuid === target.uuid)
+          if (!order) { failures.push(t('cancelFailureOrderMissing').replace('{order}', orderLabel)); continue }
           if (order.status === 'cancelled') { cancelled += 1; continue }
-          if (!effectiveDiningStatuses.has(order.status) || !order.canCancel) { failed += 1; continue }
+          if (!diningOrderCanCancel(order)) { failures.push(`${orderLabel}：${cancelBlockedMessage(order, t)}`); continue }
+          if (order.cancelBlockedReason && order.cancelBlockedReason !== 'payment_started') { failures.push(`${orderLabel}：${cancelBlockedMessage(order, t)}`); continue }
+          if (await releaseInvoiceBeforeCancellation(api, order)) {
+            current = await loadTable()
+            if (!current.ordersVisible) { failures.push(t('cancelFailureOrderState').replace('{order}', orderLabel)); continue }
+            order = current.orders.find((entry) => entry.uuid === target.uuid)
+            if (!order) { failures.push(t('cancelFailureOrderMissing').replace('{order}', orderLabel)); continue }
+            if (order.status === 'cancelled') { cancelled += 1; continue }
+            if (!diningOrderCanCancel(order)) { failures.push(`${orderLabel}：${cancelBlockedMessage(order, t)}`); continue }
+            if (order.cancelBlockedReason && order.cancelBlockedReason !== 'payment_started') { failures.push(`${orderLabel}：${cancelBlockedMessage(order, t)}`); continue }
+          }
           let commandUuid = commandUuids.current.get(order.uuid)
           if (!commandUuid) {
             commandUuid = crypto.randomUUID()
@@ -566,14 +559,14 @@ function CancelSelectedOrders({ api, access, legacy, table, selectedOrders, onDo
             commandUuid,
           })
           cancelled += 1
-        } catch {
-          failed += 1
+        } catch (cause) {
+          failures.push(cancelFailureDetail(orderLabel, cause, t))
         }
       }
-      setResult(failed
-        ? t('cancelPendingPartial').replace('{cancelled}', String(cancelled)).replace('{failed}', String(failed))
-        : t('cancelPendingSuccess').replace('{count}', String(cancelled)))
-      if (!failed) {
+      setResult(failures.length
+        ? { message: t('cancelPendingPartial').replace('{cancelled}', String(cancelled)).replace('{failed}', String(failures.length)), details: failures }
+        : { message: t('cancelPendingSuccess').replace('{count}', String(cancelled)), details: [] })
+      if (!failures.length) {
         setConfirming(false)
         onDone()
       }
@@ -584,9 +577,37 @@ function CancelSelectedOrders({ api, access, legacy, table, selectedOrders, onDo
   return <><div className="dining-batch-cancel"><Button block color="danger" fill="outline" disabled={busy} onClick={() => { setResult(null); setConfirming(true) }}>{t('cancelPendingOrders')}</Button></div>
     <LiveSheet open={confirming} title={t('cancelPendingTitle')} className="dining-batch-cancel-confirm" onClose={() => { if (!busy) setConfirming(false) }} footer={<div className="dining-confirm-bar"><Button disabled={busy} onClick={() => setConfirming(false)}>{t('cancel')}</Button><Button block color="danger" loading={busy} disabled={busy || !selectedOrders.length} onClick={() => void cancelSelected()}>{t('cancelPendingConfirm')}</Button></div>}>
       <Notice>{t('cancelPendingHint').replace('{count}', String(selectedOrders.length)).replace('{amount}', formattedAmount)}</Notice>
-      {result && <Notice>{result}</Notice>}
+      {result && <div role={result.details.length > 0 ? 'alert' : 'status'}><Notice><p>{result.message}</p>{result.details.length > 0 && <ul>{result.details.map((detail) => <li key={detail}>{detail}</li>)}</ul>}</Notice></div>}
     </LiveSheet>
   </>
+}
+
+function cancelBlockedMessage(order: SessionOrder, t: (key: MessageKey) => string): string {
+  const reason = order.cancelBlockedReason
+  if (paymentStatusIsPaid(order.paymentStatus) || order.paymentStatus === 'refunded') return t('cancelBlockedPaymentPaid')
+  if (paymentStatusIsPaying(order.paymentStatus)) return t('cancelBlockedPaymentStarted')
+  if (reason === 'payment_started') return t('cancelBlockedPaymentStarted')
+  if (reason === 'inventory_reserved') return t('cancelBlockedInventoryReserved')
+  if (reason === 'projection_pending') return t('cancelBlockedProjectionPending')
+  if (reason === 'order_processed') return t('cancelBlockedOrderProcessed')
+  if (reason === 'order_ineligible') return t('cancelBlockedOrderIneligible')
+  return reason ? t('cancelBlockedServerReason').replace('{reason}', reason) : t('cancelBlockedOrderState')
+}
+
+function cancelFailureDetail(order: string, cause: unknown, t: (key: MessageKey) => string): string {
+  if (cause instanceof CancellationInvoiceError) {
+    return t('cancelFailureDetail').replace('{order}', order).replace('{detail}', cancellationInvoiceMessage(cause.code, t))
+  }
+  if (!(cause instanceof ApiError)) return t('cancelFailureDetail').replace('{order}', order).replace('{detail}', cause instanceof Error ? cause.message : t('requestFailed'))
+  const detail = [cause.status ? `HTTP ${cause.status}` : null, cause.serverMessage ?? cause.kind].filter(Boolean).join(' · ')
+  return t('cancelFailureDetail').replace('{order}', order).replace('{detail}', detail || t('requestFailed'))
+}
+
+function cancellationInvoiceMessage(code: CancellationInvoiceError['code'], t: (key: MessageKey) => string): string {
+  if (code === 'payment_already_paid') return t('cancelBlockedPaymentPaid')
+  if (code === 'payment_close_unconfirmed') return t('cancelPaymentCloseUnconfirmed')
+  if (code === 'invoice_reference_missing') return t('cancelPaymentInvoiceMissing')
+  return t('cancelPaymentCloseFailed')
 }
 
 function DiningLines({ items, currency }: { items: SessionOrder['items']; currency: string }) {

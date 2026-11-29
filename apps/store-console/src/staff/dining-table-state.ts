@@ -1,4 +1,5 @@
 import type { CounterSessionView, SessionOrder } from './adapters/live'
+import { paymentStatusIsPaid } from './order-payment'
 
 const unsettledStatuses = new Set(['pending', 'confirmed'])
 
@@ -9,6 +10,33 @@ export function unsettledDiningOrders(table: CounterSessionView): SessionOrder[]
 
 export function hasUnsettledDiningOrders(table: CounterSessionView): boolean {
   return unsettledDiningOrders(table).length > 0
+}
+
+/** Cancel mode only targets the latest confirmed order currently attached to the table. */
+export function currentConfirmedDiningOrder(table: CounterSessionView): SessionOrder | null {
+  if (!table.ordersVisible) return null
+  return table.orders
+    .filter((order) => order.status === 'confirmed' && !order.mergedIntoOrderUuid)
+    .sort((left, right) => timestamp(right.createdAt) - timestamp(left.createdAt) || right.uuid.localeCompare(left.uuid))[0] ?? null
+}
+
+/** Linked invoices are closed first; the payment-close endpoint remains authoritative for paid/window states. */
+export function diningOrderCanCancel(order: SessionOrder): boolean {
+  const paymentStatus = order.paymentStatus?.toLowerCase() ?? ''
+  return order.status === 'confirmed'
+    && !order.mergedIntoOrderUuid
+    && !paymentStatusIsPaid(paymentStatus)
+    && paymentStatus !== 'refunded'
+}
+
+export function cancellableDiningOrders(table: CounterSessionView): SessionOrder[] {
+  const current = currentConfirmedDiningOrder(table)
+  return current && diningOrderCanCancel(current) ? [current] : []
+}
+
+function timestamp(value: string): number {
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : 0
 }
 
 /** Restricted readers can only infer occupancy from the presence of an active session. */
