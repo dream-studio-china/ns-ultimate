@@ -8,5 +8,5 @@ interface HuifuClientInterface
 {
     /** @param array<string, mixed> $payload
      *  @return array<string, mixed> */
-    public function post(string $path, array $payload, string $environment = 'production'): array;
+    public function post(string $path, array $payload, string $environment = 'production', ?float $maxDuration = null): array;
 }

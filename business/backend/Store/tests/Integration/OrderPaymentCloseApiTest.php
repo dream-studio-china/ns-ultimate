@@ -20,6 +20,7 @@ use App\Trade\Entity\OrderStoreLifecycle;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use NsUltimate\Business\Payment\Contract\PaymentCloseGatewayInterface;
+use NsUltimate\Business\Payment\DTO\PaymentCloseBudget;
 use NsUltimate\Business\Payment\DTO\PaymentCloseResult;
 use NsUltimate\Business\Payment\Service\PaymentCloseGatewayRegistry;
 use NsUltimate\Business\Store\Entity\StaffOperation;
@@ -183,18 +184,97 @@ final class OrderPaymentCloseApiTest extends KernelTestCase
     public function testExpectedInvoiceAndOtherHistoricalInvoicesFailBeforeProvider(): void
     {
         self::assertSame(409, $this->request(array_replace($this->body(), ['invoiceUuid' => UUID::v4()]))->getStatusCode());
-        $old = (new Invoice())->setSourceType('trade_order')->setSourceId($this->order->getUuid())->setScene('order')->setAmount(1000)->setCurrency('CNY');
-        $this->em->persist($old); $this->em->flush();
+        $this->historicalInvoice(Invoice::STATUS_PENDING);
+        $response = $this->request($this->body());
+        self::assertSame(409, $response->getStatusCode());
+        self::assertStringContainsString('historical_invoice_restartable', $response->getContent());
+        self::assertSame([], $this->gateway->operations);
+        $this->assertStillHeld();
+    }
+
+    public function testAllInvoicesAreInspectedBeforeClosingHistoryThenCurrent(): void
+    {
+        $old = $this->historicalInvoice();
+        $cancelled = [];
+        self::getContainer()->get('event_dispatcher')->addListener(InvoiceCancelledEvent::class, static function (InvoiceCancelledEvent $event) use (&$cancelled): void {
+            $cancelled[] = $event->getInvoice()->getUuid();
+        });
+        $response = $this->request($this->body());
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+        self::assertTrue($this->data($response)['released']);
+        self::assertSame(Invoice::STATUS_FAILED, $old->getStatus());
+        self::assertSame(Invoice::STATUS_CANCELLED, $this->invoice->getStatus());
+        self::assertNull($this->order->getInvoiceId());
+        self::assertSame([$this->invoice->getUuid()], $cancelled);
+        self::assertSame([
+            ['inspect', $old->getUuid()], ['inspect', $this->invoice->getUuid()],
+            ['close', $old->getUuid()], ['close', $this->invoice->getUuid()],
+        ], $this->gateway->operations);
+    }
+
+    public function testUnconfirmedPreflightDoesNotCloseAnyInvoice(): void
+    {
+        $this->historicalInvoice(Invoice::STATUS_CANCELLED);
+        $this->gateway->inspections[$this->invoice->getUuid()] = new PaymentCloseResult();
         self::assertSame(409, $this->request($this->body())->getStatusCode());
         self::assertSame(0, $this->gateway->calls);
+        self::assertCount(2, $this->gateway->operations);
         $this->assertStillHeld();
+    }
+
+    public function testKnownCollectionBlocksPreflightBeforeProvider(): void
+    {
+        $old = $this->historicalInvoice();
+        $old->appendExtraData('payment_close_collection', ['amount' => 1000]);
+        $this->em->flush();
+        $response = $this->request($this->body());
+        self::assertSame(409, $response->getStatusCode());
+        self::assertStringContainsString('payment_already_settled', $response->getContent());
+        self::assertSame([], $this->gateway->operations);
+        $this->assertStillHeld();
+    }
+
+    public function testHistoricalCollectionIsPreservedWithoutRelinkingTheOrder(): void
+    {
+        $old = $this->historicalInvoice(Invoice::STATUS_PAYING);
+        $this->gateway->inspections[$old->getUuid()] = new PaymentCloseResult(payment: new PaymentNotifyResult(
+            payment: 'example-pay', outTradeNo: $old->getOutTradeNo(), status: Invoice::STATUS_PAID,
+            amount: 1000, currency: 'CNY', transactionId: 'historical-collection',
+        ));
+        $response = $this->request($this->body());
+        self::assertSame(409, $response->getStatusCode());
+        self::assertTrue($this->data($response)['requiresReview']);
+        self::assertSame($old->getUuid(), $this->data($response)['invoiceUuid']);
+        self::assertSame('historical-collection', $old->getExtraData()['payment_close_collection']['transactionId']);
+        self::assertSame(Order::STATUS_CONFIRMED, $this->order->getStatus());
+        self::assertSame($this->invoice->getUuid(), $this->order->getInvoiceId());
+        self::assertSame(0, $this->gateway->calls);
+    }
+
+    public function testStandaloneAdminCanCloseJustTheHistoricalInvoiceAndReplay(): void
+    {
+        $old = $this->historicalInvoice();
+        $url = '/api/v1/manage/invoices/'.$old->getUuid().'/close';
+        $body = ['commandUuid' => UUID::v4(), 'reason' => 'Close the historical payment'];
+        self::assertSame(403, $this->post($url, $body, $this->token)->getStatusCode());
+        $token = $this->adminToken();
+        self::assertSame(400, $this->post($url, $body + ['invoiceUuid' => $old->getUuid()], $token)->getStatusCode());
+        $response = $this->post($url, $body, $token);
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+        self::assertSame('closed', $this->data($response)['status']);
+        self::assertFalse($this->data($response)['released']);
+        self::assertSame(Invoice::STATUS_FAILED, $old->getStatus());
+        self::assertSame($this->invoice->getUuid(), $this->order->getInvoiceId());
+        self::assertSame('pending', $this->order->getPaymentStatus());
+        self::assertSame($this->data($response), $this->data($this->post($url, $body, $token)));
+        self::assertSame([['close', $old->getUuid()]], $this->gateway->operations);
+        self::assertSame(200, $this->request($this->body())->getStatusCode());
+        self::assertSame(['inspect', $old->getUuid()], $this->gateway->operations[1]);
     }
 
     public function testAdminEndpointDoesNotRequireStoreMembershipButStoreEndpointDoes(): void
     {
-        $admin = (new User())->setUsername('close-admin')->setEmail('close-admin@example.test')->setRoles(['ROLE_ADMIN']);
-        $this->em->persist($admin); $this->em->flush();
-        $token = self::getContainer()->get(TokenManager::class)->createAccessToken($admin);
+        $token = $this->adminToken();
         self::assertSame(403, $this->request($this->body(), token: $token)->getStatusCode());
         self::assertSame(200, $this->request($this->body(), admin: true, token: $token)->getStatusCode());
     }
@@ -226,12 +306,33 @@ final class OrderPaymentCloseApiTest extends KernelTestCase
     /** @return array{commandUuid: string, invoiceUuid: string, reason: string} */
     private function body(): array { return ['commandUuid' => UUID::v4(), 'invoiceUuid' => $this->invoice->getUuid(), 'reason' => 'Customer requests payment closure']; }
 
+    private function historicalInvoice(string $status = Invoice::STATUS_FAILED): Invoice
+    {
+        $invoice = (new Invoice())->setSourceType('trade_order')->setSourceId($this->order->getUuid())->setScene('order')
+            ->setAmount(1000)->setCurrency('CNY')->setStatus($status)->setPayment('example-pay');
+        $this->em->persist($invoice); $this->em->flush();
+        return $invoice;
+    }
+
+    private function adminToken(): string
+    {
+        $admin = (new User())->setUsername('close-admin')->setEmail('close-admin@example.test')->setRoles(['ROLE_ADMIN']);
+        $this->em->persist($admin); $this->em->flush();
+        return self::getContainer()->get(TokenManager::class)->createAccessToken($admin);
+    }
+
     /** @param array<string, mixed> $body */
     private function request(array $body, bool $admin = false, ?string $token = null): Response
     {
         $url = $admin ? '/api/v1/manage/orders/'.$this->order->getUuid().'/payment/close'
             : '/api/v1/store/'.$this->store->getUuid().'/trade-orders/'.$this->order->getUuid().'/payment/close';
-        return self::$kernel->handle(Request::create($url, 'POST', server: ['HTTP_AUTHORIZATION' => 'Bearer '.($token ?? $this->token), 'CONTENT_TYPE' => 'application/json'], content: json_encode($body, JSON_THROW_ON_ERROR)));
+        return $this->post($url, $body, $token ?? $this->token);
+    }
+
+    /** @param array<string, mixed> $body */
+    private function post(string $url, array $body, string $token): Response
+    {
+        return self::$kernel->handle(Request::create($url, 'POST', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$token, 'CONTENT_TYPE' => 'application/json'], content: json_encode($body, JSON_THROW_ON_ERROR)));
     }
 
     /** @return array<string, mixed> */
@@ -252,12 +353,27 @@ final class RecordingCloseGateway implements PaymentCloseGatewayInterface
     public int $calls = 0;
     public PaymentCloseResult $result;
     public ?\Throwable $error = null;
+
+    /** @var array<string, PaymentCloseResult> */
+    public array $inspections = [];
+
+    /** @var list<array{string, string}> */
+    public array $operations = [];
+
     public function __construct() { $this->result = new PaymentCloseResult(closed: true); }
     public static function payment(): string { return 'example-pay'; }
-    public function close(Invoice $invoice): PaymentCloseResult
+    public function inspect(Invoice $invoice, PaymentCloseBudget $budget): PaymentCloseResult
     {
+        $this->operations[] = ['inspect', $invoice->getUuid()];
+        return $this->inspections[$invoice->getUuid()] ?? new PaymentCloseResult(closeable: true);
+    }
+
+    public function close(Invoice $invoice, PaymentCloseBudget $budget): PaymentCloseResult
+    {
+        $this->operations[] = ['close', $invoice->getUuid()];
         ++$this->calls;
         if ($this->error !== null) throw $this->error;
         return $this->result;
     }
+
 }

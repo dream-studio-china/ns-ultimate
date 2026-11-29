@@ -181,6 +181,7 @@ final class HuifuPaymentFlowTest extends KernelTestCase
             $signer,
             $parser,
             $invoiceService,
+            self::getContainer()->get(\NsUltimate\Business\Payment\Service\InvoicePaymentCloseService::class),
         );
         // A delivery recorded by an interrupted attempt must still be applied
         // instead of being acknowledged as if it had already completed.
@@ -361,6 +362,7 @@ final class HuifuPaymentFlowTest extends KernelTestCase
             $parser,
             $invoiceService,
             $pendingRefunds,
+            self::getContainer()->get(\NsUltimate\Business\Payment\Service\InvoicePaymentCloseService::class),
         );
         $due = array_map(static fn (HuifuRefund $dueRefund): string => $dueRefund->getUuid(), $reconciliation->dueRefunds(10));
         self::assertContains($pending->getUuid(), $due);
