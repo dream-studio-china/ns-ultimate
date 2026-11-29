@@ -114,6 +114,9 @@ export const storeSchema = z.object({
   settings: settingsSchema,
   paymentSetting: z.unknown().nullable().optional(),
 }).passthrough()
+export const storeChoicesSchema = z.array(z.object({
+  uuid, name: z.string(), code: z.string(), role: z.string().optional(),
+}).passthrough())
 export const membershipSchema = z.object({ status: z.string(), role: z.string() })
 export const profileSchema = z.object({ uuid, username: z.string().nullable(), roles: z.array(z.string()) })
 export const authorizationSchema = z.object({
@@ -207,7 +210,10 @@ export const sessionOrderSchema = z.preprocess(withOrderDiscountSummary, z.objec
   diningModeUuid: optionalDiningModeUuidSchema,
   diningModeName: optionalDiningModeNameSchema,
   canReplace: z.boolean(), canCancel: z.boolean(),
+  mergedIntoOrderUuid: uuid.nullable().optional(),
+  mergedSourceOrderUuids: z.array(uuid).optional(),
   changeBlockedReason: z.string().max(80).nullable().optional().transform((value) => value ?? null),
+  cancelBlockedReason: z.string().max(80).nullable().optional(),
   replaceBlockedReason: z.string().max(80).nullable().optional().transform((value) => value ?? null),
 }))
 const diningModeSnapshotSchema = z.unknown().nullable().optional().transform((value): DiningMode | null => value == null ? null : normalizeDiningMode(value))
@@ -530,8 +536,10 @@ export class StoreApi {
   async counterSession(id: string) {
     return this.client.data(`${this.base}/counter-operations/counters/${uuid.parse(id)}`, counterSessionSchema)
   }
-  async orderInvoiceReference(tradeOrderUuid: string): Promise<string | null> {
-    const data = await this.client.data(`/api/v1/app/orders/${uuid.parse(tradeOrderUuid)}`, z.unknown())
+  async tradeOrderInvoiceReference(tradeOrderUuid: string): Promise<string | null> {
+    // Counter sessions expose only hasInvoice. The public payment projection is the
+    // existing staff-readable contract that resolves the linked Invoice UUID.
+    const data = await this.client.data(`/api/v1/public/orders/${uuid.parse(tradeOrderUuid)}/payment`, z.unknown())
     return invoiceReferenceUuid(data)
   }
   async closeFailedPayment(tradeOrderUuid: string, invoiceUuid: string, commandUuid: string, reason: string): Promise<PaymentCloseResult> {

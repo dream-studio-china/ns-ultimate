@@ -12,16 +12,20 @@ const printRuleId = '10000000-0000-4000-8000-000000000010'
 const labelPrintRuleId = '10000000-0000-4000-8000-000000000011'
 const paidPrintRuleId = '10000000-0000-4000-8000-000000000012'
 const confirmedPrintRuleId = '10000000-0000-4000-8000-000000000013'
+const mergedOrderId = '20000000-0000-4000-8000-000000000001'
+const paidOrderId = '30000000-0000-4000-8000-000000000001'
 const store = { uuid: storeId, name: 'Dining contract', code: 'D1', currency: 'USD', timezone: 'UTC' }
 const item = { specificationUuid: specId, productName: 'Soup', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }
 const stamp = '2026-10-31T10:00:00+00:00'
 
-async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: boolean; conflict?: boolean; uncertain?: boolean; empty?: boolean; customerOrder?: boolean; pendingOrder?: boolean; payingOrder?: boolean; failedInvoice?: boolean; paymentClose?: 'success' | 'already-paid' | 'network'; paymentCloseAccess?: boolean; printAccess?: boolean; printOptions?: boolean; legacyPrintOptions?: boolean; recommended?: boolean; editOnly?: boolean; cancelOnly?: boolean; noReplace?: boolean; orderCount?: number; discountedOrder?: boolean } = {}) {
+async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: boolean; conflict?: boolean; uncertain?: boolean; empty?: boolean; customerOrder?: boolean; pendingOrder?: boolean; payingOrder?: boolean; failedInvoice?: boolean; invoiceOrder?: boolean; mergedOrder?: boolean; paidOrder?: boolean; cancelFailure?: { status: number; message: string }; paymentClose?: 'success' | 'already-paid' | 'network'; paymentCloseAccess?: boolean; printAccess?: boolean; printOptions?: boolean; legacyPrintOptions?: boolean; recommended?: boolean; editOnly?: boolean; cancelOnly?: boolean; noReplace?: boolean; orderCount?: number; discountedOrder?: boolean } = {}) {
   const requests: { path: string; method: string; body: Record<string, unknown> | null }[] = []
   let revision = 0
   let session: { uuid: string; participantCount: number; notes: string; startedAt: string; revision: number } | null = options.empty ? null : { uuid: sessionId, participantCount: 3, notes: 'Birthday', startedAt: stamp, revision }
   const initialStatus = options.pendingOrder ? 'pending' : options.customerOrder ? 'confirmed' : 'completed'
-  let orders: { uuid: string; status: string; operationalStatus: string; paymentStatus: string | null; hasInvoice: boolean; currency: string; totalAmount: number; originalAmount?: number; discountAmount?: number; discounts?: { name: string; type: string | null; amount: number }[]; notes: string; createdAt: string; items: typeof item[]; diningModeUuid: string; diningModeName: string; canReplace: boolean; canCancel: boolean }[] = options.empty ? [] : Array.from({ length: options.orderCount ?? 1 }, (_, index) => ({ uuid: `10000000-0000-4000-8000-${String(9 + index).padStart(12, '0')}`, status: initialStatus, operationalStatus: initialStatus === 'completed' ? 'fulfilled' : 'pending_validation', paymentStatus: options.payingOrder ? 'paying' : options.failedInvoice ? 'failed' : null, hasInvoice: Boolean(options.failedInvoice), currency: 'USD', totalAmount: options.discountedOrder ? 1390 : 1590, ...(options.discountedOrder ? { originalAmount: 1590, discountAmount: 200, discounts: [{ name: '会员优惠', type: 'member_discount', amount: 200 }] } : {}), notes: '', createdAt: stamp, items: [item], diningModeUuid: 'dining-mode-hotpot', diningModeName: '火锅', canReplace: initialStatus === 'confirmed', canCancel: initialStatus === 'pending' || initialStatus === 'confirmed' }))
+  let orders: { uuid: string; status: string; operationalStatus: string; paymentStatus: string | null; hasInvoice: boolean; cancelBlockedReason?: string | null; currency: string; totalAmount: number; originalAmount?: number; discountAmount?: number; discounts?: { name: string; type: string | null; amount: number }[]; notes: string; createdAt: string; items: typeof item[]; diningModeUuid: string; diningModeName: string; canReplace: boolean; canCancel: boolean }[] = options.empty ? [] : Array.from({ length: options.orderCount ?? 1 }, (_, index) => ({ uuid: `10000000-0000-4000-8000-${String(9 + index).padStart(12, '0')}`, status: initialStatus, operationalStatus: initialStatus === 'completed' ? 'fulfilled' : 'pending_validation', paymentStatus: options.payingOrder ? 'paying' : options.failedInvoice ? 'failed' : options.invoiceOrder ? 'pending' : null, hasInvoice: Boolean(options.failedInvoice || options.invoiceOrder), ...(options.failedInvoice || options.invoiceOrder ? { cancelBlockedReason: 'payment_started' } : {}), currency: 'USD', totalAmount: options.discountedOrder ? 1390 : 1590, ...(options.discountedOrder ? { originalAmount: 1590, discountAmount: 200, discounts: [{ name: '会员优惠', type: 'member_discount', amount: 200 }] } : {}), notes: '', createdAt: stamp, items: [item], diningModeUuid: 'dining-mode-hotpot', diningModeName: '火锅', canReplace: initialStatus === 'confirmed', canCancel: initialStatus === 'pending' || initialStatus === 'confirmed' }))
+  if (options.mergedOrder && orders[0]) orders.unshift({ ...orders[0], uuid: mergedOrderId, status: 'merged', operationalStatus: 'cancelled', paymentStatus: null, hasInvoice: false, canReplace: false, canCancel: false })
+  if (options.paidOrder && orders[0]) orders.push({ ...orders[0], uuid: paidOrderId, status: 'confirmed', paymentStatus: 'paid', hasInvoice: true, canReplace: false, canCancel: false })
   const receipts = new Map<string, Record<string, unknown>>()
   const version = () => revision.toString(16).padStart(64, 'a')
   const newOrderUuid = () => `10000000-0000-4000-8000-${String(revision + 10).padStart(12, '0')}`
@@ -45,7 +49,7 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
     const list = (items: unknown[]) => respond({ items, page: Number(url.searchParams.get('page') ?? 1), total: items.length, hasNext: false })
     if (path === '/api/auth/login') return route.fulfill({ json: { access_token: 'counter-test-only', refresh_token: 'refresh-test-only', expires_in: 600 } })
     expect(request.headers().authorization).toBe('Bearer counter-test-only')
-    if (path === '/api/v1/app/stores') return route.fulfill({ json: { code: 0, data: [store], paginator: { page: 1, has_next: false } } })
+    if (path === '/api/v1/app/me/stores') return route.fulfill({ json: { code: 0, data: [{ uuid: storeId, name: store.name, code: store.code, role: 'manager' }] } })
     if (path === `/api/v1/app/stores/${storeId}`) return respond(store)
     if (path.endsWith('/membership')) return respond({ status: 'active', role: 'manager' })
     if (path.endsWith('/users/me')) return respond({ uuid: storeId, username: 'counter-staff', roles: ['ROLE_USER'] })
@@ -55,7 +59,7 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
       const storeScopes = {
         ...Object.fromEntries(sessionActions.map((action) => [`store:counter_session:${action}`, [storeId]])),
         ...Object.fromEntries(orderActions.map((action) => [`store:counter_order:${action}`, [storeId]])),
-        ...(options.failedInvoice && options.paymentCloseAccess !== false ? { 'store:order:payment_close': [storeId] } : {}),
+        ...((options.failedInvoice || options.invoiceOrder) && options.paymentCloseAccess !== false ? { 'store:order:payment_close': [storeId] } : {}),
         ...(options.printAccess !== false ? { 'store:order:print': [storeId] } : {}),
       }
       return respond({ permissions: Object.keys(storeScopes), storeScopes })
@@ -64,7 +68,7 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
     if (path.endsWith(`/counter-operations/counters/${counterId}`)) return respond(view())
     if (path.endsWith('/counter-operations/catalog')) return list([{ uuid: specId, productName: 'Soup', name: 'Regular', price: 1590, available: true, recommendationLevel: options.recommended ? 2 : 0 }])
     if (path === '/api/v1/app/products') return route.fulfill({ json: { code: 0, data: [{ id: 1, uuid: productId, name: 'Soup', status: 'active', recommendationLevel: options.recommended ? 2 : 0, metadata: null, category: { id: 1, uuid: categoryId, name: 'Menu', enabled: true }, specifications: [{ id: 1, uuid: specId, name: 'Regular', price: 1590, status: 'active', sort: 0 }] }], paginator: { page: 1, has_next: false } } })
-    if (method === 'GET' && path === `/api/v1/app/orders/${orderId}`) return respond({ uuid: orderId, invoiceUuid: invoiceId, paymentStatus: 'failed' })
+    if (method === 'GET' && path === `/api/v1/public/orders/${orderId}/payment`) return respond({ orderUuid: orderId, invoice: { uuid: invoiceId, status: 'failed' } })
     if (method === 'GET' && path === `/api/v1/store/${storeId}/operations/print-options`) {
       const printOptions = [
         { ruleUuid: printRuleId, name: '手打结账小票', deviceName: '前台打印机', kind: 'receipt', copies: 1, ticketMode: 'single', events: ['manual'] },
@@ -103,13 +107,13 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
     if (paymentClose && method === 'POST') {
       const tradeOrderUuid = paymentClose[1]!
       expect(body).toMatchObject({ invoiceUuid: invoiceId, commandUuid: expect.any(String) })
-      expect(body!.reason).toBe('Payment failed; release invoice before retry or order changes.')
+      expect(['Payment failed; release invoice before retry or order changes.', 'Release linked invoice before cancelling order.']).toContain(body!.reason)
       if (options.paymentClose === 'network') return route.abort('failed')
       if (options.paymentClose === 'already-paid') {
         orders = orders.map((order) => order.uuid === tradeOrderUuid ? { ...order, paymentStatus: 'paid' } : order)
         return route.fulfill({ status: 409, json: { code: 409, message: 'payment_already_paid', data: { status: 'paid', tradeOrderUuid, invoiceUuid: invoiceId, released: false } } })
       }
-      orders = orders.map((order) => order.uuid === tradeOrderUuid ? { ...order, paymentStatus: null, hasInvoice: false } : order)
+      orders = orders.map((order) => order.uuid === tradeOrderUuid ? { ...order, paymentStatus: null, hasInvoice: false, cancelBlockedReason: null } : order)
       return respond({ status: 'closed', tradeOrderUuid, invoiceUuid: invoiceId, invoiceStatus: 'cancelled', released: true })
     }
     if (method === 'POST' && path.includes('/counter-operations/counters/')) {
@@ -128,8 +132,9 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
       const result: Record<string, unknown> = { counterUuid: counterId, sessionUuid: sessionId }
       if (path.endsWith('/orders/cancel')) {
         expect(body!.reason).toBeTruthy()
+        if (options.cancelFailure) return route.fulfill({ status: options.cancelFailure.status, json: { code: options.cancelFailure.status, message: options.cancelFailure.message } })
         const target = orders.find((order) => order.uuid === body!.orderUuid)!
-        expect(target.canCancel).toBe(true)
+        expect(target.status).toBe('confirmed')
         orders = orders.map((order) => order.uuid === body!.orderUuid ? { ...order, status: 'cancelled', operationalStatus: 'cancelled', canReplace: false, canCancel: false } : order)
         result.orderUuid = body!.orderUuid
         result.status = 'cancelled'
@@ -163,7 +168,6 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
   await page.getByLabel('账号', { exact: true }).fill('counter-staff')
   await page.getByLabel('密码', { exact: true }).fill('test-only-password')
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await page.getByRole('button', { name: 'Dining contract D1', exact: true }).click()
   await expect(page.locator('.dining-card')).toBeVisible()
   return requests
 }
@@ -376,7 +380,7 @@ test('failed invoice release requires the independent payment-close grant', asyn
   await page.getByRole('button', { name: 'Window table', exact: true }).click()
   await expect(page.locator('.dining-round')).toContainText('已关联支付单')
   await page.waitForTimeout(300)
-  expect(requests.some((request) => request.path.endsWith('/payment/close') || request.path === `/api/v1/app/orders/${orderId}`)).toBe(false)
+  expect(requests.some((request) => request.path.endsWith('/payment/close') || request.path === `/api/v1/public/orders/${orderId}/payment`)).toBe(false)
   await expect(page.getByRole('button', { name: '收款', exact: true })).toHaveCount(0)
 })
 
@@ -523,6 +527,72 @@ test('an eligible order can be cancelled and closes the order dialog', async ({ 
   await expect(page.locator('.dining-card-mode')).toHaveCount(0)
   const write = requests.find((request) => request.path.endsWith('/orders/cancel'))!
   expect(write.body).toMatchObject({ orderUuid: '10000000-0000-4000-8000-000000000009', reason: '收银端取消所选未结订单', commandUuid: expect.any(String), version: expect.any(String) })
+})
+
+test('cancel mode only shows the latest confirmed order for the current table', async ({ page }) => {
+  const requests = await setup(page, { customerOrder: true, orderCount: 2, mergedOrder: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '取消订单', exact: true }).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(1)
+  await expect(page.getByRole('checkbox', { name: '选择订单 #20000000', exact: true })).toHaveCount(0)
+  const current = page.getByRole('checkbox')
+  await expect(current).toBeEnabled()
+  await current.check()
+  await page.getByRole('button', { name: '取消所选订单', exact: true }).click()
+  await page.getByRole('button', { name: '确认取消', exact: true }).click()
+  await expect.poll(() => requests.find((request) => request.path.endsWith('/orders/cancel'))?.body?.orderUuid).toBe('10000000-0000-4000-8000-000000000010')
+})
+
+test('an invoice-linked order closes payment before submitting cancellation', async ({ page }) => {
+  const requests = await setup(page, { customerOrder: true, invoiceOrder: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '取消订单', exact: true }).click()
+  const current = page.getByRole('checkbox')
+  await expect(current).toBeEnabled()
+  await current.check()
+  await page.getByRole('button', { name: '取消所选订单', exact: true }).click()
+  await page.getByRole('button', { name: '确认取消', exact: true }).click()
+  await expect.poll(() => requests.filter((request) => request.path.endsWith('/payment/close') || request.path.endsWith('/orders/cancel')).length).toBe(2)
+  const writes = requests.filter((request) => request.path.endsWith('/payment/close') || request.path.endsWith('/orders/cancel'))
+  expect(writes.map((request) => request.path)).toEqual([
+    `/api/v1/store/${storeId}/trade-orders/${orderId}/payment/close`,
+    `/api/v1/store/${storeId}/counter-operations/counters/${counterId}/orders/cancel`,
+  ])
+  expect(writes[0]!.body).toMatchObject({ invoiceUuid: invoiceId, reason: 'Release linked invoice before cancelling order.' })
+  expect(writes[1]!.body?.orderUuid).toBe(orderId)
+})
+
+test('cancellation stops when payment close discovers the invoice was paid', async ({ page }) => {
+  const requests = await setup(page, { customerOrder: true, invoiceOrder: true, paymentClose: 'already-paid' })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '取消订单', exact: true }).click()
+  await page.getByRole('checkbox').check()
+  await page.getByRole('button', { name: '取消所选订单', exact: true }).click()
+  await page.getByRole('button', { name: '确认取消', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('订单已确认收款，不能直接取消；请使用退款。')
+  expect(requests.filter((request) => request.path.endsWith('/payment/close'))).toHaveLength(1)
+  expect(requests.some((request) => request.path.endsWith('/orders/cancel'))).toBe(false)
+})
+
+test('a paid current batch is shown as ineligible and no older batch is selectable', async ({ page }) => {
+  await setup(page, { customerOrder: true, paidOrder: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '取消订单', exact: true }).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(1)
+  await expect(page.getByRole('checkbox')).toBeDisabled()
+  await expect(page.getByRole('status').filter({ hasText: '订单已确认收款，不能直接取消' })).toBeVisible()
+  await expect(page.getByText('当前桌台没有符合取消条件的未结订单。', { exact: true })).toBeVisible()
+})
+
+test('cancellation failure shows the HTTP status and backend message', async ({ page }) => {
+  await setup(page, { customerOrder: true, cancelFailure: { status: 409, message: 'staff_order_locked' } })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '取消订单', exact: true }).click()
+  await page.getByRole('checkbox', { name: '选择订单 #10000000', exact: true }).check()
+  await page.getByRole('button', { name: '取消所选订单', exact: true }).click()
+  await page.getByRole('button', { name: '确认取消', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('订单 #10000000')
+  await expect(page.getByRole('alert')).toContainText('HTTP 409 · staff_order_locked')
 })
 
 test('cancellation is disabled without its independent grant', async ({ page }) => {
