@@ -23,6 +23,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use NsUltimate\Business\Counter\Entity\Counter;
 use NsUltimate\Business\Payment\Contract\PaymentCloseGatewayInterface;
+use NsUltimate\Business\Payment\DTO\PaymentCloseBudget;
 use NsUltimate\Business\Payment\DTO\PaymentCloseResult;
 use NsUltimate\Business\Payment\Service\PaymentCloseGatewayRegistry;
 use NsUltimate\Business\Store\Entity\Product;
@@ -204,7 +205,8 @@ final class CounterOperationsTest extends KernelTestCase
     {
         self::getContainer()->set(PaymentCloseGatewayRegistry::class, new PaymentCloseGatewayRegistry([new class implements PaymentCloseGatewayInterface {
             public static function payment(): string { return 'close-test'; }
-            public function close(Invoice $invoice): PaymentCloseResult { return new PaymentCloseResult(closed: true); }
+            public function inspect(Invoice $invoice, PaymentCloseBudget $budget): PaymentCloseResult { return new PaymentCloseResult(closeable: true); }
+            public function close(Invoice $invoice, PaymentCloseBudget $budget): PaymentCloseResult { return new PaymentCloseResult(closed: true); }
         }]));
         $this->startCustomerSession();
         $first = $this->place(); $this->project($first['orderUuid']);

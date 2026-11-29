@@ -7,6 +7,7 @@ namespace NsUltimate\Business\HuifuFin\Service\Payment;
 use App\Payment\DTO\PaymentNotifyResult;
 use App\Payment\Entity\Invoice;
 use App\Payment\Service\InvoiceServiceInterface;
+use App\Trade\Entity\Order;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use NsUltimate\Business\HuifuFin\Client\HuifuClientInterface;
@@ -17,6 +18,7 @@ use NsUltimate\Business\HuifuFin\Entity\HuifuPaymentAttempt;
 use NsUltimate\Business\HuifuFin\Entity\HuifuRefund;
 use NsUltimate\Business\HuifuFin\Service\Configuration\HuifuProfileResolver;
 use NsUltimate\Business\HuifuFin\Service\Refund\HuifuRefundWorkflow;
+use NsUltimate\Business\Payment\Service\InvoicePaymentCloseService;
 
 final class HuifuReconciliationService
 {
@@ -28,6 +30,7 @@ final class HuifuReconciliationService
         private readonly HuifuResponseParser $responses,
         private readonly InvoiceServiceInterface $invoices,
         private readonly HuifuRefundWorkflow $refunds,
+        private readonly InvoicePaymentCloseService $closures,
     ) {
     }
 
@@ -57,6 +60,12 @@ final class HuifuReconciliationService
         $lockedInvoice = null;
         $connection->beginTransaction();
         try {
+            // Serialize with Trade closure before locking the attempt or applying a payment.
+            $invoice = $attempt->getInvoice();
+            if ($invoice instanceof Invoice && $invoice->getSourceType() === 'trade_order') {
+                $this->entityManager->getRepository(Order::class)->findByUuidForUpdate($invoice->getSourceId());
+                $this->entityManager->refresh($invoice, LockMode::PESSIMISTIC_WRITE);
+            }
             /** @var HuifuPaymentAttempt|null $attempt */
             $attempt = $this->entityManager->find(
                 HuifuPaymentAttempt::class,
@@ -67,6 +76,28 @@ final class HuifuReconciliationService
                 throw new \RuntimeException('The Huifu payment attempt was not found.');
             }
             if (in_array($attempt->getStatus(), [HuifuPaymentAttempt::STATUS_SUCCEEDED, HuifuPaymentAttempt::STATUS_CLOSED], true)) {
+                if ($attempt->getStatus() === HuifuPaymentAttempt::STATUS_CLOSED
+                    && $attempt->getProviderTransStatus() === 'F'
+                    && $this->responses->transStatus($responseData) === 'S' && $this->responses->successful($response)) {
+                    $lockedInvoice = $attempt->getInvoice();
+                    if (!$lockedInvoice instanceof Invoice || !$this->matchesOriginalCollection($attempt, $responseData)) {
+                        throw new \RuntimeException('Huifu reconciliation does not match the closed payment attempt.');
+                    }
+                    $transactionId = is_string($responseData['out_trans_id'] ?? null) ? $responseData['out_trans_id'] : null;
+                    $paidAt = $this->date($responseData['end_time'] ?? null);
+                    $this->closures->recordCollection($lockedInvoice, new PaymentNotifyResult(
+                        payment: HuifuPaymentGateway::PAYMENT,
+                        outTradeNo: $lockedInvoice->getOutTradeNo(),
+                        status: Invoice::STATUS_PAID,
+                        amount: $attempt->getAmount(),
+                        currency: $attempt->getCurrency(),
+                        transactionId: $transactionId,
+                        paidAt: $paidAt,
+                    ), false);
+                    $attempt->markQueried()->setResponseSnapshot($this->snapshot($responseData));
+                    $attempt->markSucceeded($transactionId, $paidAt);
+                    $this->entityManager->flush();
+                }
                 $connection->commit();
 
                 return $attempt;
@@ -126,6 +157,21 @@ final class HuifuReconciliationService
     public function queryRefund(HuifuRefund $refund): HuifuRefund
     {
         return $this->refunds->refresh($refund);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function matchesOriginalCollection(HuifuPaymentAttempt $attempt, array $data): bool
+    {
+        if (($data['huifu_id'] ?? null) !== $attempt->getHuifuId()
+            || (!isset($data['req_date']) && !isset($data['org_req_date']))
+            || (!isset($data['req_seq_id']) && !isset($data['org_req_seq_id']))) return false;
+        foreach (['req_date' => $attempt->getReqDate(), 'org_req_date' => $attempt->getReqDate(),
+            'req_seq_id' => $attempt->getReqSeqId(), 'org_req_seq_id' => $attempt->getReqSeqId()] as $field => $expected) {
+            if (array_key_exists($field, $data) && (!is_scalar($data[$field]) || (string) $data[$field] !== $expected)) return false;
+        }
+        $currency = array_key_exists('currency', $data) ? $data['currency'] : $attempt->getCurrency();
+        return is_string($currency) && strtoupper($currency) === $attempt->getCurrency()
+            && is_string($data['trans_amt'] ?? null) && $this->amountToCents($data['trans_amt']) === $attempt->getAmount();
     }
 
     /** @return list<HuifuPaymentAttempt> */
@@ -198,7 +244,7 @@ final class HuifuReconciliationService
      *  @return array<string, mixed> */
     private function snapshot(array $data): array
     {
-        $keys = ['resp_code', 'resp_desc', 'req_seq_id', 'req_date', 'huifu_id', 'trans_amt', 'trans_stat', 'out_trans_id', 'hf_seq_id', 'end_time'];
+        $keys = ['resp_code', 'resp_desc', 'req_seq_id', 'req_date', 'org_req_seq_id', 'org_req_date', 'huifu_id', 'trans_amt', 'currency', 'trans_stat', 'trans_status', 'out_trans_id', 'hf_seq_id', 'end_time'];
         $snapshot = [];
         foreach ($keys as $key) {
             if (array_key_exists($key, $data)) {

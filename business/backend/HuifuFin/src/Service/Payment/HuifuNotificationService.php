@@ -8,6 +8,7 @@ use App\Payment\DTO\PaymentNotifyResult;
 use App\Payment\Entity\Invoice;
 use App\Payment\Exception\PaymentVerificationException;
 use App\Payment\Service\InvoiceServiceInterface;
+use App\Trade\Entity\Order;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use NsUltimate\Business\HuifuFin\Client\HuifuResponseParser;
@@ -15,6 +16,7 @@ use NsUltimate\Business\HuifuFin\Client\HuifuSigner;
 use NsUltimate\Business\HuifuFin\Entity\HuifuPaymentAttempt;
 use NsUltimate\Business\HuifuFin\Entity\HuifuWebhookEvent;
 use NsUltimate\Business\HuifuFin\Service\Configuration\HuifuProfileResolver;
+use NsUltimate\Business\Payment\Service\InvoicePaymentCloseService;
 use Symfony\Component\HttpFoundation\Request;
 
 final class HuifuNotificationService
@@ -25,6 +27,7 @@ final class HuifuNotificationService
         private readonly HuifuSigner $signer,
         private readonly HuifuResponseParser $responses,
         private readonly InvoiceServiceInterface $invoices,
+        private readonly InvoicePaymentCloseService $closures,
     ) {
     }
 
@@ -109,6 +112,12 @@ final class HuifuNotificationService
         $connection = $this->entityManager->getConnection();
         $connection->beginTransaction();
         try {
+            // Match Trade closure's order → Invoice → attempt lock ordering.
+            $invoice = $attempt->getInvoice();
+            if ($invoice instanceof Invoice && $invoice->getSourceType() === 'trade_order') {
+                $this->entityManager->getRepository(Order::class)->findByUuidForUpdate($invoice->getSourceId());
+                $this->entityManager->refresh($invoice, LockMode::PESSIMISTIC_WRITE);
+            }
             /** @var HuifuPaymentAttempt|null $attempt */
             $attempt = $this->entityManager->find(
                 HuifuPaymentAttempt::class,
@@ -117,6 +126,31 @@ final class HuifuNotificationService
             );
             if (!$attempt instanceof HuifuPaymentAttempt) {
                 throw new PaymentVerificationException('The Huifu payment attempt was not found.');
+            }
+            if ($attempt->getStatus() === HuifuPaymentAttempt::STATUS_CLOSED && $attempt->getProviderTransStatus() === 'F') {
+                if ($transStatus === 'S') {
+                    $invoice = $attempt->getInvoice();
+                    if (!$invoice instanceof Invoice || $amount !== $attempt->getAmount() || $currency !== $attempt->getCurrency()) {
+                        throw new PaymentVerificationException('Huifu notification does not match the closed payment attempt.');
+                    }
+                    $payment = new PaymentNotifyResult(
+                        payment: HuifuPaymentGateway::PAYMENT,
+                        outTradeNo: $invoice->getOutTradeNo(),
+                        status: Invoice::STATUS_PAID,
+                        amount: $amount,
+                        currency: $currency,
+                        transactionId: isset($data['out_trans_id']) ? (string) ($data['out_trans_id']) : null,
+                    );
+                    $this->closures->recordCollection($invoice, $payment, false);
+                    $attempt->markSucceeded($payment->transactionId);
+                    $event->markProcessed();
+                } else {
+                    $event->markIgnored('Notification ignored for a channel-confirmed closed payment.');
+                }
+                $this->entityManager->flush();
+                $connection->commit();
+
+                return 'RECV_ORD_ID_'.(string) ($data['req_seq_id'] ?? '');
             }
             if ($attempt->getStatus() === HuifuPaymentAttempt::STATUS_SUCCEEDED) {
                 if ($transStatus === 'S') {

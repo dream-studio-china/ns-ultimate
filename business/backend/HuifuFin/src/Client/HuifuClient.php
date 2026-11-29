@@ -20,7 +20,7 @@ final class HuifuClient implements HuifuClientInterface
     ) {
     }
 
-    public function post(string $path, array $payload, string $environment = 'production'): array
+    public function post(string $path, array $payload, string $environment = 'production', ?float $maxDuration = null): array
     {
         $baseUrl = $environment === 'sandbox' ? $this->sandboxBaseUrl : $this->baseUrl;
         if ($baseUrl === '') {
@@ -38,8 +38,8 @@ final class HuifuClient implements HuifuClientInterface
             $response = $this->httpClient->request('POST', $url, [
                 'json' => $payload,
                 'headers' => ['Content-Type' => 'application/json; charset=utf-8'],
-                'timeout' => 10,
-                'max_duration' => 20,
+                'timeout' => min(10.0, $maxDuration ?? 10.0),
+                'max_duration' => min(20.0, $maxDuration ?? 20.0),
             ]);
             $status = $response->getStatusCode();
             $content = $response->getContent(false);
