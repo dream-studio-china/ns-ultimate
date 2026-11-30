@@ -54,8 +54,8 @@ follow-up record remains after refund; the Invoice's financial status and
 refund history show the resolution. The public checkout projection does not
 expose the follow-up record.
 
-Customer Counter merge can proceed with locally unpaid Invoices. It preserves
-the original Invoice and does not ask the provider to close it. The old
-provider payment can still collect; a verified late collection is recorded
-separately and does not reduce the new order's balance. Staff merge policy is
-unchanged.
+Customer and [staff Counter merges](store-console-counter-operations.md#employee-order-merge)
+share payment eligibility checks and can proceed with locally unpaid Invoices.
+They preserve the original Invoice and do not ask the provider to close it. The
+old provider payment can still collect; a verified late collection is recorded
+separately and does not reduce the new order's balance.
