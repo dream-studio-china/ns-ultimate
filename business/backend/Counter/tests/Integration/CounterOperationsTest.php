@@ -10,7 +10,9 @@ use App\Authorization\Entity\Role;
 use App\Core\Utils\UUID;
 use App\Identity\Entity\User;
 use App\Identity\Security\TokenManager;
+use App\Payment\DTO\PaymentNotifyResult;
 use App\Payment\Entity\Invoice;
+use App\Payment\Service\InvoiceServiceInterface;
 use App\Store\Entity\Membership;
 use App\Store\Entity\Specification;
 use App\Store\Entity\Store;
@@ -22,16 +24,12 @@ use App\Trade\Service\OrderServiceInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use NsUltimate\Business\Counter\Entity\Counter;
-use NsUltimate\Business\Payment\Contract\PaymentCloseGatewayInterface;
-use NsUltimate\Business\Payment\DTO\PaymentCloseBudget;
-use NsUltimate\Business\Payment\DTO\PaymentCloseResult;
-use NsUltimate\Business\Payment\Service\PaymentCloseGatewayRegistry;
+use NsUltimate\Business\Counter\Service\CounterOrderMergeService;
 use NsUltimate\Business\Store\Entity\Product;
 use NsUltimate\Business\Store\Entity\StaffOperation;
 use NsUltimate\Business\Store\Service\SalesAvailabilityScope;
 use NsUltimate\Business\Store\Service\StaffOrderPricing;
 use NsUltimate\Business\Store\Service\StaffOrderService;
-use NsUltimate\Business\Store\Service\OrderPaymentCloseService;
 use NsUltimate\Integration\Backend\Kernel;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\HttpFoundation\Request;
@@ -201,32 +199,56 @@ final class CounterOperationsTest extends KernelTestCase
         self::assertSame($sourceUuids, $this->orderByUuid($result['orderUuid'])['mergedSourceOrderUuids']);
     }
 
-    public function testConfirmedPaymentClosureUnblocksMergeWithoutChangingItsGuards(): void
+    public function testStaffMergeAllowsPayingInvoiceWithoutClosureAndRechecksHistoricalCollections(): void
     {
-        self::getContainer()->set(PaymentCloseGatewayRegistry::class, new PaymentCloseGatewayRegistry([new class implements PaymentCloseGatewayInterface {
-            public static function payment(): string { return 'close-test'; }
-            public function inspect(Invoice $invoice, PaymentCloseBudget $budget): PaymentCloseResult { return new PaymentCloseResult(closeable: true); }
-            public function close(Invoice $invoice, PaymentCloseBudget $budget): PaymentCloseResult { return new PaymentCloseResult(closed: true); }
-        }]));
         $this->startCustomerSession();
         $first = $this->place(); $this->project($first['orderUuid']);
         $second = $this->place(); $this->project($second['orderUuid']);
         foreach ([$first, $second] as $source) $this->em->getConnection()->executeStatement('UPDATE trade_order SET status = ? WHERE uuid = ?', ['confirmed', $source['orderUuid']]);
         $this->em->clear();
         $order = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $first['orderUuid']]);
-        $invoice = (new Invoice())->setSourceType('trade_order')->setSourceId($order->getUuid())->setScene('order')->setAmount($order->getTotalAmount())->setCurrency('CNY')->setPayment('close-test')->setStatus(Invoice::STATUS_PAYING);
+        $invoice = (new Invoice())->setSourceType('trade_order')->setSourceId($order->getUuid())->setScene('order')->setAmount($order->getTotalAmount())->setCurrency('CNY')->setPayment('mock')->setStatus(Invoice::STATUS_PAYING);
         $this->em->persist($invoice);
-        $order->setInvoiceId($invoice->getUuid())->setPaymentStatus('pending'); $this->em->flush();
+        $order->setInvoiceId($invoice->getUuid())->setPaymentStatus('paying'); $this->em->flush();
         $base = '/counters/'.$this->counter->getUuid().'/merge/';
         self::assertTrue($this->view()['paymentHold']);
-        self::assertSame(409, $this->request('POST', $base.'preview', ['version' => $this->view()['version']])->getStatusCode());
-        $store = $this->em->getRepository(Store::class)->findOneBy(['uuid' => $this->store->getUuid()]);
-        self::getContainer()->get(OrderPaymentCloseService::class)->close($store, $first['orderUuid'], $this->user->getUuid(),
-            ['commandUuid' => UUID::v4(), 'invoiceUuid' => $invoice->getUuid(), 'reason' => 'Close payment before merging']);
-        self::assertFalse($this->view()['paymentHold']);
-        $response = $this->request('POST', $base.'preview', ['version' => $this->view()['version']]);
+        $input = ['version' => $this->view()['version']];
+        $response = $this->request('POST', $base.'preview', $input);
         self::assertSame(200, $response->getStatusCode(), $response->getContent());
-        self::assertCount(2, $this->data($response)['sourceOrderUuids']);
+        $quote = $this->data($response);
+        self::assertCount(2, $quote['sourceOrderUuids']);
+        $confirm = [...$input, 'quoteToken' => $quote['quoteToken'], 'commandUuid' => UUID::v4()];
+
+        $historical = (new Invoice())->setSourceType('trade_order')->setSourceId($order->getUuid())->setScene('order')
+            ->setAmount($order->getTotalAmount())->setCurrency('CNY')->setStatus(Invoice::STATUS_PAID);
+        $this->em->persist($historical);
+        $this->em->flush();
+        foreach (['preview' => $input, 'confirm' => $confirm] as $action => $body) {
+            $blocked = $this->request('POST', $base.$action, $body);
+            self::assertSame(409, $blocked->getStatusCode(), $blocked->getContent());
+            self::assertStringContainsString('staff_order_locked', $blocked->getContent());
+        }
+        $this->em->remove($this->em->find(Invoice::class, $historical->getId()));
+        $this->em->flush();
+        $merged = $this->data($this->request('POST', $base.'confirm', $confirm));
+        $source = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $first['orderUuid']]);
+        $invoice = $this->em->find(Invoice::class, $invoice->getId());
+        self::assertSame('merged', $source->getStatus());
+        self::assertSame($invoice->getUuid(), $source->getInvoiceId());
+        self::assertSame(Invoice::STATUS_PAYING, $invoice->getStatus());
+        $target = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $merged['orderUuid']]);
+        self::assertNull($target->getPaidAt());
+        $targetStatus = $target->getStatus();
+
+        self::getContainer()->get(InvoiceServiceInterface::class)->handleNotifyResult(new PaymentNotifyResult(
+            payment: 'mock', outTradeNo: $invoice->getOutTradeNo(), status: Invoice::STATUS_PAID,
+            amount: $invoice->getAmount(), currency: $invoice->getCurrency(), transactionId: 'staff-merge-late-collection',
+        ));
+        self::assertSame('merged', $source->getStatus());
+        self::assertSame(Invoice::STATUS_PAID, $invoice->getStatus());
+        self::assertSame($merged['orderUuid'], $invoice->getExtraData()[Invoice::EXTRA_PAID_FOLLOWUP]['mergedIntoOrderUuid']);
+        self::assertSame($targetStatus, $target->getStatus());
+        self::assertNull($target->getPaidAt());
     }
 
     public function testAcceptedCustomerOrdersCanBeMerged(): void
@@ -934,7 +956,8 @@ final class CounterOperationsTest extends KernelTestCase
             $storeOrders,
             $container->get('state_machine.order'),
             $container->get('state_machine.store_order'),
-            $container->get(SalesAvailabilityScope::class));
+            $container->get(SalesAvailabilityScope::class),
+            $container->get(CounterOrderMergeService::class));
         $store = $this->em->getRepository(Store::class)->findOneBy(['uuid' => $this->store->getUuid()]);
         $events = $this->em->getRepository(TradeOutboxMessage::class)->count([]);
         try {

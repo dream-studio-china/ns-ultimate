@@ -48,6 +48,7 @@ final class CounterSessionOperations
         #[Target('state_machine.order')] private readonly WorkflowInterface $workflow,
         #[Target('state_machine.store_order')] private readonly WorkflowInterface $storeOrderWorkflow,
         private readonly SalesAvailabilityScope $salesAvailabilityScope,
+        private readonly CounterOrderMergeService $merges,
     ) {}
 
     public function counter(Store $store, string $uuid, bool $lock = false): Counter
@@ -379,17 +380,11 @@ final class CounterSessionOperations
         $session = $prepared['session'];
         $target = $this->orders->create($store, $prepared['calculation'], $prepared['owner'], null,
             ['counterUuid' => $counterUuid, 'counterSessionUuid' => $session->getUuid(), 'counterSettlement' => true]);
-        foreach ($prepared['sources'] as $source) $this->em->persist(new OrderMerge($source->getUuid(), $target->getUuid()));
-        $this->em->flush();
-        foreach ($prepared['sources'] as $source) {
-            $this->workflow->apply($source, 'merge');
-            $source->setMetadata([...($source->getMetadata() ?? []), 'mergedIntoOrderUuid' => $target->getUuid()]);
+        $this->merges->applyPreparedMerge($prepared['sources'], $target, function (Order $source): void {
             $projection = $this->findCurrent(StoreOrder::class, ['tradeOrderUuid' => $source->getUuid()], true);
             if (!$projection instanceof StoreOrder) throw new HttpException(409, 'staff_order_locked');
             $this->storeOrders->cancel($projection);
-        }
-        $this->em->flush();
-        if ($this->workflow->can($target, 'confirm')) $this->workflow->apply($target, 'confirm');
+        });
         $session->changed();
         return ['before' => ['version' => $prepared['version'], 'sessionUuid' => $session->getUuid(), 'sourceOrderUuids' => $prepared['quote']['sourceOrderUuids'], 'targetUserUuid' => $prepared['owner']->getUuid()],
             'result' => ['counterUuid' => $counterUuid, 'sessionUuid' => $session->getUuid(), 'orderUuid' => $target->getUuid()]];
@@ -409,7 +404,7 @@ final class CounterSessionOperations
         $view = $this->view($counter, true);
         StaffCommandService::expectVersion($data, $view['version']);
         $session = $this->sessions->activeSession($counter);
-        if (!$counter->isEnabled() || !$session instanceof CounterSession || $view['paymentHold'] || count($view['orders']) >= 200) throw new HttpException(409, 'staff_order_locked');
+        if (!$counter->isEnabled() || !$session instanceof CounterSession || count($view['orders']) >= 200) throw new HttpException(409, 'staff_order_locked');
         $sources = []; $quantities = []; $sourceTotal = 0;
         foreach ($view['orders'] as $row) {
             if (in_array($row['status'], self::CLOSED, true)) continue;
@@ -419,7 +414,7 @@ final class CounterSessionOperations
             $event = $this->em->getRepository(TradeOutboxMessage::class)->findOneBy(['aggregateId' => $row['uuid'], 'topic' => 'trade.order.created.v1']);
             $snapshot = $event?->getPayload()['store'] ?? null;
             if (!$order instanceof Order || !$lifecycle instanceof OrderStoreLifecycle || !$projection instanceof StoreOrder
-                || $order->getStatus() !== Order::STATUS_CONFIRMED || $order->getInvoiceId() !== null || $order->getPaymentStatus() !== null
+                || $order->getStatus() !== Order::STATUS_CONFIRMED
                 || !in_array($lifecycle->getAcceptanceStatus(), [OrderStoreLifecycle::ACCEPTANCE_PENDING, OrderStoreLifecycle::ACCEPTANCE_ACCEPTED], true)
                 || $lifecycle->getFulfillmentStatus() !== OrderStoreLifecycle::FULFILLMENT_PENDING || !in_array($lifecycle->getVerificationStatus(), [OrderStoreLifecycle::VERIFICATION_PENDING, OrderStoreLifecycle::VERIFICATION_NOT_REQUIRED], true)
                 || !in_array($projection->getOperationalStatus(), [StoreOrder::STATUS_PENDING_VALIDATION, StoreOrder::STATUS_ACCEPTED], true)
@@ -428,6 +423,11 @@ final class CounterSessionOperations
                 || $this->em->getRepository(OrderMerge::class)->count(['sourceOrderUuid' => $row['uuid']]) !== 0
                 || !is_array($snapshot) || ($snapshot['uuid'] ?? null) !== $store->getUuid() || ($snapshot['requireInventory'] ?? null) !== false
                 || ($order->getMetadata()['_store']['uuid'] ?? null) !== $store->getUuid()) throw new HttpException(409, 'staff_order_locked');
+            try {
+                $this->merges->assertSourcePaymentEligible($order);
+            } catch (\DomainException $error) {
+                throw new HttpException(409, 'staff_order_locked', $error);
+            }
             foreach ($order->getItems() as $item) {
                 $spec = $item->getSpecificationUuid();
                 if ($spec === null || !UUID::is_valid($spec) || $item->getQuantity() < 1) throw new HttpException(409, 'staff_order_locked');

@@ -74,7 +74,7 @@ final class CounterOrderMergeService
                 if (!$this->inventory->hasValidInventory($order)) {
                     throw new \DomainException('A valid inventory reservation is required for every source order.');
                 }
-                $this->assertUnpaid($order, $lock);
+                $this->assertSourcePaymentEligible($order);
                 if ($this->em->getRepository(OrderCounter::class)->count(['tradeOrderUuid' => $order->getUuid()]) !== 1) {
                     throw new \DomainException('Orders bound to multiple counters cannot be merged.');
                 }
@@ -108,21 +108,7 @@ final class CounterOrderMergeService
                     OrderPromotionSnapshot::fromPricingMeta($calculation->meta),
                 ), $mergeStore,
             );
-            foreach ($orders as $source) {
-                $this->em->persist(new OrderMerge($source->getUuid(), $target->getUuid()));
-            }
-            $this->em->flush();
-            foreach ($orders as $source) {
-                $this->orderWorkflow->apply($source, 'merge');
-                $source->setMetadata([
-                    ...($source->getMetadata() ?? []),
-                    'mergedIntoOrderUuid' => $target->getUuid(),
-                ]);
-            }
-            $this->em->flush();
-            if ($this->orderWorkflow->can($target, 'confirm')) {
-                $this->orderWorkflow->apply($target, 'confirm');
-            }
+            $this->applyPreparedMerge($orders, $target);
             $this->em->flush();
             $this->em->getConnection()->commit();
             return $target;
@@ -134,7 +120,31 @@ final class CounterOrderMergeService
         }
     }
 
-    private function assertUnpaid(Order $order, LockMode $lock): void
+    /**
+     * Apply a prepared merge in the caller's transaction, with all source orders locked and validated.
+     *
+     * @param array<array-key, Order> $sources
+     * @param (callable(Order): void)|null $afterSourceMerged
+     */
+    public function applyPreparedMerge(array $sources, Order $target, ?callable $afterSourceMerged = null): void
+    {
+        foreach ($sources as $source) {
+            $this->em->persist(new OrderMerge($source->getUuid(), $target->getUuid()));
+        }
+        $this->em->flush();
+        foreach ($sources as $source) {
+            $this->orderWorkflow->apply($source, 'merge');
+            $source->setMetadata([...($source->getMetadata() ?? []), 'mergedIntoOrderUuid' => $target->getUuid()]);
+            if ($afterSourceMerged !== null) $afterSourceMerged($source);
+        }
+        $this->em->flush();
+        if ($this->orderWorkflow->can($target, 'confirm')) {
+            $this->orderWorkflow->apply($target, 'confirm');
+        }
+    }
+
+    /** Check payment eligibility after locking and refreshing the source order in the caller's transaction. */
+    public function assertSourcePaymentEligible(Order $order): void
     {
         if ($order->getPaidAt() !== null || $order->getRefundedAt() !== null
             || ($order->getPaymentStatus() !== null && !in_array($order->getPaymentStatus(), self::UNPAID_INVOICE_STATUSES, true))) {
@@ -147,8 +157,8 @@ final class CounterOrderMergeService
             ->where('i.sourceType = :type AND i.sourceId = :source')
             ->setParameter('type', 'trade_order')->setParameter('source', $order->getUuid())
             ->orderBy('i.id', 'ASC')->getQuery()->setHint(Query::HINT_REFRESH, true);
-        if ($lock !== LockMode::NONE) {
-            $query->setLockMode($lock);
+        if (!$this->em->getConnection()->getDatabasePlatform() instanceof SQLitePlatform) {
+            $query->setLockMode(LockMode::PESSIMISTIC_WRITE);
         }
         $linkedInvoiceFound = $order->getInvoiceId() === null;
         foreach ($query->getResult() as $invoice) {
