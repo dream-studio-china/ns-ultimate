@@ -732,6 +732,59 @@ final class CounterOperationsTest extends KernelTestCase
         self::assertSame(409, $this->request('POST', $path, [...$body, 'reason' => 'Changed retry'])->getStatusCode());
     }
 
+    public function testReplacementCanKeepOrReduceSoldOutItemsButCannotAddOrIncreaseThem(): void
+    {
+        $this->startCustomerSession();
+        $orderUuid = $this->place()['orderUuid'];
+        $this->project($orderUuid);
+        $input = $this->quoteInput();
+        $uuid = $this->spec->getUuid();
+        $product = $this->em->find(Specification::class, $this->spec->getId())->getProduct();
+        $other = (new Specification())->setProduct($product)->setName('Other variant')->setPrice(1590);
+        $this->em->persist($other);
+        $product->setIsSoldout(true);
+        $this->em->flush();
+        $base = '/counters/'.$this->counter->getUuid().'/orders/';
+        $replacement = [...$input, 'replaceOrderUuid' => $orderUuid];
+        $same = $this->data($this->request('POST', $base.'quote', $replacement));
+        self::assertSame(3180, $same['totalAmount']);
+
+        $reduced = [...$replacement, 'items' => [['specificationUuid' => $uuid, 'quantity' => 1]]];
+        $quote = $this->data($this->request('POST', $base.'quote', $reduced));
+        self::assertSame(1590, $quote['totalAmount']);
+        $command = [...$reduced, 'commandUuid' => UUID::v4(), 'quoteToken' => $quote['quoteToken'], 'reason' => 'Reduce quantity'];
+        $increased = [['specificationUuid' => $uuid, 'quantity' => 3]];
+        $added = [...$reduced['items'], ['specificationUuid' => $other->getUuid(), 'quantity' => 1]];
+        foreach ([
+            ['quote', [...$replacement, 'items' => $increased]],
+            ['quote', [...$replacement, 'items' => $added]],
+            ['quote', $input],
+            ['replace', [...$command, 'items' => $increased]],
+            ['replace', [...$command, 'items' => $added]],
+        ] as [$action, $body]) {
+            $response = $this->request('POST', $base.$action, $body);
+            self::assertSame(422, $response->getStatusCode(), $response->getContent());
+            self::assertStringContainsString('staff_order_item_unavailable', $response->getContent());
+        }
+
+        $product = $this->em->find(Specification::class, $this->spec->getId())->getProduct();
+        $settings = $product->getSettings();
+        // An invalid stored window fails closed regardless of the test clock.
+        $product->setSettings(['startSaleTime' => '10:00', 'endSaleTime' => '10:00']);
+        $this->em->flush();
+        $outsideWindow = $this->request('POST', $base.'quote', $reduced);
+        self::assertSame(422, $outsideWindow->getStatusCode(), $outsideWindow->getContent());
+        self::assertStringContainsString('staff_order_item_unavailable', $outsideWindow->getContent());
+        $product = $this->em->find(Specification::class, $this->spec->getId())->getProduct();
+        $product->setSettings($settings);
+        $this->em->flush();
+
+        $result = $this->data($this->request('POST', $base.'replace', $command));
+        self::assertSame('cancelled', $this->orderByUuid($orderUuid)['status']);
+        self::assertSame(1, $this->orderByUuid($result['orderUuid'])['items'][0]['quantity']);
+        self::assertTrue($this->em->find(Specification::class, $this->spec->getId())->getProduct()->isSoldout());
+    }
+
     public function testReplacementPricingUsesOriginalCustomerRatherThanEmployee(): void
     {
         $customer = (new User())->setUsername('priced-customer')->setEmail('priced-customer@example.test');

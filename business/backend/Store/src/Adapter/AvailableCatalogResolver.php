@@ -31,7 +31,11 @@ final readonly class AvailableCatalogResolver implements CatalogResolverInterfac
         $item = $this->inner->resolveForPricing($specificationId, $storeCode);
         if ($item === null || $this->salesAvailabilityScope->isMerging()) return $item;
         $product = $this->em->getRepository(CoreProduct::class)->findOneBy(['uuid' => $item->productUuid]);
-        if ($product instanceof Product && !$this->availability->isAvailable($product, new \DateTimeImmutable())) return null;
+        if ($product instanceof Product && !$this->availability->isAvailable(
+            $product,
+            new \DateTimeImmutable(),
+            ignoreSoldOut: $this->salesAvailabilityScope->retainsSpecification($item->uuid),
+        )) return null;
         return $item;
     }
 }
