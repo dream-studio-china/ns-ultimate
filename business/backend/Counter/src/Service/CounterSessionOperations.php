@@ -279,7 +279,13 @@ final class CounterSessionOperations
         $this->assertOrdering($counter, $view, $data);
         $original = array_key_exists('replaceOrderUuid', $data) ? $this->replacement($view, $data['replaceOrderUuid']) : null;
         if (!is_string($data['notes'] ?? null) || mb_strlen($data['notes']) > 1000) throw new HttpException(422, 'invalid_staff_order_notes');
-        $result = $this->pricing->calculate($store, $data['items'] ?? null, $original?->getUser());
+        $itemsInput = $data['items'] ?? null;
+        $result = $original === null
+            ? $this->pricing->calculate($store, $itemsInput)
+            : $this->salesAvailabilityScope->forReplacement(
+                $this->retainedSpecifications($original, $itemsInput),
+                fn () => $this->pricing->calculate($store, $itemsInput, $original->getUser()),
+            );
         $items = array_map(static fn(array $item): array => ['specificationUuid' => $item['specificationUuid'], 'productName' => $item['productSnapshot']['name'],
             'specificationName' => $item['specificationName'], 'quantity' => $item['quantity'], 'unitPrice' => $item['unitPrice'], 'amount' => $item['price']], $result->items);
         $policy = StoreSettings::from($store->getSettings())->toArray();
@@ -293,6 +299,27 @@ final class CounterSessionOperations
             foreach ($view['orders'] as $row) if ($row['uuid'] === $original->getUuid()) $before['order'] = $row;
         }
         return ['quote' => $quote, 'calculation' => $result, 'original' => $original, 'before' => $before];
+    }
+
+    /** @return array<string, true> */
+    private function retainedSpecifications(Order $original, mixed $input): array
+    {
+        $originalQuantities = [];
+        foreach ($original->getItems() as $item) {
+            $uuid = $item->getSpecificationUuid();
+            if ($uuid !== null) $originalQuantities[$uuid] = ($originalQuantities[$uuid] ?? 0) + $item->getQuantity();
+        }
+        // StaffOrderPricing still validates the complete request, including duplicate lines.
+        $retained = [];
+        foreach (is_array($input) ? $input : [] as $line) {
+            if (!is_array($line)) continue;
+            $uuid = $line['specificationUuid'] ?? null;
+            $quantity = $line['quantity'] ?? null;
+            if (is_string($uuid) && is_int($quantity) && $quantity > 0 && $quantity <= ($originalQuantities[$uuid] ?? 0)) {
+                $retained[$uuid] = true;
+            }
+        }
+        return $retained;
     }
 
     /** @param array<string, mixed> $view

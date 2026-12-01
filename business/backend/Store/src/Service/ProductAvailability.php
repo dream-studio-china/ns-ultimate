@@ -9,9 +9,9 @@ use NsUltimate\Business\Store\Entity\Product;
 final class ProductAvailability
 {
     /** Daily half-open interval in the owning store's timezone; overnight windows are supported. */
-    public function isAvailable(Product $product, \DateTimeImmutable $now): bool
+    public function isAvailable(Product $product, \DateTimeImmutable $now, bool $ignoreSoldOut = false): bool
     {
-        if ($product->isSoldout()) return false;
+        if (!$ignoreSoldOut && $product->isSoldout()) return false;
         $settings = $product->getSettings() ?? [];
         $start = $settings['startSaleTime'] ?? '';
         $end = $settings['endSaleTime'] ?? '';
