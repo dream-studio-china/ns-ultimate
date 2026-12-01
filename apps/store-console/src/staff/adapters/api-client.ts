@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 const tokensSchema = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1), expires_in: z.number().positive() })
 const storeUuidSchema = z.string().uuid()
+const blockerSchema = z.object({ reason: z.string().regex(/^[a-z_]{1,60}$/), orderUuid: storeUuidSchema.nullable() })
 const errorBodySchema = z.object({
   message: z.string().min(1).max(300).optional(),
   class: z.string().min(1).max(200).optional(),
@@ -74,6 +75,7 @@ export class ApiError extends Error {
     public readonly status = 0,
     public readonly serverMessage?: string,
     public readonly serverClass?: string,
+    public readonly blocker?: z.infer<typeof blockerSchema>,
   ) {
     super(kind)
   }
@@ -147,14 +149,18 @@ export class ApiClient {
     if (response.ok) return
     let serverMessage: string | undefined
     let serverClass: string | undefined
+    let blocker: z.infer<typeof blockerSchema> | undefined
     try {
       const parsed = errorBodySchema.safeParse(await response.clone().json())
       if (parsed.success) {
         serverMessage = parsed.data.message
         serverClass = parsed.data.class
+        if (serverMessage === 'staff_order_locked' && response.status === 409) {
+          blocker = blockerSchema.safeParse(parsed.data.blocker).data
+        }
       }
     } catch { /* Some upstream failures do not include a JSON body. */ }
-    throw new ApiError(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request', response.status, serverMessage, serverClass)
+    throw new ApiError(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request', response.status, serverMessage, serverClass, blocker)
   }
   private async json(response: Response): Promise<unknown> {
     await this.check(response)

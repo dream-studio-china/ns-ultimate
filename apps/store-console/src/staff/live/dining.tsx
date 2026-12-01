@@ -1162,9 +1162,24 @@ function CheckoutFlow({ api, access, table, onClose }: { api: StoreApi; access: 
       } else if (cause instanceof ApiError && cause.serverMessage === 'store_order_projection_timeout') {
         setError({ key: 'storeOrderProjectionTimeout' })
       } else if (cause instanceof ApiError && cause.serverMessage === 'staff_order_locked') {
+        const blocker = cause.blocker
+        const reasons: Record<string, MessageKey> = {
+          session_unavailable: 'mergeSessionUnavailable',
+          session_limit: 'mergeSessionLimit',
+          order_status: 'mergeOrderStatusChanged',
+          store_order_missing: 'storeOrderProjectionTimeout',
+          order_lifecycle: 'mergeOrderLifecycle',
+          inventory_reservation: 'mergeInventoryReservation',
+          inventory_policy: 'mergeInventoryPolicy',
+          order_binding: 'mergeOrderBinding',
+          store_snapshot: 'mergeStoreSnapshot',
+          payment_evidence_or_link: 'mergePaymentEvidence',
+          order_items: 'mergeOrderItems',
+          not_enough_orders: 'mergeNotEnoughOrders',
+        }
+        const reason = blocker && Object.hasOwn(reasons, blocker.reason) ? reasons[blocker.reason] : undefined
         setError({ title: 'mergePreflightTitle', details: [
-          t('mergeBackendLocked'),
-          t('mergeBackendLockedDetail').replace('{status}', String(cause.status)),
+          ...(reason ? [`${blocker?.orderUuid ? `#${blocker.orderUuid.slice(0, 8).toUpperCase()} · ` : ''}${t(reason)}`] : [t('mergeBackendLocked')]),
         ] })
       } else {
         const key = errorKey(cause)

@@ -14,6 +14,17 @@ function deferred<T>() {
 }
 
 describe('staff API transport', () => {
+  it('retains a merge blocker without requiring it from older backends', async () => {
+    const blocker = { reason: 'payment_evidence_or_link', orderUuid: store }
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json(tokens()))
+      .mockResolvedValueOnce(json({ code: 409, message: 'staff_order_locked', blocker }, 409))
+      .mockResolvedValueOnce(json({ code: 409, message: 'staff_order_locked' }, 409))
+    const client = new ApiClient(fetcher)
+    await client.login('staff', 'test-only')
+    await expect(client.request('/api/merge', 'POST')).rejects.toMatchObject({ status: 409, serverMessage: 'staff_order_locked', blocker })
+    await expect(client.request('/api/merge', 'POST')).rejects.toMatchObject({ status: 409, serverMessage: 'staff_order_locked', blocker: undefined })
+  })
+
   it('uses same-origin bearer requests without cookies and respects 204 responses', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json(tokens())).mockResolvedValueOnce(new Response(null, { status: 204 }))
     const client = new ApiClient(fetcher)
