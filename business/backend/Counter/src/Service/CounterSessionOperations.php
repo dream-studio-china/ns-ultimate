@@ -22,6 +22,7 @@ use NsUltimate\Business\Counter\Entity\Counter;
 use NsUltimate\Business\Counter\Entity\CounterSession;
 use NsUltimate\Business\Counter\Entity\OrderCounter;
 use NsUltimate\Business\Counter\Entity\OrderMerge;
+use NsUltimate\Business\Counter\Exception\StaffMergeBlocked;
 use NsUltimate\Business\Promotion\Service\OrderPromotionSnapshot;
 use NsUltimate\Business\Store\Service\SalesAvailabilityScope;
 use NsUltimate\Business\Store\Service\StaffCommandService;
@@ -382,7 +383,7 @@ final class CounterSessionOperations
             ['counterUuid' => $counterUuid, 'counterSessionUuid' => $session->getUuid(), 'counterSettlement' => true]);
         $this->merges->applyPreparedMerge($prepared['sources'], $target, function (Order $source): void {
             $projection = $this->findCurrent(StoreOrder::class, ['tradeOrderUuid' => $source->getUuid()], true);
-            if (!$projection instanceof StoreOrder) throw new HttpException(409, 'staff_order_locked');
+            if (!$projection instanceof StoreOrder) throw new StaffMergeBlocked('store_order_missing', $source->getUuid());
             $this->storeOrders->cancel($projection);
         });
         $session->changed();
@@ -404,39 +405,54 @@ final class CounterSessionOperations
         $view = $this->view($counter, true);
         StaffCommandService::expectVersion($data, $view['version']);
         $session = $this->sessions->activeSession($counter);
-        if (!$counter->isEnabled() || !$session instanceof CounterSession || count($view['orders']) >= 200) throw new HttpException(409, 'staff_order_locked');
+        if (!$counter->isEnabled() || !$session instanceof CounterSession) throw new StaffMergeBlocked('session_unavailable');
+        if (count($view['orders']) >= 200) throw new StaffMergeBlocked('session_limit');
         $sources = []; $quantities = []; $sourceTotal = 0;
         foreach ($view['orders'] as $row) {
-            if (in_array($row['status'], self::CLOSED, true)) continue;
-            $order = $this->findCurrent(Order::class, ['uuid' => $row['uuid']], true);
-            $lifecycle = $this->findCurrent(OrderStoreLifecycle::class, ['tradeOrderUuid' => $row['uuid'], 'storeUuid' => $store->getUuid()], true);
-            $projection = $this->findCurrent(StoreOrder::class, ['tradeOrderUuid' => $row['uuid']], true);
-            $event = $this->em->getRepository(TradeOutboxMessage::class)->findOneBy(['aggregateId' => $row['uuid'], 'topic' => 'trade.order.created.v1']);
-            $snapshot = $event?->getPayload()['store'] ?? null;
-            if (!$order instanceof Order || !$lifecycle instanceof OrderStoreLifecycle || !$projection instanceof StoreOrder
-                || $order->getStatus() !== Order::STATUS_CONFIRMED
+            // Settled rounds remain on the table for history, not in the current bill.
+            if (in_array($row['status'], [...self::CLOSED, Order::STATUS_PAID, Order::STATUS_FULFILLED], true)) continue;
+            $uuid = $row['uuid'];
+            $order = $this->findCurrent(Order::class, ['uuid' => $uuid], true);
+            if (!$order instanceof Order || $order->getStatus() !== Order::STATUS_CONFIRMED) throw new StaffMergeBlocked('order_status', $uuid);
+            $lifecycle = $this->findCurrent(OrderStoreLifecycle::class, ['tradeOrderUuid' => $uuid, 'storeUuid' => $store->getUuid()], true);
+            $projection = $this->findCurrent(StoreOrder::class, ['tradeOrderUuid' => $uuid], true);
+            if (!$projection instanceof StoreOrder) throw new StaffMergeBlocked('store_order_missing', $uuid);
+            if (!$lifecycle instanceof OrderStoreLifecycle
                 || !in_array($lifecycle->getAcceptanceStatus(), [OrderStoreLifecycle::ACCEPTANCE_PENDING, OrderStoreLifecycle::ACCEPTANCE_ACCEPTED], true)
-                || $lifecycle->getFulfillmentStatus() !== OrderStoreLifecycle::FULFILLMENT_PENDING || !in_array($lifecycle->getVerificationStatus(), [OrderStoreLifecycle::VERIFICATION_PENDING, OrderStoreLifecycle::VERIFICATION_NOT_REQUIRED], true)
-                || !in_array($projection->getOperationalStatus(), [StoreOrder::STATUS_PENDING_VALIDATION, StoreOrder::STATUS_ACCEPTED], true)
-                || $projection->getReservationId() !== null || $this->em->getRepository(Reservation::class)->count(['tradeOrderUuid' => $row['uuid']]) !== 0
-                || $this->em->getRepository(OrderCounter::class)->count(['tradeOrderUuid' => $row['uuid']]) !== 1
-                || $this->em->getRepository(OrderMerge::class)->count(['sourceOrderUuid' => $row['uuid']]) !== 0
-                || !is_array($snapshot) || ($snapshot['uuid'] ?? null) !== $store->getUuid() || ($snapshot['requireInventory'] ?? null) !== false
-                || ($order->getMetadata()['_store']['uuid'] ?? null) !== $store->getUuid()) throw new HttpException(409, 'staff_order_locked');
+                || $lifecycle->getFulfillmentStatus() !== OrderStoreLifecycle::FULFILLMENT_PENDING
+                || !in_array($lifecycle->getVerificationStatus(), [OrderStoreLifecycle::VERIFICATION_PENDING, OrderStoreLifecycle::VERIFICATION_NOT_REQUIRED], true)
+                || !in_array($projection->getOperationalStatus(), [StoreOrder::STATUS_PENDING_VALIDATION, StoreOrder::STATUS_ACCEPTED], true)) {
+                throw new StaffMergeBlocked('order_lifecycle', $uuid);
+            }
+            if ($projection->getReservationId() !== null || $this->em->getRepository(Reservation::class)->count(['tradeOrderUuid' => $uuid]) !== 0) {
+                throw new StaffMergeBlocked('inventory_reservation', $uuid);
+            }
+            if ($this->em->getRepository(OrderCounter::class)->count(['tradeOrderUuid' => $uuid]) !== 1
+                || $this->em->getRepository(OrderMerge::class)->count(['sourceOrderUuid' => $uuid]) !== 0) {
+                throw new StaffMergeBlocked('order_binding', $uuid);
+            }
+            $event = $this->em->getRepository(TradeOutboxMessage::class)->findOneBy(['aggregateId' => $uuid, 'topic' => 'trade.order.created.v1']);
+            $snapshot = $event?->getPayload()['store'] ?? null;
+            if (!is_array($snapshot) || ($snapshot['uuid'] ?? null) !== $store->getUuid()
+                || ($order->getMetadata()['_store']['uuid'] ?? null) !== $store->getUuid()) {
+                throw new StaffMergeBlocked('store_snapshot', $uuid);
+            }
+            if (($snapshot['requireInventory'] ?? null) !== false) throw new StaffMergeBlocked('inventory_policy', $uuid);
             try {
                 $this->merges->assertSourcePaymentEligible($order);
             } catch (\DomainException $error) {
-                throw new HttpException(409, 'staff_order_locked', $error);
+                throw new StaffMergeBlocked('payment_evidence_or_link', $uuid, $error);
             }
             foreach ($order->getItems() as $item) {
                 $spec = $item->getSpecificationUuid();
-                if ($spec === null || !UUID::is_valid($spec) || $item->getQuantity() < 1) throw new HttpException(409, 'staff_order_locked');
+                if ($spec === null || !UUID::is_valid($spec) || $item->getQuantity() < 1) throw new StaffMergeBlocked('order_items', $uuid);
                 $quantities[$spec] = ($quantities[$spec] ?? 0) + $item->getQuantity();
             }
             $sources[] = $order;
             $sourceTotal += $order->getTotalAmount();
         }
-        if (count($sources) < 2 || $quantities === []) throw new HttpException(409, 'staff_order_locked');
+        if (count($sources) < 2) throw new StaffMergeBlocked('not_enough_orders');
+        if ($quantities === []) throw new StaffMergeBlocked('order_items');
         ksort($quantities);
         $items = [];
         foreach ($quantities as $spec => $quantity) $items[] = ['specificationUuid' => $spec, 'quantity' => $quantity];

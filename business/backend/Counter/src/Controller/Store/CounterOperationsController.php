@@ -46,6 +46,10 @@ final class CounterOperationsController extends RestController
         $headers = ['Cache-Control' => 'no-store, private', 'Vary' => 'Authorization'];
         try { return new JsonResponse(['code' => 0, 'data' => $action()], 200, $headers); }
         catch (AccessDeniedException $error) { throw $error; }
+        catch (\NsUltimate\Business\Counter\Exception\StaffMergeBlocked $error) {
+            return new JsonResponse(['code' => 409, 'message' => $error->getMessage(),
+                'blocker' => ['reason' => $error->reason, 'orderUuid' => $error->orderUuid]], 409, $headers);
+        }
         catch (HttpException $error) { return new JsonResponse(['code' => $error->getStatusCode(), 'message' => $error->getMessage()], $error->getStatusCode(), $headers); }
         catch (\InvalidArgumentException) { return new JsonResponse(['code' => 422, 'message' => 'invalid_fields'], 422, $headers); }
         catch (\LogicException) { return new JsonResponse(['code' => 409, 'message' => 'invalid_transition'], 409, $headers); }

@@ -226,7 +226,9 @@ final class CounterOperationsTest extends KernelTestCase
         foreach (['preview' => $input, 'confirm' => $confirm] as $action => $body) {
             $blocked = $this->request('POST', $base.$action, $body);
             self::assertSame(409, $blocked->getStatusCode(), $blocked->getContent());
-            self::assertStringContainsString('staff_order_locked', $blocked->getContent());
+            $error = json_decode($blocked->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame('staff_order_locked', $error['message']);
+            self::assertSame(['reason' => 'payment_evidence_or_link', 'orderUuid' => $first['orderUuid']], $error['blocker']);
         }
         $this->em->remove($this->em->find(Invoice::class, $historical->getId()));
         $this->em->flush();
@@ -249,6 +251,28 @@ final class CounterOperationsTest extends KernelTestCase
         self::assertSame($merged['orderUuid'], $invoice->getExtraData()[Invoice::EXTRA_PAID_FOLLOWUP]['mergedIntoOrderUuid']);
         self::assertSame($targetStatus, $target->getStatus());
         self::assertNull($target->getPaidAt());
+    }
+
+    public function testStaffMergeLeavesPaidRoundsOutOfCurrentBill(): void
+    {
+        $this->startCustomerSession();
+        $orders = [$this->place(), $this->place(), $this->place()];
+        foreach ($orders as $index => $order) {
+            $this->project($order['orderUuid']);
+            $this->em->getConnection()->executeStatement('UPDATE trade_order SET status = ? WHERE uuid = ?', [
+                $index === 0 ? Order::STATUS_PAID : Order::STATUS_CONFIRMED, $order['orderUuid'],
+            ]);
+        }
+        $this->em->clear();
+        $base = '/counters/'.$this->counter->getUuid().'/merge/';
+        $input = ['version' => $this->view()['version']];
+        $quote = $this->data($this->request('POST', $base.'preview', $input));
+        self::assertEqualsCanonicalizing([$orders[1]['orderUuid'], $orders[2]['orderUuid']], $quote['sourceOrderUuids']);
+        $response = $this->request('POST', $base.'confirm', [...$input, 'quoteToken' => $quote['quoteToken'], 'commandUuid' => UUID::v4()]);
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+        self::assertSame(Order::STATUS_PAID, $this->orderByUuid($orders[0]['orderUuid'])['status']);
+        self::assertSame('merged', $this->orderByUuid($orders[1]['orderUuid'])['status']);
+        self::assertSame('merged', $this->orderByUuid($orders[2]['orderUuid'])['status']);
     }
 
     public function testAcceptedCustomerOrdersCanBeMerged(): void
