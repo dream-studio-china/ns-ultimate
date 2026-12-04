@@ -3,10 +3,13 @@ import { CalendarDays, ChartNoAxesCombined, ReceiptText } from 'lucide-react'
 import { useI18n } from '../../shared/i18n'
 import type { StoreAccess, StoreApi } from '../adapters/live'
 import {
+  isValidReportDateTimeRange,
   loadTradeReportingOrders,
   ordersForRefundReporting,
   readReportingDay,
   summarizeReport,
+  todayReportDateTimeRange,
+  type ReportDateTimeRange,
   type ReportPaymentMethod,
   type ReportRange,
 } from '../reporting'
@@ -19,10 +22,13 @@ function formatDateKey(key: string, locale: string): string {
 }
 
 const paymentOrder: ReportPaymentMethod[] = ['wechat', 'alipay', 'cash', 'other', 'unrecorded']
+const reportRanges: ReportRange[] = ['today', 'week', 'month', 'custom']
 
 export function LiveReports({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t, locale } = useI18n()
   const [range, setRange] = useState<ReportRange>('today')
+  const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => todayReportDateTimeRange(new Date(), access.store.timezone))
+  const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(() => todayReportDateTimeRange(new Date(), access.store.timezone))
   const reportingDay = useMemo(() => readReportingDay(access.store.uuid), [access.store.uuid])
   const load = useCallback(async () => ({
     items: await loadTradeReportingOrders(api),
@@ -30,8 +36,9 @@ export function LiveReports({ api, access }: { api: StoreApi; access: StoreAcces
     hasNext: false,
   }), [api])
   const list = usePage(load)
-  const summary = useMemo(() => summarizeReport(list.items, range, reportingDay, new Date(), access.store.timezone), [access.store.timezone, list.items, range, reportingDay])
-  const refundOrders = useMemo(() => ordersForRefundReporting(list.items, range, reportingDay, new Date(), access.store.timezone), [access.store.timezone, list.items, range, reportingDay])
+  const summary = useMemo(() => summarizeReport(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
+  const refundOrders = useMemo(() => ordersForRefundReporting(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
+  const customRangeValid = isValidReportDateTimeRange(customDraft)
   const [refunds, setRefunds] = useState<{ loading: boolean; amount: number; failed: number }>({ loading: true, amount: 0, failed: 0 })
   const refundKey = refundOrders.map((order) => order.tradeOrderUuid ?? order.uuid).sort().join(',')
   useEffect(() => {
@@ -53,16 +60,32 @@ export function LiveReports({ api, access }: { api: StoreApi; access: StoreAcces
     const row = summary.payments.find((payment) => payment.method === method)
     return row ? [row] : []
   })
-  const rangeLabel = `${formatDateKey(summary.window.start, locale)} - ${formatDateKey(summary.window.end, locale)}`
+  const rangeLabel = summary.window.start === summary.window.end
+    ? `${formatDateKey(summary.window.start, locale)} ${summary.window.startTime} - ${summary.window.endTime}`
+    : `${formatDateKey(summary.window.start, locale)} ${summary.window.startTime} - ${formatDateKey(summary.window.end, locale)} ${summary.window.endTime}`
   return <>
     <PageHeading eyebrow="reportEyebrow" title="reportTitle" subtitle="reportLiveSubtitle" />
-    <div className="segmented">{(['today', 'week', 'month'] as const).map((value) => <button key={value} className={range === value ? 'active' : ''} onClick={() => setRange(value)}>{t(value)}</button>)}</div>
+    <div className="segmented report-range-tabs" role="group" aria-label={t('reportCustomRange')}>{reportRanges.map((value) => <button key={value} type="button" className={range === value ? 'active' : ''} aria-pressed={range === value} onClick={() => setRange(value)}>{t(value)}</button>)}</div>
+    {range === 'custom' && <form className="report-date-range" onSubmit={(event) => {
+      event.preventDefault()
+      if (customRangeValid) setCustomApplied({ ...customDraft })
+    }}>
+      <div className="report-date-range-heading"><strong>{t('reportCustomRange')}</strong><span>{t('reportCustomRangeHint')}</span></div>
+      <div className="report-date-range-grid">
+        <label><span>{t('reportStartDate')}</span><input type="date" aria-label={t('reportStartDate')} value={customDraft.startDate} onChange={(event) => setCustomDraft((current) => ({ ...current, startDate: event.target.value }))} required /></label>
+        <label><span>{t('reportStartTime')}</span><input type="time" step="1" aria-label={t('reportStartTime')} value={customDraft.startTime} onChange={(event) => setCustomDraft((current) => ({ ...current, startTime: event.target.value }))} required /></label>
+        <label><span>{t('reportEndDate')}</span><input type="date" aria-label={t('reportEndDate')} value={customDraft.endDate} onChange={(event) => setCustomDraft((current) => ({ ...current, endDate: event.target.value }))} required /></label>
+        <label><span>{t('reportEndTime')}</span><input type="time" step="1" aria-label={t('reportEndTime')} value={customDraft.endTime} onChange={(event) => setCustomDraft((current) => ({ ...current, endTime: event.target.value }))} required /></label>
+      </div>
+      {!customRangeValid && <p className="report-date-range-error" role="alert">{t('reportInvalidRange')}</p>}
+      <button type="submit" className="report-date-range-submit" disabled={!customRangeValid}>{t('reportQuery')}</button>
+    </form>}
     <ListFeedback state={{ ...list, items: summary.orders }} empty="noReportOrders" hint="noReportOrdersHint" icon={ChartNoAxesCombined} />
     {!list.loading && !list.error && <>
       <section className="report-hero" aria-label={t('reportRevenue')}>
         <p>{t('reportRevenue')}</p>
         <h2>{money(summary.totalAmount)}</h2>
-        <span><CalendarDays size={13} />{t(range)} · {rangeLabel}</span>
+        <span className="report-window-label"><CalendarDays size={13} />{t(range)} · {rangeLabel}</span>
         <div className="report-hero-metrics report-live-metrics">
           <div><ReceiptText size={18} /><p>{t('settledOrders')}</p><strong>{summary.settledOrders.length}</strong></div>
           <div><ChartNoAxesCombined size={18} /><p>{t('pendingOrders')}</p><strong>{summary.pendingOrders.length}</strong></div>

@@ -1,5 +1,12 @@
-export type ReportRange = 'today' | 'week' | 'month'
+export type ReportRange = 'today' | 'week' | 'month' | 'custom'
 export type ReportPaymentMethod = 'wechat' | 'alipay' | 'cash' | 'other' | 'unrecorded'
+
+export interface ReportDateTimeRange {
+  startDate: string
+  startTime: string
+  endDate: string
+  endTime: string
+}
 
 export interface ReportingOrder {
   uuid: string
@@ -66,6 +73,8 @@ export async function loadTradeReportingOrders(api: ReportingOrderSource): Promi
 export interface ReportingWindow {
   start: string
   end: string
+  startTime: string
+  endTime: string
 }
 
 export interface ReportProduct {
@@ -144,6 +153,35 @@ export function reportDateKey(date: Date, timeZone: string): string {
   return calendarKey(parts.year, parts.month, parts.day)
 }
 
+export function reportDateTimeKey(date: Date, timeZone: string): string {
+  let formatter: Intl.DateTimeFormat
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+  } catch {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+  }
+  const parts = Object.fromEntries(formatter.formatToParts(date).map((part) => [part.type, part.value]))
+  return `${calendarKey(Number(parts.year), Number(parts.month), Number(parts.day))}T${parts.hour}:${parts.minute}:${parts.second}`
+}
+
 function calendarKey(year: number, month: number, day: number): string {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
@@ -151,6 +189,30 @@ function calendarKey(year: number, month: number, day: number): string {
 function calendarDate(key: string): Date {
   const [year, month, day] = key.split('-').map(Number)
   return new Date(Date.UTC(year!, month! - 1, day!))
+}
+
+function validDateKey(key: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false
+  const date = calendarDate(key)
+  return calendarKey(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate()) === key
+}
+
+function validTime(value: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(value)
+}
+
+export function isValidReportDateTimeRange(range: ReportDateTimeRange): boolean {
+  if (!validDateKey(range.startDate) || !validDateKey(range.endDate) || !validTime(range.startTime) || !validTime(range.endTime)) return false
+  return `${range.startDate}T${range.startTime}` <= `${range.endDate}T${range.endTime}`
+}
+
+export function todayReportDateTimeRange(now: Date, timeZone: string): ReportDateTimeRange {
+  const today = reportDateKey(now, timeZone)
+  return { startDate: today, startTime: '00:00:00', endDate: today, endTime: '23:59:59' }
+}
+
+function allDayWindow(start: string, end: string): ReportingWindow {
+  return { start, end, startTime: '00:00:00', endTime: '23:59:59' }
 }
 
 function addDays(key: string, amount: number): string {
@@ -184,32 +246,41 @@ export function reportingCycle(today: string, reportingDay: number): ReportingWi
   let nextMonth = startMonth + 1
   if (nextMonth === 13) { nextMonth = 1; nextYear += 1 }
   const nextStart = reportingCutoff(nextYear, nextMonth, cutoff)
-  return { start, end: addDays(nextStart, -1) }
+  return allDayWindow(start, addDays(nextStart, -1))
 }
 
-export function reportWindow(range: ReportRange, reportingDay: number, now: Date, timeZone: string): ReportingWindow {
+export function reportWindow(range: ReportRange, reportingDay: number, now: Date, timeZone: string, customRange?: ReportDateTimeRange): ReportingWindow {
   const today = reportDateKey(now, timeZone)
-  if (range === 'today') return { start: today, end: today }
+  if (range === 'custom' && customRange && isValidReportDateTimeRange(customRange)) {
+    return {
+      start: customRange.startDate,
+      end: customRange.endDate,
+      startTime: customRange.startTime,
+      endTime: customRange.endTime,
+    }
+  }
+  if (range === 'today' || range === 'custom') return allDayWindow(today, today)
   if (range === 'month') return reportingCycle(today, reportingDay)
   const weekday = storeDateParts(now, timeZone).weekday
   const weekdayIndex = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(weekday)
   const daysSinceMonday = weekdayIndex <= 0 ? 6 : weekdayIndex - 1
   const start = addDays(today, -daysSinceMonday)
-  return { start, end: addDays(start, 6) }
+  return allDayWindow(start, addDays(start, 6))
 }
 
 export function reportingLoadWindow(reportingDay: number, now: Date, timeZone: string): ReportingWindow {
   const today = reportDateKey(now, timeZone)
   const week = reportWindow('week', reportingDay, now, timeZone)
   const month = reportWindow('month', reportingDay, now, timeZone)
-  return { start: [today, week.start, month.start].sort()[0]!, end: [today, week.end, month.end].sort().at(-1)! }
+  return allDayWindow([today, week.start, month.start].sort()[0]!, [today, week.end, month.end].sort().at(-1)!)
 }
 
 export function isOrderInReportingWindow(order: ReportingOrder, window: ReportingWindow, today: string, timeZone: string): boolean {
   const created = new Date(order.createdAt)
   if (Number.isNaN(created.getTime())) return false
-  const orderDate = reportDateKey(created, timeZone)
-  if (orderDate < window.start || orderDate > window.end) return false
+  const orderDateTime = reportDateTimeKey(created, timeZone)
+  if (orderDateTime < `${window.start}T${window.startTime}` || orderDateTime > `${window.end}T${window.endTime}`) return false
+  const orderDate = orderDateTime.slice(0, 10)
   if (excludedStatuses.has(order.status.toLowerCase()) || order.paymentStatus?.toLowerCase() === 'refunded') return false
   return orderDate === today || orderPaymentState(order).settled
 }
@@ -220,13 +291,13 @@ export function isOrderInReportingWindow(order: ReportingOrder, window: Reportin
  * when it carries payment or refund evidence and ask the payment projection for
  * the refunded amount.
  */
-export function ordersForRefundReporting(orders: ReportingOrder[], range: ReportRange, reportingDay: number, now: Date, timeZone: string): ReportingOrder[] {
-  const window = reportWindow(range, reportingDay, now, timeZone)
+export function ordersForRefundReporting(orders: ReportingOrder[], range: ReportRange, reportingDay: number, now: Date, timeZone: string, customRange?: ReportDateTimeRange): ReportingOrder[] {
+  const window = reportWindow(range, reportingDay, now, timeZone, customRange)
   return orders.filter((order) => {
     const created = new Date(order.createdAt)
     if (Number.isNaN(created.getTime())) return false
-    const orderDate = reportDateKey(created, timeZone)
-    if (orderDate < window.start || orderDate > window.end) return false
+    const orderDateTime = reportDateTimeKey(created, timeZone)
+    if (orderDateTime < `${window.start}T${window.startTime}` || orderDateTime > `${window.end}T${window.endTime}`) return false
     if (orderPaymentState(order).settled) return true
     const { snapshot } = paymentSnapshot(order)
     const status = order.status.toLowerCase()
@@ -250,9 +321,9 @@ function snapshotProducts(order: ReportingOrder): { name: string; quantity: numb
   })
 }
 
-export function summarizeReport(orders: ReportingOrder[], range: ReportRange, reportingDay: number, now: Date, timeZone: string): ReportSummary {
+export function summarizeReport(orders: ReportingOrder[], range: ReportRange, reportingDay: number, now: Date, timeZone: string, customRange?: ReportDateTimeRange): ReportSummary {
   const today = reportDateKey(now, timeZone)
-  const window = reportWindow(range, reportingDay, now, timeZone)
+  const window = reportWindow(range, reportingDay, now, timeZone, customRange)
   const included = orders.filter((order) => {
     const created = new Date(order.createdAt)
     return !Number.isNaN(created.getTime()) && isOrderInReportingWindow(order, window, today, timeZone)
