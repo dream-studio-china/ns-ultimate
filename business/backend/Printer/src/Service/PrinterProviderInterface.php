@@ -22,6 +22,8 @@ interface PrinterProviderInterface
     /** @return array{providerOrderId: string|null} */
     public function submitJob(PrinterJob $job): array;
 
-    /** @return array{printed: bool} */
+    /** @return array{printed: bool}
+     * @throws PrinterProviderException The query failed or the job no longer exists.
+     */
     public function queryJobStatus(PrinterJob $job): array;
 }
