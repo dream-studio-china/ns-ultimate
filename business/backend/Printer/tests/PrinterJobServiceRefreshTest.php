@@ -65,7 +65,7 @@ final class PrinterJobServiceRefreshTest extends TestCase
         $device = new PrinterDevice($account, 'Printer', 'serial', 'receipt');
         $job = new PrinterJob($device, 1, ['kind' => 'receipt', 'nodes' => []], [], 'receipt', 'missing-job');
         $job->submitted('provider-order');
-        $http = new MockHttpClient([new MockResponse('{"code":2,"msg":"Order not found"}')]);
+        $http = new MockHttpClient([new MockResponse('{"code":1005,"msg":"ORDER_NOT_FOUND"}')]);
         $em = $this->createMock(EntityManagerInterface::class);
         $em->expects(self::once())->method('flush');
         $service = new PrinterJobService($em, new PrintDocumentRenderer(),
@@ -123,7 +123,7 @@ final class PrinterJobServiceRefreshTest extends TestCase
         $device = new PrinterDevice($account, 'Printer', 'serial', 'receipt');
         $http = new MockHttpClient([
             new MockResponse('{"code":1002,"msg":"Authentication failed"}'),
-            new MockResponse('{"code":2,"msg":"Order not found"}'),
+            new MockResponse('{"code":1005,"msg":"ORDER_NOT_FOUND"}'),
             new MockResponse('', ['error' => 'simulated transport error']),
         ]);
         $provider = new XpyunPrinterProvider($cipher, new XpyunClient($http));

@@ -97,7 +97,7 @@ final class XpyunPrinterProvider implements PrinterProviderInterface
         try {
             $response = $this->client->orderStatus($account->getDeveloperId(), $credentials['userKey'], $orderId);
         } catch (XpyunApiException $exception) {
-            if ($exception->providerCode === '2') {
+            if ($exception->providerCode === '1005') {
                 throw new PrinterProviderException('order_not_found', 'The provider no longer recognizes this print job.');
             }
             throw $exception;
