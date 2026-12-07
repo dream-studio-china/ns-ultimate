@@ -129,9 +129,6 @@ final class PrinterJobService
         if (in_array($job->getStatus(), [PrinterJob::STATUS_PRINTED, PrinterJob::STATUS_FAILED], true)) {
             return $job;
         }
-        if ($job->getStatus() === PrinterJob::STATUS_UNKNOWN && $job->getErrorCode() === 'order_not_found') {
-            return $job;
-        }
         $orderId = $job->getProviderOrderId();
         if ($orderId === null) {
             throw new \DomainException('This job has no provider order ID; it cannot be safely retried or queried.');
@@ -168,7 +165,7 @@ final class PrinterJobService
             if ($exception->providerCode !== 'order_not_found') {
                 throw $exception;
             }
-            $job->unresolved('order_not_found');
+            $job->annotate('order_not_found');
             $this->entityManager->flush();
             return $job;
         }

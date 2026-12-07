@@ -58,7 +58,7 @@ final class PrinterJobServiceRefreshTest extends TestCase
         self::assertSame(2, $http->getRequestsCount(), 'Terminal jobs are not queried again.');
     }
 
-    public function testMissingProviderJobBecomesTerminalAndIsNotQueriedAgain(): void
+    public function testMissingProviderJobIsAnnotatedWithoutChangingStatus(): void
     {
         $cipher = new PrinterCredentialCipher('test-only-printer-key');
         $account = new PrinterAccount('Account', 'developer-id', $cipher->encrypt('private-key'));
@@ -73,9 +73,8 @@ final class PrinterJobServiceRefreshTest extends TestCase
 
         $result = $service->refresh($job);
         self::assertSame($job, $result);
-        self::assertSame(PrinterJob::STATUS_UNKNOWN, $job->getStatus());
+        self::assertSame(PrinterJob::STATUS_SUBMITTED, $job->getStatus());
         self::assertSame('order_not_found', $job->getErrorCode());
-        $service->refresh($job);
         self::assertSame(1, $http->getRequestsCount());
     }
 
