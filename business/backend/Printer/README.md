@@ -279,7 +279,9 @@ error/result alerts. Job templates are filtered to match the selected device
 kind; without enabled devices, templates can still be previewed locally. The
 preview and submit handlers unwrap the shared request helper's `data` envelope.
 Disabled devices/accounts cannot be queried for provider status, and toolbar
-refresh skips disabled demo devices. Live submission requires confirmation.
+refresh skips disabled demo devices. Job status refresh queries unresolved jobs
+sequentially, skips an individual provider/query failure, continues with the
+remaining jobs, and refreshes the list afterwards. Live submission requires confirmation.
 Job detail displays the saved template/data/rendered-content snapshots, while
 the preview action renders the stored paper document. Jobs are immutable after
 creation; deletion is allowed only for definitively failed jobs without a

@@ -129,7 +129,13 @@ export default defineComponent({
       try {
         const response = await request.get('/api/v1/manage/printer/jobs')
         const jobs = itemsOf(response)
-        for (const job of jobs.filter(item => item.providerOrderId && !['printed', 'failed'].includes(item.status))) await request.post(`/api/v1/manage/printer/jobs/${job.uuid}/status`)
+        for (const job of jobs.filter(item => item.providerOrderId && !['printed', 'failed'].includes(item.status))) {
+          try {
+            await request.post(`/api/v1/manage/printer/jobs/${job.uuid}/status`)
+          } catch {
+            // A failed provider query must not block the remaining jobs.
+          }
+        }
         props.refresh()
       } catch (cause) {
         error.value = cause.response?.data?.error || cause.message || t('Printer operation failed')
