@@ -1,4 +1,4 @@
-import { defineComponent, h, ref, resolveComponent } from 'vue'
+import { defineComponent, getCurrentInstance, h, ref, resolveComponent } from 'vue'
 import { t } from '@/i18n'
 import request from '@/utils/request'
 import PrinterPaper from './PrinterPaper.js'
@@ -30,8 +30,14 @@ export default defineComponent({
     const preview = ref('')
     const error = ref('')
     const pending = ref({ fingerprint: '', idempotencyKey: '' })
-
     const itemsOf = response => Array.isArray(response?.items) ? response.items : Array.isArray(response?.data) ? response.data : []
+    const instance = getCurrentInstance()
+    // ListAdmin renders this top action as its direct child. Reading its current
+    // page avoids a second request that can return a different/unsorted page.
+    const displayedJobs = () => {
+      const list = instance?.proxy?.$parent?.list
+      return Array.isArray(list) ? list : null
+    }
     const load = async() => {
       const [deviceResponse, templateResponse, jobResponse] = await Promise.all([
         request.get('/api/v1/manage/printer/devices'),
@@ -127,8 +133,8 @@ export default defineComponent({
       busy.value = true
       error.value = ''
       try {
-        const response = await request.get('/api/v1/manage/printer/jobs')
-        const jobs = itemsOf(response)
+        const current = displayedJobs()
+        const jobs = current ?? itemsOf(await request.get('/api/v1/manage/printer/jobs'))
         for (const job of jobs.filter(item => item.providerOrderId && !['printed', 'failed'].includes(item.status))) {
           try {
             await request.post(`/api/v1/manage/printer/jobs/${job.uuid}/status`)

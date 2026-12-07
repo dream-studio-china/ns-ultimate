@@ -279,8 +279,8 @@ error/result alerts. Job templates are filtered to match the selected device
 kind; without enabled devices, templates can still be previewed locally. The
 preview and submit handlers unwrap the shared request helper's `data` envelope.
 Disabled devices/accounts cannot be queried for provider status, and toolbar
-refresh skips disabled demo devices. Job status refresh queries unresolved jobs
-sequentially, skips an individual provider/query failure, continues with the
+refresh skips disabled demo devices. Job status refresh queries the jobs currently
+shown on the list page, skips an individual provider/query failure, continues with the
 remaining jobs, and refreshes the list afterwards. Live submission requires confirmation.
 A provider `false` result means not printed yet and leaves the job pending; it is
 not treated as a printing failure. A provider response that the order no longer
