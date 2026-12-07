@@ -12,7 +12,9 @@ import { LiveReports } from './reports'
 import { LiveCashRegister } from './cash-register'
 import { LiveAccounting } from './accounting'
 import { LiveCostAnalysis } from './cost-analysis'
+import { StandaloneDiningPage } from './dining'
 import { readReportingDay, writeReportingDay } from '../reporting'
+import { standaloneAddOrderRoute } from '../standalone-add-order'
 import { errorKey, ListFeedback, MessageError, MutationForm, Notice, PageControls, PageHeading, StatusPill, usePage, LiveSheet, WorkspaceRefreshProvider } from './ui'
 import { BrandArt } from './brand-art'
 import { defaultWorkspacePage, workspacePages, type WorkspacePage } from './navigation'
@@ -50,6 +52,7 @@ export function LiveApp() {
   const [restoringSession, setRestoringSession] = useState(() => client.hasSession() && Boolean(client.rememberedStoreUuid()))
   const [autoConnectSingleStore, setAutoConnectSingleStore] = useState(true)
   const [page, setPage] = useState<WorkspacePage>('mine')
+  const addOrderRoute = standaloneAddOrderRoute(window.location.search)
   const visibleNavigation = access ? navigation.filter(({ key }) => workspacePages(access).includes(key)) : []
   const api = useRef<StoreApi | null>(null)
   useLayoutEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }) }, [signedIn, access?.store.uuid, page])
@@ -86,7 +89,14 @@ export function LiveApp() {
     const storeUuid = client.rememberedStoreUuid()
     setError(null); setSignedIn(true); setRestoreStoreUuid(storeUuid); setRestoringSession(Boolean(storeUuid)); setAutoConnectSingleStore(true)
   }
-  return <main className={`mobile-app live-app ${access ? 'is-connected' : 'is-onboarding'}`}>
+  const exitStandaloneAddOrder = () => {
+    const url = new URL(window.location.href)
+    url.search = ''
+    url.hash = ''
+    url.searchParams.set('view', 'tables')
+    window.location.assign(url)
+  }
+  return <main className={`mobile-app live-app ${access ? 'is-connected' : 'is-onboarding'} ${addOrderRoute ? 'is-standalone-add-order' : ''}`}>
     <header className="workspace-header">
       <div className="workspace-logo" aria-hidden="true"><CookingPot size={23} strokeWidth={1.6} /></div>
       {access ? <button className="workspace-store-switch" aria-label={t('switchStore')} onClick={changeStore}><strong>{access.store.name}<ChevronDown size={14} /></strong><span><i />{access.store.code}</span></button> : <div className="workspace-wordmark"><strong>NS<span>STORE CONSOLE</span></strong><small>{t('staffWorkspace')}</small></div>}
@@ -94,10 +104,10 @@ export function LiveApp() {
       {signedIn && !access && <button className="workspace-icon" aria-label={t('logout')} onClick={() => void logout()}><LogOut size={18} /></button>}
     </header>
     {!online && <div role="alert" className="workspace-offline"><WifiOff size={16} /><span>{t('offline')}</span></div>}
-    {access && <nav className="workspace-nav" aria-label={t('app')}>{visibleNavigation.map(({ key, icon: Icon, title }) => <button aria-label={t(title)} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => setPage(key)}><span><Icon size={21} strokeWidth={page === key ? 1.9 : 1.6} /></span><small>{t(key === 'orders' ? 'orderReference' : title)}</small></button>)}</nav>}
+    {access && !addOrderRoute && <nav className="workspace-nav" aria-label={t('app')}>{visibleNavigation.map(({ key, icon: Icon, title }) => <button aria-label={t(title)} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => setPage(key)}><span><Icon size={21} strokeWidth={page === key ? 1.9 : 1.6} /></span><small>{t(key === 'orders' ? 'orderReference' : title)}</small></button>)}</nav>}
     <div className="workspace-body">
       {error && <div className="workspace-error" role="alert"><CircleHelp size={19} /><p>{t(error)}</p></div>}
-      {!signedIn ? <Login client={client} done={completeLogin} /> : restoringSession ? <SessionRestore /> : !access ? <StoreSelection client={client} connected={connectStore} autoConnectSingle={autoConnectSingleStore} /> : <WorkspaceRefreshProvider>
+      {!signedIn ? <Login client={client} done={completeLogin} /> : restoringSession ? <SessionRestore /> : !access ? <StoreSelection client={client} connected={connectStore} autoConnectSingle={autoConnectSingleStore} /> : addOrderRoute ? <StandaloneDiningPage api={api.current!} access={access} counterUuid={addOrderRoute.counterUuid} onExit={exitStandaloneAddOrder} /> : <WorkspaceRefreshProvider>
         <div className="workspace-page" key={`${access.store.uuid}:${page}`}>
           {page === 'products' && <LiveCatalog api={api.current!} access={access} />}
           {page === 'tables' && <LiveTables api={api.current!} access={access} />}

@@ -7,8 +7,10 @@ import {
   loadTradeReportingOrders,
   ordersForRefundReporting,
   readReportingDay,
+  readReportTimePreference,
   summarizeReport,
   todayReportDateTimeRange,
+  writeReportTimePreference,
   type ReportDateTimeRange,
   type ReportPaymentMethod,
   type ReportRange,
@@ -24,11 +26,16 @@ function formatDateKey(key: string, locale: string): string {
 const paymentOrder: ReportPaymentMethod[] = ['wechat', 'alipay', 'cash', 'other', 'unrecorded']
 const reportRanges: ReportRange[] = ['today', 'week', 'month', 'custom']
 
+function initialReportDateTimeRange(access: StoreAccess): ReportDateTimeRange {
+  const range = todayReportDateTimeRange(new Date(), access.store.timezone)
+  return { ...range, ...readReportTimePreference(access.store.uuid) }
+}
+
 export function LiveReports({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t, locale } = useI18n()
   const [range, setRange] = useState<ReportRange>('today')
-  const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => todayReportDateTimeRange(new Date(), access.store.timezone))
-  const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(() => todayReportDateTimeRange(new Date(), access.store.timezone))
+  const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => initialReportDateTimeRange(access))
+  const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(() => initialReportDateTimeRange(access))
   const reportingDay = useMemo(() => readReportingDay(access.store.uuid), [access.store.uuid])
   const load = useCallback(async () => ({
     items: await loadTradeReportingOrders(api),
@@ -68,7 +75,10 @@ export function LiveReports({ api, access }: { api: StoreApi; access: StoreAcces
     <div className="segmented report-range-tabs" role="group" aria-label={t('reportCustomRange')}>{reportRanges.map((value) => <button key={value} type="button" className={range === value ? 'active' : ''} aria-pressed={range === value} onClick={() => setRange(value)}>{t(value)}</button>)}</div>
     {range === 'custom' && <form className="report-date-range" onSubmit={(event) => {
       event.preventDefault()
-      if (customRangeValid) setCustomApplied({ ...customDraft })
+      if (customRangeValid) {
+        setCustomApplied({ ...customDraft })
+        writeReportTimePreference(access.store.uuid, { startTime: customDraft.startTime, endTime: customDraft.endTime })
+      }
     }}>
       <div className="report-date-range-heading"><strong>{t('reportCustomRange')}</strong><span>{t('reportCustomRangeHint')}</span></div>
       <div className="report-date-range-grid">

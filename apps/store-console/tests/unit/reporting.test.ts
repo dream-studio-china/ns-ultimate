@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   isValidReportDateTimeRange,
   ordersForRefundReporting,
+  readReportTimePreference,
   reportDateTimeKey,
+  reportTimeRangeStorageKey,
   reportWindow,
   summarizeReport,
+  todayReportDateTimeRange,
+  writeReportTimePreference,
   type ReportDateTimeRange,
   type ReportingOrder,
 } from '../../src/staff/reporting'
@@ -27,6 +31,14 @@ function order(uuid: string, createdAt: string, status = 'paid', paymentStatus =
 
 function range(startDate: string, startTime: string, endDate: string, endTime: string): ReportDateTimeRange {
   return { startDate, startTime, endDate, endTime }
+}
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial))
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value) },
+  }
 }
 
 describe('reporting date-time ranges', () => {
@@ -79,5 +91,45 @@ describe('reporting date-time ranges', () => {
 
   it('keeps preset ranges as full calendar days', () => {
     expect(reportWindow('today', 1, now, timeZone)).toEqual({ start: '2026-12-04', end: '2026-12-04', startTime: '00:00:00', endTime: '23:59:59' })
+  })
+
+  it('restores cached report times per store without caching dates', () => {
+    const storeUuid = '00000000-0000-4000-8000-000000000001'
+    const storage = memoryStorage({
+      [reportTimeRangeStorageKey(storeUuid)]: JSON.stringify({ startTime: '08:00:00', endTime: '07:59:59' }),
+    })
+
+    expect(readReportTimePreference(storeUuid, storage)).toEqual({ startTime: '08:00:00', endTime: '07:59:59' })
+    expect(readReportTimePreference('00000000-0000-4000-8000-000000000002', storage)).toEqual({ startTime: '00:00:00', endTime: '23:59:59' })
+    expect(todayReportDateTimeRange(now, timeZone)).toEqual(range('2026-12-04', '00:00:00', '2026-12-04', '23:59:59'))
+  })
+
+  it('writes report times exactly and reads them back', () => {
+    const storeUuid = '00000000-0000-4000-8000-000000000001'
+    const storage = memoryStorage()
+
+    expect(writeReportTimePreference(storeUuid, { startTime: '08:00:00', endTime: '07:59:59' }, storage)).toBe(true)
+    expect(storage.getItem(reportTimeRangeStorageKey(storeUuid))).toBe('{"startTime":"08:00:00","endTime":"07:59:59"}')
+    expect(readReportTimePreference(storeUuid, storage)).toEqual({ startTime: '08:00:00', endTime: '07:59:59' })
+  })
+
+  it('falls back to all-day times for malformed or invalid cached values', () => {
+    const storeUuid = '00000000-0000-4000-8000-000000000001'
+    const key = reportTimeRangeStorageKey(storeUuid)
+
+    for (const value of ['not-json', '{}', JSON.stringify({ startTime: '24:00:00', endTime: '23:59:59' })]) {
+      expect(readReportTimePreference(storeUuid, memoryStorage({ [key]: value }))).toEqual({ startTime: '00:00:00', endTime: '23:59:59' })
+    }
+  })
+
+  it('falls back safely when browser storage is unavailable', () => {
+    const storeUuid = '00000000-0000-4000-8000-000000000001'
+    const unavailable = {
+      getItem: () => { throw new Error('storage unavailable') },
+      setItem: () => { throw new Error('storage unavailable') },
+    }
+
+    expect(readReportTimePreference(storeUuid, unavailable)).toEqual({ startTime: '00:00:00', endTime: '23:59:59' })
+    expect(writeReportTimePreference(storeUuid, { startTime: '08:00:00', endTime: '18:00:00' }, unavailable)).toBe(false)
   })
 })

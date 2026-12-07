@@ -8,6 +8,11 @@ export interface ReportDateTimeRange {
   endTime: string
 }
 
+export interface ReportTimePreference {
+  startTime: string
+  endTime: string
+}
+
 export interface ReportingOrder {
   uuid: string
   tradeOrderUuid?: string
@@ -374,6 +379,36 @@ export function writeReportingDay(storeUuid: string, day: number, storage?: Pick
   if (!Number.isInteger(day) || day < 1 || day > 31) return false
   try {
     ;(storage ?? window.localStorage).setItem(reportingDayStorageKey(storeUuid), String(day))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function reportTimeRangeStorageKey(storeUuid: string): string {
+  return `ns-store-console.report-time-range.v1:${storeUuid}`
+}
+
+export function readReportTimePreference(storeUuid: string, storage?: Pick<Storage, 'getItem'>): ReportTimePreference {
+  const fallback = { startTime: '00:00:00', endTime: '23:59:59' }
+  try {
+    const raw = (storage ?? window.localStorage).getItem(reportTimeRangeStorageKey(storeUuid))
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw) as Partial<ReportTimePreference> | null
+    if (!parsed || !validTime(parsed.startTime ?? '') || !validTime(parsed.endTime ?? '')) return fallback
+    return { startTime: parsed.startTime!, endTime: parsed.endTime! }
+  } catch {
+    return fallback
+  }
+}
+
+export function writeReportTimePreference(storeUuid: string, preference: ReportTimePreference, storage?: Pick<Storage, 'setItem'>): boolean {
+  if (!validTime(preference.startTime) || !validTime(preference.endTime)) return false
+  try {
+    ;(storage ?? window.localStorage).setItem(reportTimeRangeStorageKey(storeUuid), JSON.stringify({
+      startTime: preference.startTime,
+      endTime: preference.endTime,
+    }))
     return true
   } catch {
     return false
