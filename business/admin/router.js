@@ -92,7 +92,13 @@ export default {
         ...r('PrinterDevice', t('Printer devices')),
         ...r('PrinterTemplate', t('Printer templates')),
         ...r('PrinterOrderRule', t('Order print rules')),
-        ...r('PrinterJob', t('Printer jobs'))
+        ...r('PrinterJob', t('Printer jobs')),
+        {
+          path: 'order-audit',
+          name: 'OrderPrintAudit',
+          component: () => import('./config/features/order-print-audit/OrderPrintAudit.vue'),
+          meta: { title: t('Print reconciliation'), icon: 'el-icon-tickets', roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN'] }
+        }
       ]
     },
     {

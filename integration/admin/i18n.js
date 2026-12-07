@@ -3,11 +3,14 @@ import en from '../../business/admin/i18n/en'
 import zh from '../../business/admin/i18n/zh'
 import zhHant from '../../business/admin/i18n/zh-Hant'
 import ja from '../../business/admin/i18n/ja'
+import { printAuditMessages } from '../../business/admin/i18n/order-print-audit.js'
 
 const businessMessages = { en, zh, 'zh-Hant': zhHant, ja }
+const featureMessages = Object.fromEntries(Object.keys(businessMessages).map(locale => [locale, printAuditMessages(locale)]))
 
 export function t(key, ...args) {
-  const value = businessMessages[getCoreLocale()]?.[key]
+  const locale = getCoreLocale()
+  const value = businessMessages[locale]?.[key] ?? featureMessages[locale]?.[key]
   if (typeof value !== 'string') {
     return coreTranslate(key, ...args)
   }

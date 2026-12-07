@@ -190,6 +190,49 @@ Disable the demo account and device after the check.
 
 ## Admin integration
 
+### Print reconciliation
+
+**Printer management → Print reconciliation** is read-only: it does not enqueue,
+send, refresh provider status, or modify any database row. It uses the existing
+Trade order, Store lifecycle, print request, and print job records and needs no
+schema migration. The board filters by store, receipt/label, and inclusive order
+creation dates in the backend timezone. It evaluates at most 31 days and 1,000
+store-bound orders per request and rejects overly broad scopes; orders without an
+verifiable Store lifecycle are outside this print flow. Counts are job copies, not
+physical pages, and dates filter the orders, not the jobs.
+
+- **Confirmed match:** all recorded expected copies have a provider-confirmed
+  job, with no detected differences. `submitted`, `submitting`, `unknown`, and
+  requests still in flight are not proof of printing.
+- **Needs review:** the output is unresolved, a job cannot be attributed to a
+  unique request, or a replay of current rules suggests absent requests. Rule
+  replay uses current order/product/template data; there is no historical record
+  of which rules did not enqueue. Estimates never add to the confirmed shortfall.
+- **Underprint / overprint:** a known request fell short, or confirmed matching
+  jobs exceeded the recorded copies. Copies are reconciled per request, so an
+  extra ticket never cancels out an unrelated missing ticket. Both differences
+  can appear on the same order. Known staff manual requests are separate intent.
+- **No print recorded:** no existing request or job was found and no applicable
+  current-rule estimate flagged a gap. This is not proof that nothing was due.
+
+The dispatch key joins an original job directly to its request. An additional
+job with a trusted rule/Trade reference matches only a unique request with the
+same device, copies, and immutable template and data snapshots. Ambiguous jobs
+are shown separately. Historical reprints without a rule reference and ad-hoc
+jobs are not attributable. The detail links to the original order and job
+records; it does not prove that a correctly formatted physical ticket was
+collected. A fixed type only shows evidence attributable to that type; choose
+**All print types** to see untyped records.
+
+Administrators use `GET /api/v1/manage/printer/order-audit` (`store`, `kind`,
+`from`, `to`), `GET /api/v1/manage/printer/order-audit/{orderUuid}` (optional
+`kind`), and `GET /api/v1/manage/printer/order-audit/stores` (optional `q`). The
+overview returns `items`, inclusive date bounds, and `timeZone`; the detail
+additionally returns order item summaries, recorded rule groups, and job links.
+Invalid filters or excessive result scopes return `422`.
+
+### Staff printing and administration
+
 Store employees can manually queue an order through the scoped
 `GET /api/v1/store/{storeUuid}/operations/print-options` and
 `POST /api/v1/store/{storeUuid}/operations/trade-orders/{tradeOrderUuid}/print`
