@@ -72,7 +72,7 @@ final class OrderPrintAuditApiTest extends KernelTestCase
         $em->persist($labelRequest->markProcessed());
         $em->persist((new PrinterJob($labelDevice, 1, $labelDefinition, $labelData, 'Label', PrinterOrderRequest::jobKey($labelRequest->getRequestKey()), $labelRule->getUuid()))->markPrinted());
         $orders = [];
-        foreach (['matched', 'extra', 'review', 'missing', 'recovered', 'no-job', 'no-request', 'other'] as $scenario) {
+        foreach (['matched', 'extra', 'review', 'missing', 'recovered', 'no-job', 'output-limit', 'no-request', 'other'] as $scenario) {
             $order = (new Order())->setStatus(Order::STATUS_CONFIRMED)->setTotalAmount(1234)
                 ->addItem((new OrderItem())->setProductSnapshot(['name' => 'Test item'])->setQuantity(2));
             $orders[$scenario] = $order;
@@ -83,6 +83,11 @@ final class OrderPrintAuditApiTest extends KernelTestCase
             }
             $config = [...$rule->toRule(), 'name' => 'Historical rule', 'templateSnapshot' => $definition, 'ticketMode' => 'single'];
             $data = ['order' => ['uuid' => $order->getUuid(), 'items' => [['name' => 'Selected item', 'quantity' => 1]]]];
+            if ($scenario === 'output-limit') {
+                $queued = new PrinterOrderRequest(hash('sha256', $scenario), $order->getUuid(), $store->getUuid(), $rule->getUuid(), 'confirmed', $config, []);
+                $em->persist($queued->markFailed('output_limit'));
+                continue;
+            }
             $queued = new PrinterOrderRequest(hash('sha256', $scenario), $order->getUuid(), $store->getUuid(), $rule->getUuid(), 'confirmed', $config, $data);
             $em->persist($queued->markProcessed());
             if ($scenario === 'no-job') {
@@ -111,15 +116,17 @@ final class OrderPrintAuditApiTest extends KernelTestCase
         foreach ($this->data($response)['items'] as $row) {
             $items[$row['order']['uuid']] = $row['audit'];
         }
-        self::assertCount(7, $items);
+        self::assertCount(8, $items);
         foreach (['matched' => 'matched', 'extra' => 'extra', 'review' => 'review', 'missing' => 'missing',
-            'recovered' => 'matched', 'no-job' => 'missing', 'no-request' => 'review'] as $scenario => $expected) {
+            'recovered' => 'matched', 'no-job' => 'missing', 'output-limit' => 'missing', 'no-request' => 'review'] as $scenario => $expected) {
             self::assertSame($expected, $items[$orders[$scenario]->getUuid()]['status'], $scenario);
         }
         self::assertSame(1, $items[$orders['extra']->getUuid()]['extra']);
         self::assertSame(1, $items[$orders['no-job']->getUuid()]['missing']);
         self::assertSame(0, $items[$orders['no-request']->getUuid()]['expected']);
         self::assertSame(['current_rule_gap'], $items[$orders['no-request']->getUuid()]['issues']);
+        self::assertSame(['output_limit'], $items[$orders['output-limit']->getUuid()]['issues']);
+        self::assertSame(0, $items[$orders['output-limit']->getUuid()]['expected']);
 
         $trace = $this->data($this->get('/'.$orders['extra']->getUuid(), $token));
         self::assertSame('Test item', $trace['items'][0]['name']);
@@ -129,6 +136,8 @@ final class OrderPrintAuditApiTest extends KernelTestCase
         self::assertSame('Selected item', $trace['audit']['rules'][0]['tickets'][0]['items'][0]['name']);
         self::assertSame(1, $trace['audit']['rules'][0]['tickets'][0]['items'][0]['quantity']);
         self::assertSame([], $trace['audit']['unlinkedJobs']);
+        $extraSummary = $items[$orders['extra']->getUuid()];
+        self::assertSame($extraSummary, array_intersect_key($trace['audit'], $extraSummary));
         $labelItems = $this->data($this->get('?store='.$store->getUuid().'&kind=label', $token))['items'];
         self::assertCount(1, $labelItems);
         self::assertSame($labelOrder->getUuid(), $labelItems[0]['order']['uuid']);
@@ -138,7 +147,32 @@ final class OrderPrintAuditApiTest extends KernelTestCase
         self::assertSame(422, $this->get('?from=2026-02-31&to=2026-02-31', $token)->getStatusCode());
         self::assertSame('audit-other', $this->data($this->get('/stores?q=audit-other', $token))['items'][0]['code']);
         self::assertSame($jobCount, $em->getRepository(PrinterJob::class)->count());
-        self::assertSame(7, $em->getRepository(PrinterOrderRequest::class)->count());
+        self::assertSame(8, $em->getRepository(PrinterOrderRequest::class)->count());
+
+        for ($i = 0; $i < 205; ++$i) {
+            $draft = new Order();
+            $em->persist($draft);
+            $em->persist(new OrderStoreLifecycle($draft->getUuid(), $store->getUuid()));
+        }
+        $em->flush();
+        $queries = self::getContainer()->get('doctrine.debug_data_holder');
+        $queries->reset();
+        $overview = $this->data($this->get('?store='.$store->getUuid(), $token));
+        self::assertCount(214, $overview['items']);
+        $requestScans = $snapshotJobQueries = [];
+        foreach (array_merge(...array_values($queries->getData())) as $query) {
+            if (preg_match('/FROM printer_order_request\b.*\border_uuid IN /i', $query['sql'])) {
+                $requestScans[] = $query['sql'];
+            }
+            if (preg_match('/\btemplate_snapshot\b.*FROM printer_job\b/i', $query['sql'])) {
+                $snapshotJobQueries[] = array_values($query['params']);
+            }
+        }
+        self::assertCount(1, $requestScans, 'An overview crossing the old 100-order batch boundaries should scan print requests once.');
+        self::assertStringNotContainsString('print_data', $requestScans[0]);
+        self::assertStringNotContainsString('configuration', explode('JSON_EXTRACT', $requestScans[0], 2)[0]);
+        self::assertCount(1, $snapshotJobQueries);
+        self::assertEqualsCanonicalizing(['additional-extra', 'additional-recovered'], $snapshotJobQueries[0], 'Exact dispatches do not need their full snapshots.');
     }
 
     private function get(string $suffix = '', ?string $token = null): Response

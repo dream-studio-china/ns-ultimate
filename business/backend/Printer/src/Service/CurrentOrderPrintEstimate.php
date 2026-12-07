@@ -27,7 +27,7 @@ final class CurrentOrderPrintEstimate
      * @param list<array<string, mixed>> $requests
      * @return list<array<string, mixed>>
      */
-    public function hints(Order $order, Store $store, string $acceptance, array $rules, array $templates, array $requests): array
+    public function hints(Order $order, Store $store, string $acceptance, array $rules, array $templates, array $requests, string $kind = ''): array
     {
         $events = [];
         if ($order->getPaidAt() !== null || in_array($order->getStatus(), [
@@ -54,6 +54,10 @@ final class CurrentOrderPrintEstimate
         $orderAtEvent = clone $order;
         $counts = $hints = [];
         foreach ($rules as $rule) {
+            $template = $templates[$rule->getTemplateUuid()] ?? null;
+            if ($kind !== '' && $template?->getKind() !== $kind) {
+                continue;
+            }
             $config = $rule->toRule();
             try {
                 $this->validator->validate([$config]);
@@ -71,7 +75,6 @@ final class CurrentOrderPrintEstimate
             if ($trigger === null) {
                 continue;
             }
-            $template = $templates[$rule->getTemplateUuid()] ?? null;
             $recorded = $existing[$rule->getUuid()] ?? [];
             if ($template === null) {
                 if ($recorded === []) {

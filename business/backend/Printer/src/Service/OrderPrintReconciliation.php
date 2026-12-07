@@ -18,25 +18,28 @@ final class OrderPrintReconciliation
      */
     public function compare(array $requests, array $jobs, array $hints, string $kind, bool $detail): ?array
     {
-        $intents = $signatures = $linked = $unlinked = $possible = [];
+        $intents = $linked = $unlinked = $possible = [];
+        $signatures = null;
         foreach ($requests as $request) {
             $key = PrinterOrderRequest::jobKey($request['requestKey']);
             $intents[$key] = $request;
-            if (isset($request['configuration']['templateSnapshot'], $request['configuration']['deviceUuid'])) {
-                $config = $request['configuration'];
-                $signature = $this->signature($request['caseKey'], $config['deviceUuid'], (int) ($config['copies'] ?? 1),
-                    $config['templateSnapshot'], $request['printData']);
-                $signatures[$signature][] = $key;
-            }
         }
         foreach ($jobs as $job) {
             if (isset($intents[$job['idempotencyKey']])) {
                 $linked[$job['idempotencyKey']][] = $job + ['link' => 'exact'];
                 continue;
             }
+            // Additional dispatches with an ord- key cannot match another request by snapshot.
+            if (str_starts_with($job['idempotencyKey'], 'ord-')) {
+                if ($kind === '' || $job['kind'] === $kind) {
+                    $unlinked[] = $job + ['link' => 'unlinked'];
+                }
+                continue;
+            }
+            $signatures ??= $this->requestSignatures($intents);
             $signature = $this->signature($job['ruleUuid'], $job['deviceUuid'], $job['copies'], $job['templateSnapshot'], $job['dataSnapshot']);
             $keys = $signatures[$signature] ?? [];
-            if (count($keys) === 1 && !str_starts_with($job['idempotencyKey'], 'ord-')) {
+            if (count($keys) === 1) {
                 $linked[$keys[0]][] = $job + ['link' => 'snapshot'];
             } elseif ($kind === '' || $job['kind'] === $kind) {
                 $unlinked[] = $job + ['link' => 'unlinked'];
@@ -117,6 +120,24 @@ final class OrderPrintReconciliation
             'rules' => array_values($groups), 'hints' => $visibleHints,
             'unlinkedJobs' => array_map($this->job(...), $unlinked),
         ] : $result;
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $intents
+     * @return array<string, list<string>>
+     */
+    private function requestSignatures(array $intents): array
+    {
+        $signatures = [];
+        foreach ($intents as $key => $request) {
+            $config = $request['configuration'];
+            if (isset($config['templateSnapshot'], $config['deviceUuid'], $request['printData'])) {
+                $signature = $this->signature($request['caseKey'], $config['deviceUuid'], (int) ($config['copies'] ?? 1),
+                    $config['templateSnapshot'], $request['printData']);
+                $signatures[$signature][] = $key;
+            }
+        }
+        return $signatures;
     }
 
     /** @param array<string, mixed> $config

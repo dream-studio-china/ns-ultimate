@@ -25,6 +25,8 @@ final class AdminOrderPrintAudit
 {
     private const ORDER_LIMIT = 1000;
     private const EVIDENCE_LIMIT = 12000;
+    private const ORDER_BATCH = 800;
+    private const KEY_BATCH = 400;
 
     public function __construct(
         private readonly EntityManagerInterface $em,
@@ -71,16 +73,13 @@ final class AdminOrderPrintAudit
         if ($store !== '') {
             $query->andWhere('l.storeUuid = :store')->setParameter('store', strtolower($store));
         }
+        /** @var list<array<string, mixed>> $orders */
         $orders = $query->getQuery()->getArrayResult();
         if (count($orders) > self::ORDER_LIMIT) {
             throw new \InvalidArgumentException('range_too_broad');
         }
-        $items = [];
         $budget = self::EVIDENCE_LIMIT;
-        $candidates = $this->reprintCandidates($orders, $budget);
-        foreach (array_chunk($orders, 100) as $chunk) {
-            array_push($items, ...$this->reconcile($chunk, $candidates, $kind, false, $budget));
-        }
+        $items = $this->reconcile($orders, $kind, false, $budget);
         return ['items' => $items, 'from' => $from->format('Y-m-d'), 'to' => $to->format('Y-m-d'), 'timeZone' => $from->getTimezone()->getName()];
     }
 
@@ -88,12 +87,13 @@ final class AdminOrderPrintAudit
      * @return array<string, mixed> */
     public function detail(string $uuid, InputBag $input): array
     {
+        /** @var non-empty-array<array<string, mixed>> $row */
         $row = $this->orders()->andWhere('o.uuid = :uuid')->setParameter('uuid', strtolower($uuid))->getQuery()->getOneOrNullResult();
         if ($row === null) {
             throw new NotFoundHttpException('Trade order is not available for print audit.');
         }
         $budget = self::EVIDENCE_LIMIT;
-        $result = $this->reconcile([$row], $this->reprintCandidates([$row], $budget), $this->kind($input), true, $budget)[0] ?? null;
+        $result = $this->reconcile([$row], $this->kind($input), true, $budget)[0] ?? null;
         if ($result === null) {
             throw new NotFoundHttpException('Trade order has no audit evidence for this print type.');
         }
@@ -122,67 +122,64 @@ final class AdminOrderPrintAudit
 
     /**
      * @param list<array<string, mixed>> $orders
-     * @param array<string, list<string>> $candidates
      * @return list<array<string, mixed>> */
-    private function reconcile(array $orders, array $candidates, string $kind, bool $detail, int &$budget): array
+    private function reconcile(array $orders, string $kind, bool $detail, int &$budget): array
     {
-        $uuids = array_column($orders, 'uuid');
+        if ($orders === []) {
+            return [];
+        }
+        $candidates = $this->reprintCandidates($orders, $budget);
         $stores = array_column($orders, 'storeUuid', 'uuid');
-        $requests = $jobs = $jobKeys = $items = $rules = $templateIds = $deviceIds = $storeEntities = $templates = $devices = $orderEntities = [];
-        $query = $this->em->createQueryBuilder()->select('r.uuid', 'r.orderUuid', 'r.storeUuid', 'r.caseKey', 'r.requestKey',
-            'r.trigger', 'r.configuration', 'r.status', 'r.printData')
-            ->from(PrinterOrderRequest::class, 'r')->where('r.orderUuid IN (:orders)')->setParameter('orders', $uuids)->orderBy('r.id', 'ASC');
-        foreach ($this->evidence($query, $budget) as $row) {
-            if ($stores[$row['orderUuid']] === $row['storeUuid']) {
-                $jobKeys[PrinterOrderRequest::jobKey($row['requestKey'])] = $row['orderUuid'];
+        $requests = $this->requests($stores, $detail, $budget);
+        $jobKeys = $templateIds = $deviceIds = [];
+        foreach ($requests as $orderUuid => $recorded) {
+            foreach ($recorded as $row) {
+                $jobKeys[PrinterOrderRequest::jobKey($row['requestKey'])] = $orderUuid;
                 $templateIds[] = $row['configuration']['templateUuid'] ?? '';
                 $deviceIds[] = $row['configuration']['deviceUuid'] ?? '';
-                $requests[$row['orderUuid']][] = $row;
             }
         }
-        $needsSnapshots = false;
-        foreach ($uuids as $uuid) {
-            foreach ($candidates[$uuid] ?? [] as $key) {
+        $additionalKeys = [];
+        foreach ($candidates as $uuid => $keys) {
+            foreach ($keys as $key) {
                 if (!isset($jobKeys[$key])) {
-                    $jobKeys[$key] = $uuid;
-                    $needsSnapshots = true;
+                    $additionalKeys[$key] = $uuid;
                 }
             }
         }
-        $baseJobs = $this->em->createQueryBuilder()->select('j.uuid', 'j.idempotencyKey', 'j.ruleUuid',
-            'j.storeUuid', 'j.kind', 'j.copies', 'j.status', 'j.providerOrderId', 'j.errorCode', 'j.createdAt',
-            'd.uuid AS deviceUuid', 'd.name AS deviceName')->from(PrinterJob::class, 'j')->innerJoin('j.device', 'd')->orderBy('j.id', 'ASC');
-        if ($needsSnapshots) {
-            $baseJobs->addSelect('j.templateSnapshot', 'j.dataSnapshot');
-        }
-        foreach (array_chunk(array_keys($jobKeys), 400) as $keys) {
-            $query = (clone $baseJobs)->where('j.idempotencyKey IN (:keys)')->setParameter('keys', $keys);
-            foreach ($this->evidence($query, $budget) as $row) {
-                $jobs[$jobKeys[$row['idempotencyKey']]][] = $row;
+        $exactJobs = $this->jobs($jobKeys, false, $budget);
+        $additionalJobs = $this->jobs($additionalKeys, true, $budget);
+        $snapshots = $detail ? [] : $this->requestSnapshots($requests, $additionalJobs);
+
+        $items = $rules = $storeEntities = $templates = $devices = $orderEntities = [];
+        $storeIds = array_values(array_unique($stores));
+        foreach (array_chunk($storeIds, self::ORDER_BATCH) as $ids) {
+            foreach ($this->em->getRepository(PrinterOrderRule::class)->findBy(['storeUuid' => $ids, 'enabled' => true], ['id' => 'ASC']) as $rule) {
+                $rules[$rule->getStoreUuid()][] = $rule;
+                $templateIds[] = $rule->getTemplateUuid();
             }
         }
-        $storeIds = array_values(array_unique($stores));
-        foreach ($this->em->getRepository(PrinterOrderRule::class)->findBy(['storeUuid' => $storeIds, 'enabled' => true], ['id' => 'ASC']) as $rule) {
-            $rules[$rule->getStoreUuid()][] = $rule;
-            $templateIds[] = $rule->getTemplateUuid();
-            $deviceIds[] = $rule->getDeviceUuid();
-        }
-        foreach (array_chunk(array_unique($templateIds), 400) as $ids) {
+        foreach (array_chunk(array_unique($templateIds), self::KEY_BATCH) as $ids) {
             foreach ($this->em->getRepository(PrinterTemplate::class)->findBy(['uuid' => $ids]) as $template) {
                 $templates[$template->getUuid()] = $template;
             }
         }
-        foreach (array_chunk(array_unique($deviceIds), 400) as $ids) {
+        foreach (array_chunk(array_unique($deviceIds), self::KEY_BATCH) as $ids) {
             foreach ($this->em->getRepository(PrinterDevice::class)->findBy(['uuid' => $ids]) as $device) {
                 $devices[$device->getUuid()] = $device;
             }
         }
         if ($rules !== []) {
-            foreach ($this->em->getRepository(Store::class)->findBy(['uuid' => array_keys($rules)]) as $store) {
-                $storeEntities[$store->getUuid()] = $store;
+            foreach (array_chunk(array_keys($rules), self::ORDER_BATCH) as $ids) {
+                foreach ($this->em->getRepository(Store::class)->findBy(['uuid' => $ids]) as $store) {
+                    $storeEntities[$store->getUuid()] = $store;
+                }
             }
-            foreach ($this->em->getRepository(Order::class)->findBy(['uuid' => $uuids]) as $order) {
-                $orderEntities[$order->getUuid()] = $order;
+            $eligibleUuids = array_keys(array_intersect($stores, array_keys($storeEntities)));
+            foreach (array_chunk($eligibleUuids, self::ORDER_BATCH) as $ids) {
+                foreach ($this->em->getRepository(Order::class)->findBy(['uuid' => $ids]) as $order) {
+                    $orderEntities[$order->getUuid()] = $order;
+                }
             }
         }
         foreach ($orders as $order) {
@@ -190,6 +187,11 @@ final class AdminOrderPrintAudit
             $storeUuid = $order['storeUuid'];
             $recorded = $requests[$uuid] ?? [];
             foreach ($recorded as &$request) {
+                $snapshot = $snapshots[$request['uuid']] ?? null;
+                if ($snapshot !== null) {
+                    $request['printData'] = $snapshot['printData'];
+                    $request['configuration'] = $snapshot['configuration'] ?? $request['configuration'];
+                }
                 $config = &$request['configuration'];
                 $template = $templates[$config['templateUuid'] ?? ''] ?? null;
                 $device = $devices[$config['deviceUuid'] ?? ''] ?? null;
@@ -200,9 +202,11 @@ final class AdminOrderPrintAudit
             }
             unset($request);
             $hints = isset($storeEntities[$storeUuid], $orderEntities[$uuid])
-                ? $this->estimate->hints($orderEntities[$uuid], $storeEntities[$storeUuid], $order['acceptance'], $rules[$storeUuid], $templates, $recorded)
+                ? $this->estimate->hints($orderEntities[$uuid], $storeEntities[$storeUuid], $order['acceptance'], $rules[$storeUuid], $templates, $recorded, $kind)
                 : [];
-            $audit = $this->reconciliation->compare($recorded, $jobs[$uuid] ?? [], $hints, $kind, $detail);
+            $jobs = ($exactJobs[$uuid] ?? []) + ($additionalJobs[$uuid] ?? []);
+            ksort($jobs, SORT_NUMERIC);
+            $audit = $this->reconciliation->compare($recorded, array_values($jobs), $hints, $kind, $detail);
             if ($audit !== null) {
                 $order['createdAt'] = $order['createdAt']->format(DATE_ATOM);
                 $order['paidAt'] = $order['paidAt']?->format(DATE_ATOM);
@@ -212,6 +216,133 @@ final class AdminOrderPrintAudit
         return $items;
     }
 
+    /**
+     * @param array<string, string> $stores
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function requests(array $stores, bool $detail, int &$budget): array
+    {
+        if (!$detail) {
+            return $this->requestSummaries($stores, $budget);
+        }
+        $result = [];
+        $base = $this->em->createQueryBuilder()->select('r.uuid', 'r.orderUuid', 'r.storeUuid', 'r.caseKey', 'r.requestKey',
+            'r.trigger', 'r.configuration', 'r.status', 'r.printData')
+            ->from(PrinterOrderRequest::class, 'r')->where('r.orderUuid IN (:orders)')->orderBy('r.id', 'ASC');
+        foreach (array_chunk(array_keys($stores), self::ORDER_BATCH) as $ids) {
+            $query = (clone $base)->setParameter('orders', $ids);
+            foreach ($this->evidence($query, $budget) as $row) {
+                if ($stores[$row['orderUuid']] === $row['storeUuid']) {
+                    $result[$row['orderUuid']][] = $row;
+                }
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * @param array<string, string> $stores
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function requestSummaries(array $stores, int &$budget): array
+    {
+        $result = [];
+        $db = $this->em->getConnection();
+        $device = $this->jsonText('configuration', '$.deviceUuid');
+        $template = $this->jsonText('configuration', '$.templateUuid');
+        $kind = $this->jsonText('configuration', '$.templateSnapshot.kind');
+        $copies = "JSON_EXTRACT(configuration, '$.copies')";
+        $mysql = $db->getDatabasePlatform() instanceof AbstractMySQLPlatform;
+        // order_uuid is not indexed. Use large, bounded batches so a report does not rescan per display chunk.
+        foreach (array_chunk(array_keys($stores), self::ORDER_BATCH) as $ids) {
+            $limit = $budget + 1;
+            $rows = $db->fetchAllAssociative(
+                "SELECT uuid, order_uuid, store_uuid, case_key, request_key, event_trigger, status,
+                        $device AS device_uuid, $template AS template_uuid, $kind AS output_kind, $copies AS copies
+                 FROM printer_order_request WHERE order_uuid IN (?) ORDER BY id LIMIT $limit",
+                [$ids], [ArrayParameterType::STRING],
+            );
+            $budget -= count($rows);
+            if ($budget < 0) {
+                throw new \InvalidArgumentException('range_too_broad');
+            }
+            foreach ($rows as $row) {
+                $uuid = $row['order_uuid'];
+                if ($stores[$uuid] !== $row['store_uuid']) {
+                    continue;
+                }
+                // MySQL returns JSON text; SQLite returns the scalar directly.
+                $copyCount = $mysql && $row['copies'] !== null ? json_decode((string) $row['copies'], true, flags: JSON_THROW_ON_ERROR) : $row['copies'];
+                $result[$uuid][] = [
+                    'uuid' => $row['uuid'], 'orderUuid' => $uuid, 'storeUuid' => $row['store_uuid'], 'caseKey' => $row['case_key'],
+                    'requestKey' => $row['request_key'], 'trigger' => $row['event_trigger'], 'status' => $row['status'],
+                    'configuration' => [
+                        'deviceUuid' => $row['device_uuid'] === 'null' ? null : $row['device_uuid'],
+                        'templateUuid' => $row['template_uuid'] === 'null' ? null : $row['template_uuid'],
+                        'copies' => $copyCount,
+                        'templateSnapshot' => ['kind' => $row['output_kind'] === 'null' ? null : $row['output_kind']],
+                    ],
+                ];
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * @param array<string, string> $keysToOrder
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private function jobs(array $keysToOrder, bool $snapshots, int &$budget): array
+    {
+        $result = [];
+        $base = $this->em->createQueryBuilder()->select('j.id', 'j.uuid', 'j.idempotencyKey', 'j.ruleUuid',
+            'j.storeUuid', 'j.kind', 'j.copies', 'j.status', 'j.providerOrderId', 'j.errorCode', 'j.createdAt',
+            'd.uuid AS deviceUuid', 'd.name AS deviceName')
+            ->from(PrinterJob::class, 'j')->innerJoin('j.device', 'd')->where('j.idempotencyKey IN (:keys)');
+        if ($snapshots) {
+            $base->addSelect('j.templateSnapshot', 'j.dataSnapshot');
+        }
+        foreach (array_chunk(array_keys($keysToOrder), self::KEY_BATCH) as $keys) {
+            $query = (clone $base)->setParameter('keys', $keys);
+            foreach ($this->evidence($query, $budget) as $row) {
+                $result[$keysToOrder[$row['idempotencyKey']]][$row['id']] = $row;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Overview needs full snapshots only for an unmatched job, or item data to detect an output-limit failure.
+     * These follow-up reads use the unique request UUID index; their rows were already counted.
+     *
+     * @param array<string, list<array<string, mixed>>> $requests
+     * @param array<string, array<int, array<string, mixed>>> $additionalJobs
+     * @return array<string, array<string, mixed>>
+     */
+    private function requestSnapshots(array $requests, array $additionalJobs): array
+    {
+        $ids = $failed = $result = [];
+        foreach ($requests as $orderUuid => $rows) {
+            foreach ($rows as $row) {
+                if (isset($additionalJobs[$orderUuid])) {
+                    $ids[] = $row['uuid'];
+                } elseif ($row['status'] === PrinterOrderRequest::STATUS_FAILED) {
+                    $failed[] = $row['uuid'];
+                }
+            }
+        }
+        $base = $this->em->createQueryBuilder()->select('r.uuid', 'r.printData')->from(PrinterOrderRequest::class, 'r')->where('r.uuid IN (:ids)');
+        foreach (array_chunk($ids, self::KEY_BATCH) as $chunk) {
+            $rows = (clone $base)->addSelect('r.configuration')->setParameter('ids', $chunk)->getQuery()->getArrayResult();
+            $result += array_column($rows, null, 'uuid');
+        }
+        foreach (array_chunk($failed, self::KEY_BATCH) as $chunk) {
+            $rows = (clone $base)->setParameter('ids', $chunk)->getQuery()->getArrayResult();
+            $result += array_column($rows, null, 'uuid');
+        }
+        return $result;
+    }
+
     /** Rule-linked jobs without an exact request match may be reprints or unmatched originals.
      * @param list<array<string, mixed>> $orders
      * @return array<string, list<string>> */
@@ -219,12 +350,11 @@ final class AdminOrderPrintAudit
     {
         $result = [];
         $db = $this->em->getConnection();
-        $jsonUuid = "JSON_EXTRACT(data_snapshot, '$.order.uuid')";
-        if ($db->getDatabasePlatform() instanceof AbstractMySQLPlatform) {
-            $jsonUuid = "JSON_UNQUOTE($jsonUuid)";
-        }
-        foreach (array_chunk($orders, 400) as $chunk) {
-            $earliest = min(array_column($chunk, 'createdAt'))->format('Y-m-d H:i:s');
+        $jsonUuid = $this->jsonText('data_snapshot', '$.order.uuid');
+        foreach (array_chunk($orders, self::KEY_BATCH) as $chunk) {
+            /** @var non-empty-list<\DateTimeImmutable> $created */
+            $created = array_column($chunk, 'createdAt');
+            $earliest = min($created)->format('Y-m-d H:i:s');
             $stores = array_column($chunk, 'storeUuid', 'uuid');
             $limit = $budget + 1;
             $rows = $db->fetchAllAssociative(
@@ -247,9 +377,21 @@ final class AdminOrderPrintAudit
         return $result;
     }
 
-    /** @return list<array<string, mixed>> */
+    /** Only fixed, internal column names and JSON paths are passed here. */
+    private function jsonText(string $column, string $path): string
+    {
+        $expression = "JSON_EXTRACT($column, '$path')";
+        return $this->em->getConnection()->getDatabasePlatform() instanceof AbstractMySQLPlatform
+            ? "JSON_UNQUOTE($expression)"
+            : $expression;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
     private function evidence(QueryBuilder $query, int &$budget): array
     {
+        /** @var list<array<string, mixed>> $rows */
         $rows = $query->setMaxResults($budget + 1)->getQuery()->getArrayResult();
         $budget -= count($rows);
         if ($budget < 0) {
