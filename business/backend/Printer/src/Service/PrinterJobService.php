@@ -5,17 +5,30 @@ declare(strict_types=1);
 namespace NsUltimate\Business\Printer\Service;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Psr\Cache\CacheItemPoolInterface;
 use NsUltimate\Business\Printer\Entity\PrinterDevice;
 use NsUltimate\Business\Printer\Entity\PrinterJob;
 use NsUltimate\Business\Printer\Entity\PrinterTemplate;
 
 final class PrinterJobService
 {
+    private const QUERY_COOLDOWN = 2.0;
+
+    /** Process-local throttle; it is best-effort, not a cross-request lock. */
+    /** @var array<string, float> */
+    private array $lastQueryAt = [];
+
+    /** @var \Closure(): float */
+    private readonly \Closure $clock;
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly PrintDocumentRenderer $renderer,
         private readonly PrinterProviderRegistry $providers,
+        ?callable $clock = null,
+        private readonly ?CacheItemPoolInterface $cache = null,
     ) {
+        $this->clock = $clock === null ? static fn (): float => microtime(true) : \Closure::fromCallable($clock);
     }
 
     /** @param array<string, mixed> $data */
@@ -120,10 +133,45 @@ final class PrinterJobService
         if ($orderId === null) {
             throw new \DomainException('This job has no provider order ID; it cannot be safely retried or queried.');
         }
-        $account = $job->getDevice()->getAccount();
-        $this->providers->get($account->getProvider());
-        $response = $this->providers->get($account->getProvider())->queryJobStatus($job);
-        if ($response['printed']) { $job->markPrinted(); }
+        $device = $job->getDevice();
+        $account = $device->getAccount();
+        if (!$device->isEnabled() || !$account->isEnabled()) {
+            throw new \DomainException('Printer device or account is disabled.');
+        }
+        $now = (float) ($this->clock)();
+        $lastQueryAt = $this->lastQueryAt[$job->getUuid()] ?? null;
+        $cacheItem = null;
+        if ($this->cache !== null) {
+            try {
+                $cacheItem = $this->cache->getItem('printer.job.status.'.hash('sha256', $job->getUuid()));
+                $lastQueryAt = $cacheItem->get() ?? $lastQueryAt;
+            } catch (\Throwable) {
+                // Cache is only a throttle; an unavailable cache must not block status queries.
+            }
+        }
+        if ($lastQueryAt !== null && $now < (float) $lastQueryAt + self::QUERY_COOLDOWN) {
+            throw new \DomainException('Please wait before querying this print job again.');
+        }
+        $this->lastQueryAt[$job->getUuid()] = $now;
+        if ($cacheItem !== null && $this->cache !== null) {
+            try {
+                $this->cache->save($cacheItem->set($now)->expiresAfter(60));
+            } catch (\Throwable) {
+            }
+        }
+        try {
+            $response = $this->providers->get($account->getProvider())->queryJobStatus($job);
+        } catch (PrinterProviderException $exception) {
+            if ($exception->providerCode !== 'order_not_found') {
+                throw $exception;
+            }
+            $job->failed('order_not_found');
+            $this->entityManager->flush();
+            return $job;
+        }
+        if ($response['printed']) {
+            $job->markPrinted();
+        }
         $this->entityManager->flush();
         return $job;
     }

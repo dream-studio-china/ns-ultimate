@@ -282,6 +282,12 @@ Disabled devices/accounts cannot be queried for provider status, and toolbar
 refresh skips disabled demo devices. Job status refresh queries unresolved jobs
 sequentially, skips an individual provider/query failure, continues with the
 remaining jobs, and refreshes the list afterwards. Live submission requires confirmation.
+A provider `false` result means not printed yet and leaves the job pending; it is
+not treated as a printing failure. A provider response that the order no longer
+exists is saved as a terminal `order_not_found` failure and is not queried again.
+Status queries require an enabled device and account and share a short cooldown
+through the application cache. Provider errors retain their bounded `providerCode`
+without returning credentials.
 Job detail displays the saved template/data/rendered-content snapshots, while
 the preview action renders the stored paper document. Jobs are immutable after
 creation; deletion is allowed only for definitively failed jobs without a
