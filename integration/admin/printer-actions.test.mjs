@@ -11,6 +11,7 @@ function mount(name, request, confirm = () => true, record = {}, storage = null)
     .replace(/^import .*$/gm, '').replace('export default', 'globalThis.component =')
   const context = {
     defineComponent: value => value, ref: value => ({ value }), resolveComponent: name => name,
+    getCurrentInstance: () => ({ proxy: { $parent: null } }),
     h: (type, props, children) => Array.isArray(props) || typeof props === 'string'
       ? ({ type, props: {}, children: props }) : ({ type, props: props || {}, children }),
     t: key => key, request, printerSampleData, PrinterPaper: 'PrinterPaper', window: { confirm },
@@ -131,26 +132,28 @@ test('each task opens its stored snapshot paper preview without a print submissi
   assert.ok(ui.nodes().some(node => node.type === 'PrinterPaper' && node.props.document.pages[0] === 'Saved receipt'))
 })
 
-test('job status refresh skips failed queries and refreshes the remaining jobs', async() => {
+test('job status refresh queries the current page and skips failed queries', async() => {
   const calls = []
   let refreshed = false
+  const visibleJobs = [
+    { uuid: 'first', providerOrderId: 'one', status: 'submitted' },
+    { uuid: 'bad', providerOrderId: 'two', status: 'unknown' },
+    { uuid: 'last', providerOrderId: 'three', status: 'submitted' },
+    { uuid: 'done', providerOrderId: 'four', status: 'printed' }
+  ]
   const source = readFileSync(new URL('../../business/admin/config/components/printer/PrinterJobAction.js', import.meta.url), 'utf8')
     .replace(/^import .*$/gm, '').replace('export default', 'globalThis.component =')
   const context = {
     defineComponent: value => value,
     ref: value => ({ value }),
     resolveComponent: name => name,
+    getCurrentInstance: () => ({ proxy: { $parent: { list: visibleJobs } } }),
     h: (type, props, children) => ({ type, props, children }),
     t: key => key,
     printerSampleData,
     PrinterPaper: {},
     request: {
-      get: async () => ({ data: [
-        { uuid: 'first', providerOrderId: 'one', status: 'submitted' },
-        { uuid: 'bad', providerOrderId: 'two', status: 'unknown' },
-        { uuid: 'last', providerOrderId: 'three', status: 'submitted' },
-        { uuid: 'done', providerOrderId: 'four', status: 'printed' }
-      ] }),
+      get: async () => { assert.fail('The current page must not be fetched again.') },
       post: async url => {
         calls.push(url)
         if (url.includes('/bad/')) {
