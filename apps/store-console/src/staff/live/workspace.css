@@ -255,7 +255,13 @@
 .variant-actions .adm-button { min-height: 44px; font-size: 11px; }
 .variant-actions .workspace-icon { width: 44px; }
 .order-operation-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0; }
+.trade-order-filter-toggle-row { display: flex; justify-content: flex-end; margin-top: 15px; }
+.trade-order-filter-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 8px 13px; border: 1px solid var(--theme-line); border-radius: 11px; color: var(--theme-muted); background: #fff; font-size: 11px; }
+.trade-order-filter-toggle.is-open { border-color: color-mix(in srgb, var(--brand) 30%, var(--theme-line)); color: var(--theme-accent-ink); background: var(--theme-soft); }
+.trade-order-filter-chevron { transition: transform .18s ease; }
+.trade-order-filter-toggle.is-open .trade-order-filter-chevron { transform: rotate(180deg); }
 .trade-order-filters { margin-top: 15px; padding: 15px; border: 1px solid var(--ws-line); border-radius: 15px; background: color-mix(in srgb, var(--ws-soft) 52%, white); }
+.trade-order-filter-toggle-row + .trade-order-filters { margin-top: 8px; }
 .trade-order-filter-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 220px); gap: 11px 14px; }
 .trade-order-statuses { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 13px; }
 .trade-order-statuses > span { flex-basis: 100%; color: var(--theme-muted); font-size: 11px; font-weight: 500; }
@@ -393,6 +399,19 @@
 .account-reporting-setting label { flex-shrink: 0; }
 .account-reporting-setting select { min-height: 42px; max-width: 130px; border: 1px solid var(--ws-line); border-radius: 10px; padding: 0 28px 0 10px; color: var(--theme-accent-ink); background: var(--theme-paper); font: inherit; font-size: 10px; }
 .workspace-report-storage-error { color: #a57866; font-size: 10px; line-height: 1.7; margin-top: 12px; }
+.report-range-tabs > button { min-width: 0; padding-inline: 5px; font-size: 11px; }
+.report-date-range { display: grid; gap: 14px; margin-top: 12px; padding: 16px; border: 1px solid var(--ws-line); border-radius: 16px; background: #fff; }
+.report-date-range-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; }
+.report-date-range-heading strong { color: var(--theme-accent-ink); font-size: 12px; font-weight: 600; }
+.report-date-range-heading span { color: var(--theme-muted); font-size: 9px; line-height: 1.7; }
+.report-date-range-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.report-date-range-grid label { display: grid; gap: 6px; min-width: 0; color: var(--theme-muted); font-size: 10px; }
+.report-date-range-grid input { width: 100%; min-width: 0; min-height: 42px; padding: 8px 9px; border: 1px solid var(--ws-line); border-radius: 10px; outline: 0; color: var(--ws-ink); background: var(--theme-paper); font: inherit; font-size: 11px; }
+.report-date-range-grid input:focus-visible { border-color: color-mix(in srgb, var(--brand) 45%, var(--ws-line)); box-shadow: 0 0 0 3px var(--ws-soft); }
+.report-date-range-error { color: #a04432; font-size: 10px; line-height: 1.7; }
+.report-date-range-submit { justify-self: end; min-height: 42px; padding-inline: 24px; border-radius: 11px; color: #fff; background: var(--brand); font-size: 11px; font-weight: 600; }
+.report-date-range-submit:disabled { cursor: not-allowed; opacity: .48; }
+.report-window-label { flex-wrap: wrap; justify-content: center; line-height: 1.7; }
 .report-live-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .report-live-metrics strong { font-size: clamp(12px, 4vw, 20px); overflow-wrap: anywhere; }
 .workspace-report-card { margin-top: 16px; }
@@ -487,6 +506,7 @@
   .workspace-skeleton { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cost-tabs { justify-content: center; }
   .cost-panel { max-width: 760px; margin-inline: auto; }
+  .report-date-range-grid { grid-template-columns: 1fr 0.8fr 1fr 0.8fr; }
 }
 @media (max-width: 359px) {
   .workspace-header { padding-inline: 16px; gap: 9px; }

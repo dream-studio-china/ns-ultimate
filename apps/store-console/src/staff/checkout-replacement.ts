@@ -23,6 +23,7 @@ export interface CheckoutReplacementDependencies {
   items: OrderCart['items']
   notes: string
   diningMode: Pick<DiningMode, 'uuid' | 'name'> | null
+  reason?: string
   timeoutMs?: number
   intervalMs?: number
   now?: () => number
@@ -42,6 +43,7 @@ export async function submitCheckoutReplacement({
   items,
   notes,
   diningMode,
+  reason = 'Adjust items during checkout',
   timeoutMs = 10_000,
   intervalMs = 250,
   now = Date.now,
@@ -85,7 +87,7 @@ export async function submitCheckoutReplacement({
         ...cart,
         quoteToken: orderQuote.quoteToken,
         commandUuid: commandUuid(),
-        reason: 'Adjust items during checkout',
+        reason,
       }
       logCheckoutReplacement(`attempt ${attempt} · replace request`, replacementBody)
       const result = await replace(replacementBody)

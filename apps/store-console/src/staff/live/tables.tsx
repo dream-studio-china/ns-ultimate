@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Button } from 'antd-mobile'
 import JSZip from 'jszip'
-import { ChevronDown, Clock3, Download, ExternalLink, LayoutGrid, Minus, Pencil, Plus, Printer, QrCode, ReceiptText, RotateCcw, UsersRound, XCircle } from 'lucide-react'
+import { ChevronDown, Clock3, Download, ExternalLink, LayoutGrid, Minus, Pencil, Plus, Printer, QrCode, ReceiptText, RotateCcw, SlidersHorizontal, UsersRound, XCircle } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 import { useI18n, type MessageKey } from '../../shared/i18n'
 import { can, type CounterSessionView, type StoreAccess, StoreApi, type LiveCounter, type SessionOrder } from '../adapters/live'
@@ -132,6 +132,8 @@ interface CounterTradeOrder {
 
 export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t, locale } = useI18n()
+  const filterPanelId = useId()
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [statuses, setStatuses] = useState<Set<string>>(() => new Set(DEFAULT_TRADE_ORDER_STATUSES))
   const [tableCode, setTableCode] = useState('')
   const [date, setDate] = useState('')
@@ -177,7 +179,8 @@ export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess
   }
   return <>
     {!canReadOrders ? <AccessNotice /> : <>
-      <section className="trade-order-filters" aria-label={t('orderFilters')}>
+      <div className="trade-order-filter-toggle-row"><button type="button" className={`trade-order-filter-toggle ${filtersOpen ? 'is-open' : ''}`} aria-expanded={filtersOpen} aria-controls={filterPanelId} onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal size={15} />{t('orderFilters')}<ChevronDown size={15} className="trade-order-filter-chevron" /></button></div>
+      {filtersOpen && <section id={filterPanelId} className="trade-order-filters" aria-label={t('orderFilters')}>
         <div className="trade-order-filter-grid">
           <label className="field"><span>{t('tableNumber')}</span><select aria-label={t('tableNumber')} value={tableCode} onChange={(event) => setTableCode(event.target.value)}><option value="">{t('allTables')}</option>{counterOptions.map((counter) => <option key={counter.code} value={counter.code}>{counter.name}</option>)}</select></label>
           <label className="field"><span>{t('tradeOrderDate')}</span><input aria-label={t('tradeOrderDate')} type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
@@ -188,7 +191,7 @@ export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess
           {selectableOrderStatuses.map(([value, label]) => <button type="button" key={value} aria-pressed={statuses.has(value)} onClick={() => toggleStatus(value)}>{t(label)}</button>)}
         </div>
         <button type="button" className="trade-order-filter-reset" onClick={resetFilters}>{t('resetFilters')}</button>
-      </section>
+      </section>}
       <ListFeedback state={{ ...list, items: visible }} empty={list.items.length ? 'noSearchResults' : 'firstOrder'} hint={list.items.length ? 'adjustSearch' : 'firstOrderHint'} icon={ReceiptText} />
       <div className="workspace-order-list">{visible.map((item) => {
         const { order, counter, currency } = item
