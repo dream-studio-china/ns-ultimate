@@ -73,7 +73,7 @@ final class PrinterJobServiceRefreshTest extends TestCase
 
         $result = $service->refresh($job);
         self::assertSame($job, $result);
-        self::assertSame(PrinterJob::STATUS_FAILED, $job->getStatus());
+        self::assertSame(PrinterJob::STATUS_UNKNOWN, $job->getStatus());
         self::assertSame('order_not_found', $job->getErrorCode());
         $service->refresh($job);
         self::assertSame(1, $http->getRequestsCount());

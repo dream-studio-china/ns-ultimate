@@ -283,8 +283,9 @@ refresh skips disabled demo devices. Job status refresh queries unresolved jobs
 sequentially, skips an individual provider/query failure, continues with the
 remaining jobs, and refreshes the list afterwards. Live submission requires confirmation.
 A provider `false` result means not printed yet and leaves the job pending; it is
-not treated as a printing failure. A provider response that the order no longer exists (Xpyun `1005`, `ORDER_NOT_FOUND`)
-is saved as a terminal `order_not_found` failure and is not queried again.
+not treated as a printing failure. A provider response that the order query record no longer exists (Xpyun `1005`,
+`ORDER_NOT_FOUND`) is stored as unresolved `unknown` with error code `order_not_found`
+and is not queried again. It is not treated as proof that printing failed.
 Status queries require an enabled device and account and share a short cooldown
 through the application cache. Provider errors retain their bounded `providerCode`
 without returning credentials.

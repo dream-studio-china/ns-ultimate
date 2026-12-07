@@ -134,5 +134,6 @@ class PrinterJob
     public function submitted(string $providerOrderId): self { $this->status = self::STATUS_SUBMITTED; $this->providerOrderId = $providerOrderId; $this->errorCode = null; return $this; }
     public function failed(string $errorCode): self { $this->status = self::STATUS_FAILED; $this->errorCode = substr($errorCode, 0, 80); return $this; }
     public function unknown(): self { $this->status = self::STATUS_UNKNOWN; $this->errorCode = 'transport_outcome_unknown'; return $this; }
+    public function unresolved(string $errorCode): self { $this->status = self::STATUS_UNKNOWN; $this->errorCode = substr($errorCode, 0, 80); return $this; }
     public function markPrinted(): self { $this->status = self::STATUS_PRINTED; return $this; }
 }
