@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarDays, ChartNoAxesCombined, ReceiptText } from 'lucide-react'
+import { CalendarDays, ChartNoAxesCombined, ChevronRight, ReceiptText } from 'lucide-react'
 import { useI18n } from '../../shared/i18n'
 import type { StoreAccess, StoreApi } from '../adapters/live'
 import {
@@ -31,7 +31,7 @@ function initialReportDateTimeRange(access: StoreAccess): ReportDateTimeRange {
   return { ...range, ...readReportTimePreference(access.store.uuid) }
 }
 
-export function LiveReports({ api, access }: { api: StoreApi; access: StoreAccess }) {
+export function LiveReports({ api, access, openDailyReport }: { api: StoreApi; access: StoreAccess; openDailyReport: () => void }) {
   const { t, locale } = useI18n()
   const [range, setRange] = useState<ReportRange>('today')
   const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => initialReportDateTimeRange(access))
@@ -71,7 +71,9 @@ export function LiveReports({ api, access }: { api: StoreApi; access: StoreAcces
     ? `${formatDateKey(summary.window.start, locale)} ${summary.window.startTime} - ${summary.window.endTime}`
     : `${formatDateKey(summary.window.start, locale)} ${summary.window.startTime} - ${formatDateKey(summary.window.end, locale)} ${summary.window.endTime}`
   return <>
-    <PageHeading eyebrow="reportEyebrow" title="reportTitle" subtitle="reportLiveSubtitle" />
+    <PageHeading eyebrow="reportEyebrow" title="reportTitle" subtitle="reportLiveSubtitle">
+      <button type="button" className="report-daily-link" onClick={openDailyReport}><ChartNoAxesCombined size={16} /><span>{t('dailyReportButton')}</span><ChevronRight size={15} /></button>
+    </PageHeading>
     <div className="segmented report-range-tabs" role="group" aria-label={t('reportCustomRange')}>{reportRanges.map((value) => <button key={value} type="button" className={range === value ? 'active' : ''} aria-pressed={range === value} onClick={() => setRange(value)}>{t(value)}</button>)}</div>
     {range === 'custom' && <form className="report-date-range" onSubmit={(event) => {
       event.preventDefault()

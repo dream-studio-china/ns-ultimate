@@ -105,9 +105,6 @@ export function StandaloneDiningPage({ api, access, counterUuid, onExit }: {
   const [table, setTable] = useState<CounterSessionView | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<MessageKey | null>(null)
-  const [completed, setCompleted] = useState(false)
-  const [draftKey, setDraftKey] = useState(0)
-  const [reloadKey, setReloadKey] = useState(0)
   const legacy = hasLegacyCounterRead(access)
   const orderable = legacy ? can(access, 'counter', 'read') : permitted(access, 'create')
 
@@ -135,13 +132,7 @@ export function StandaloneDiningPage({ api, access, counterUuid, onExit }: {
       if (active) setLoading(false)
     })
     return () => { active = false }
-  }, [access, api, counterUuid, legacy, orderable, reloadKey])
-
-  const continueAdding = () => {
-    setCompleted(false)
-    setDraftKey((current) => current + 1)
-    setReloadKey((current) => current + 1)
-  }
+  }, [access, api, counterUuid, legacy, orderable])
 
   return <section className="standalone-dining-page">
     <header className="standalone-dining-heading">
@@ -153,8 +144,7 @@ export function StandaloneDiningPage({ api, access, counterUuid, onExit }: {
       : !counterUuid ? <div className="standalone-dining-state"><div className="workspace-error" role="alert"><CircleHelp size={20} /><p>{t('invalidResponse')}</p></div><Button block onClick={onExit}>{t('tables')}</Button></div>
         : !orderable ? <AccessNotice />
         : error ? <div className="standalone-dining-state"><div className="workspace-error" role="alert"><CircleHelp size={20} /><p>{t(error)}</p></div><Button block onClick={onExit}>{t('tables')}</Button></div>
-          : completed ? <div className="standalone-dining-state"><span className="standalone-dining-success-icon"><CheckCircle2 size={34} /></span><h2>{t('addDiningSuccess')}</h2><p>{table?.counter.name}</p><div className="standalone-dining-success-actions"><Button color="primary" onClick={continueAdding}>{t('addDiningAgain')}</Button><Button onClick={onExit}>{t('tables')}</Button></div></div>
-            : table ? <LegacyDiningEditor key={draftKey} api={api} access={access} table={table} mode={effectiveDiningOrders(table).length ? 'add' : 'new'} onClose={onExit} done={() => setCompleted(true)} standalone /> : null}
+          : table ? <LegacyDiningEditor api={api} access={access} table={table} mode={effectiveDiningOrders(table).length ? 'add' : 'new'} onClose={onExit} done={onExit} standalone /> : null}
   </section>
 }
 
@@ -327,7 +317,7 @@ export function LiveDining({ api, access, onEdit, refreshKey = 0 }: { api: Store
     if (!navigator.onLine) { setActionError('offline'); return }
     setActionError(null)
     if (effectiveDiningOrders(table).length > 0) {
-      window.open(standaloneAddOrderUrl(table.counter.uuid), '_blank', 'noopener,noreferrer')
+      window.location.assign(standaloneAddOrderUrl(table.counter.uuid))
       return
     }
     setOrdering({ table, mode: effectiveDiningOrders(table).length === 0 ? 'new' : 'add' })
@@ -995,11 +985,11 @@ function DiningProductQuantity({ item, quantity, disabled, canDecrease, onIncrea
   </div>
 }
 
-function DiningMenuRow({ item, quantity, currency, disabled, canDecrease, onIncrease, onDecrease }: {
-  item: { productName: string; specificationName: string; price: number; categoryName?: string | null; recommendationLevel?: number }; quantity: number; currency: string; disabled: boolean; canDecrease: boolean; onIncrease: () => void; onDecrease: () => void
+function DiningMenuRow({ item, quantity, currency, soldOut, disabled, canDecrease, onIncrease, onDecrease }: {
+  item: { productName: string; specificationName: string; price: number; categoryName?: string | null; recommendationLevel?: number }; quantity: number; currency: string; soldOut: boolean; disabled: boolean; canDecrease: boolean; onIncrease: () => void; onDecrease: () => void
 }) {
-  const { locale } = useI18n()
-  return <li><span><span className="dining-product-heading"><strong>{item.productName}</strong><RecommendationThumbs value={item.recommendationLevel ?? 0} className="dining-menu-thumbs" /></span><small>{item.specificationName} · {new Intl.NumberFormat(locale, { style: 'currency', currency }).format(item.price / 100)}{item.categoryName ? ` · ${item.categoryName}` : ''}</small></span><DiningProductQuantity item={item} quantity={quantity} disabled={disabled} canDecrease={canDecrease} onIncrease={onIncrease} onDecrease={onDecrease} /></li>
+  const { t, locale } = useI18n()
+  return <li className={soldOut ? 'is-sold-out' : undefined}><span><span className="dining-product-heading"><strong>{item.productName}</strong><RecommendationThumbs value={item.recommendationLevel ?? 0} className="dining-menu-thumbs" />{soldOut && <em className="dining-sold-out">{t('soldOut')}</em>}</span><small>{item.specificationName} · {new Intl.NumberFormat(locale, { style: 'currency', currency }).format(item.price / 100)}{item.categoryName ? ` · ${item.categoryName}` : ''}</small></span><DiningProductQuantity item={item} quantity={quantity} disabled={disabled} canDecrease={canDecrease} onIncrease={onIncrease} onDecrease={onDecrease} /></li>
 }
 
 function mergeModernLines(lines: ModernCartLine[]): ModernCartLine[] {
@@ -1545,7 +1535,7 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
   const issues = isAdd ? [] : validateDiningRules(diningMode.selected, orderLines)
   const load = useCallback(async (page: number) => {
     if (isAdd) {
-      const result = await api.legacyCatalogAll('', access.store.code)
+      const result = await api.legacyCatalogAll('', access.store.code, undefined, true)
       return { ...result, items: result.items.map((item) => ({ ...item, specificationUuid: item.uuid, specificationName: item.name })) }
     }
     if (diningMode.configured && diningMode.selected) {
@@ -1579,7 +1569,7 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
   const itemQuantity = (specificationUuid: string) => orderLines.find((line) => line.specificationUuid === specificationUuid)?.quantity ?? 0
   const choiceBlocked = (item: { specificationUuid: string; productUuid?: string; categoryUuid?: string | null }) => isChoiceSelectionBlocked(diningMode.selected, orderLines, { ...item, quantity: 1 })
   const addItem = (item: { specificationUuid: string; productName: string; specificationName: string; productUuid?: string; categoryUuid?: string | null; available: boolean; price?: number }) => {
-    if (orderLines.length >= 30 && !itemQuantity(item.specificationUuid) || itemQuantity(item.specificationUuid) >= 99 || choiceBlocked(item)) return
+    if (!item.available || orderLines.length >= 30 && !itemQuantity(item.specificationUuid) || itemQuantity(item.specificationUuid) >= 99 || choiceBlocked(item)) return
     const choiceQuantity = diningMode.selected?.rules.find((rule): rule is ChoiceDiningRule => rule.type === 'choice_group' && isChoiceRuleCandidate(rule, { specificationUuid: item.specificationUuid, productUuid: item.productUuid, categoryUuid: item.categoryUuid, quantity: 1 }))?.quantityPerSelection ?? 1
     setItems((current) => current.some((line) => line.specificationUuid === item.specificationUuid)
       ? current.map((line) => line.specificationUuid === item.specificationUuid ? { ...line, quantity: Math.min(99, line.quantity + 1) } : line)
@@ -1650,7 +1640,7 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
       <ul className="dining-menu">{visibleMenu.items.map((item) => {
         const legacy = item as LegacyCatalogItem
         const quantity = itemQuantity(item.uuid)
-        return <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: legacy.categoryName, recommendationLevel: legacy.recommendationLevel }} quantity={quantity} currency={table.currency} disabled={!item.available || orderLines.length >= 30 && !quantity || quantity >= 99 || choiceBlocked({ specificationUuid: item.uuid, productUuid: legacy.productUuid, categoryUuid: legacy.categoryUuid })} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem({ specificationUuid: item.uuid, productName: item.productName, specificationName: item.name, productUuid: legacy.productUuid, categoryUuid: legacy.categoryUuid, price: item.price, available: item.available })} onDecrease={() => decreaseItem(item.uuid)} />
+        return <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: legacy.categoryName, recommendationLevel: legacy.recommendationLevel }} quantity={quantity} currency={table.currency} soldOut={!item.available} disabled={!item.available || orderLines.length >= 30 && !quantity || quantity >= 99 || choiceBlocked({ specificationUuid: item.uuid, productUuid: legacy.productUuid, categoryUuid: legacy.categoryUuid })} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem({ specificationUuid: item.uuid, productName: item.productName, specificationName: item.name, productUuid: legacy.productUuid, categoryUuid: legacy.categoryUuid, price: item.price, available: item.available })} onDecrease={() => decreaseItem(item.uuid)} />
       })}</ul><PageControls state={menu} />
         {ruleCatalog.loading && <p className="helper" role="status">{t('diningRulesLoading')}</p>}
         <label className="field">{t('orderNote')}<textarea maxLength={1000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
@@ -1686,7 +1676,7 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
   // An add-round is independent of the table's ordering mode. Staff must be able to
   // add any currently sellable store product, not only the selected mode's catalog.
   const menuCatalog = isAdd ? undefined : diningMode.selected?.catalog
-  const load = useCallback((_page: number) => api.legacyCatalogAll('', access.store.code, menuCatalog), [access.store.code, api, menuCatalog])
+  const load = useCallback((_page: number) => api.legacyCatalogAll('', access.store.code, menuCatalog, isAdd), [access.store.code, api, isAdd, menuCatalog])
   const menu = usePage(load, isAdd || !diningMode.configured || Boolean(diningMode.selected))
   const categories = useMemo(() => categoryOptions(menu.items, t('uncategorized')), [menu.items, t])
   const visibleMenu = useMemo(() => {
@@ -1706,7 +1696,7 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
   const itemQuantity = (item: LegacyCatalogItem) => orderLines.find((line) => line.uuid === item.uuid)?.quantity ?? 0
   const choiceBlocked = (item: LegacyCatalogItem) => isChoiceSelectionBlocked(diningMode.selected, orderLines, { ...item, specificationUuid: item.uuid, quantity: 1 })
   const addItem = (item: LegacyCatalogItem) => {
-    if (orderLines.length >= 30 && !itemQuantity(item)) return
+    if (!item.available || orderLines.length >= 30 && !itemQuantity(item)) return
     if (itemQuantity(item) >= 99 || choiceBlocked(item)) return
     const choiceQuantity = diningMode.selected?.rules.find((rule): rule is ChoiceDiningRule => rule.type === 'choice_group' && isChoiceRuleCandidate(rule, { ...item, specificationUuid: item.uuid, quantity: 1 }))?.quantityPerSelection ?? 1
     setItems((current) => current.some((line) => line.uuid === item.uuid)
@@ -1779,7 +1769,7 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
       {ruleCatalog.error && <Notice>{t(ruleCatalog.error)}</Notice>}
       <div className="form-stack">
         <ListFeedback state={visibleMenu} empty="noProducts" hint="noProductsHint" icon={ReceiptText} />
-        <ul className="dining-menu">{visibleMenu.items.map((item) => <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: item.categoryName, recommendationLevel: item.recommendationLevel }} quantity={itemQuantity(item)} currency={table.currency} disabled={!item.available || orderLines.length >= 30 && !itemQuantity(item) || itemQuantity(item) >= 99 || choiceBlocked(item)} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem(item)} onDecrease={() => decreaseItem(item.uuid)} />)}</ul>
+        <ul className="dining-menu">{visibleMenu.items.map((item) => <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: item.categoryName, recommendationLevel: item.recommendationLevel }} quantity={itemQuantity(item)} currency={table.currency} soldOut={!item.available} disabled={!item.available || orderLines.length >= 30 && !itemQuantity(item) || itemQuantity(item) >= 99 || choiceBlocked(item)} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem(item)} onDecrease={() => decreaseItem(item.uuid)} />)}</ul>
         <PageControls state={menu} />
         {ruleCatalog.loading && <p className="helper" role="status">{t('diningRulesLoading')}</p>}
         <label className="field">{t('orderNote')}<textarea maxLength={1000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>

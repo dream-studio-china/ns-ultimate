@@ -123,6 +123,9 @@
 .dining-product-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; min-width: 0; }
 .dining-product-heading > strong { min-width: 0; overflow-wrap: anywhere; }
 .dining-menu-thumbs { flex: 0 0 auto; }
+.dining-menu li.is-sold-out { padding-inline: 10px; border-radius: 12px; background: color-mix(in srgb, #c44932 5%, var(--theme-paper)); }
+.dining-menu li.is-sold-out .dining-product-heading > strong, .dining-menu li.is-sold-out small { opacity: .58; }
+.dining-sold-out { flex: 0 0 auto; padding: 2px 7px; border: 1px solid color-mix(in srgb, #b84632 55%, var(--ws-line)); border-radius: 6px; color: #a63a27; background: #fff4ef; font-size: 10px; font-style: normal; font-weight: 750; line-height: 1.45; letter-spacing: .04em; white-space: nowrap; }
 .dining-lines small, .dining-menu small { font-size: 14px; line-height: 1.5; }
 .dining-order-review { display: grid; gap: 4px; padding: 15px 16px; border: 1px solid var(--ws-line); border-radius: 16px; background: var(--theme-paper); }
 .dining-order-review > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

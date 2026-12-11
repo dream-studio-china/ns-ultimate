@@ -34,6 +34,7 @@ describe('trade order filters', () => {
   it('filters by table and uses the store date instead of the UTC date', () => {
     expect(tradeOrderDate('2026-11-07T15:30:00Z', 'Asia/Shanghai')).toBe('2026-11-07')
     expect(tradeOrderDate('2026-11-07T16:30:00Z', 'Asia/Shanghai')).toBe('2026-11-08')
+    expect(tradeOrderDate(new Date('2026-11-07T16:30:00Z'), 'Asia/Shanghai')).toBe('2026-11-08')
 
     const visible = filterTradeOrders(rows, {
       statuses: new Set(['paid', 'refunded']),

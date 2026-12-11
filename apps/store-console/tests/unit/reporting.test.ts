@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  dailyReportCalendarMarker,
   isValidReportDateTimeRange,
   ordersForRefundReporting,
   readReportTimePreference,
   reportDateTimeKey,
+  reportMonthRange,
   reportTimeRangeStorageKey,
   reportWindow,
+  shiftReportMonth,
+  summarizeDailyReport,
   summarizeReport,
   todayReportDateTimeRange,
   writeReportTimePreference,
@@ -91,6 +95,41 @@ describe('reporting date-time ranges', () => {
 
   it('keeps preset ranges as full calendar days', () => {
     expect(reportWindow('today', 1, now, timeZone)).toEqual({ start: '2026-12-04', end: '2026-12-04', startTime: '00:00:00', endTime: '23:59:59' })
+  })
+
+  it('builds calendar month ranges and moves between months', () => {
+    expect(reportMonthRange('2026-02')).toEqual(range('2026-02-01', '00:00:00', '2026-02-28', '23:59:59'))
+    expect(reportMonthRange('2024-02')).toEqual(range('2024-02-01', '00:00:00', '2024-02-29', '23:59:59'))
+    expect(shiftReportMonth('2026-01', -1)).toBe('2025-12')
+    expect(shiftReportMonth('2026-12', 1)).toBe('2027-01')
+  })
+
+  it('groups settled amounts by day and deducts confirmed refunds', () => {
+    const result = summarizeDailyReport([
+      { ...order('first-day', '2026-02-03T10:00:00+08:00'), totalAmount: 1000, originalAmount: 1200, discountAmount: 200 },
+      { ...order('pending-first-day', '2026-02-03T11:00:00+08:00', 'confirmed', 'pending'), totalAmount: 900 },
+      { ...order('second-day', '2026-02-04T12:00:00+08:00'), totalAmount: 2500, originalAmount: 3000, discountAmount: 500 },
+      order('outside', '2026-03-01T00:00:00+08:00'),
+    ], reportMonthRange('2026-02'), now, timeZone, new Map([['first-day', 300]]))
+
+    expect(result.days).toHaveLength(28)
+    expect(result.days[2]).toMatchObject({ date: '2026-02-03', grossAmount: 1000, refundAmount: 300, netAmount: 700, settledOrderCount: 1 })
+    expect(result.days[3]).toMatchObject({ date: '2026-02-04', grossAmount: 2500, refundAmount: 0, netAmount: 2500, settledOrderCount: 1 })
+    expect(result.totalGrossAmount).toBe(3500)
+    expect(result.totalRefundAmount).toBe(300)
+    expect(result.totalDiscountAmount).toBe(700)
+    expect(result.totalNetAmount).toBe(3200)
+    expect(result.averageDayCount).toBe(2)
+    expect(result.averageNetAmount).toBe(1600)
+  })
+
+  it('marks statutory holidays and weekends without treating ordinary weekdays as holidays', () => {
+    expect(dailyReportCalendarMarker('2026-01-01')).toEqual({ kind: 'holiday', name: 'newYear' })
+    expect(dailyReportCalendarMarker('2026-02-17')).toEqual({ kind: 'holiday', name: 'springFestival' })
+    expect(dailyReportCalendarMarker('2026-04-05')).toEqual({ kind: 'holiday', name: 'qingming' })
+    expect(dailyReportCalendarMarker('2026-10-01')).toEqual({ kind: 'holiday', name: 'nationalDay' })
+    expect(dailyReportCalendarMarker('2026-02-21')).toEqual({ kind: 'weekend', name: 'weekend' })
+    expect(dailyReportCalendarMarker('2026-02-18')).toBeNull()
   })
 
   it('restores cached report times per store without caching dates', () => {

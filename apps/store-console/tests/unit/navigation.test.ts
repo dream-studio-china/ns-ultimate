@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StoreAccess } from '../../src/staff/adapters/live'
-import { canViewCostAnalysis, defaultWorkspacePage, workspacePages } from '../../src/staff/live/navigation'
+import { canViewCostAnalysis, COST_ANALYSIS_ENTRY_ENABLED, defaultWorkspacePage, workspacePages } from '../../src/staff/live/navigation'
 
 const store = '00000000-0000-4000-8000-000000000001'
 function access(permissions: string[]): StoreAccess {
@@ -29,6 +29,8 @@ describe('permission-based workspace navigation', () => {
     expect(defaultWorkspacePage(both, 'kitchen')).toBe('tables')
     expect(defaultWorkspacePage(both, 'cashier')).toBe('tables')
     expect(defaultWorkspacePage(both, 'payment')).toBe('tables')
+    expect(defaultWorkspacePage(both, 'reports')).toBe('reports')
+    expect(defaultWorkspacePage(both, 'daily-report')).toBe('daily-report')
   })
 
   it('uses cashier for table configuration access even without session read permission', () => {
@@ -77,12 +79,13 @@ describe('permission-based workspace navigation', () => {
     expect(workspacePages(employee)).toEqual(['mine'])
   })
 
-  it('shows cost analysis only to active owners and managers', () => {
+  it('keeps cost analysis hidden during rollout while preserving its permission rules', () => {
+    expect(COST_ANALYSIS_ENTRY_ENABLED).toBe(false)
     for (const role of ['owner', 'manager']) {
       const manager = access(['store:counter_session:read', 'store:order:read'])
       manager.membership.role = role
       expect(canViewCostAnalysis(manager)).toBe(true)
-      expect(workspacePages(manager)).toContain('cost-analysis')
+      expect(workspacePages(manager)).not.toContain('cost-analysis')
     }
     for (const role of ['clerk', 'fulfillment', 'unknown']) {
       const employee = access(['store:counter_session:read', 'store:order:read'])

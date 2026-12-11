@@ -47,7 +47,7 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
   let specifications: { uuid: string; name: string; price: number; status: string; sort: number }[] = options.specifications?.map((item) => ({ ...item })) ?? []
   let counters: { uuid: string; name: string; code: string; capacity: number | null; sort: number; enabled: boolean }[] = [{ uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, sort: 0, enabled: true }]
   let order = { uuid: orderId, tradeOrderUuid: orderId, operationalStatus: 'pending_validation', totalAmount: 1590, currency: 'CNY', createdAt: '2026-10-30T10:00:00+08:00', orderSnapshot: { items: [{ productName: 'API product', quantity: 1 }] }, allowedActions: options.orderOperations ? ['accept', 'reject'] : [], verificationRequired: true }
-  let reportingOrder = { uuid: orderId, tradeOrderUuid: tradeOrderId, status: options.confirmedOrder || options.confirmedInvoiceOrder ? 'confirmed' : 'paid', paymentStatus: options.confirmedInvoiceOrder ? 'pending' : options.confirmedOrder ? null : options.partialRefund ? 'partial_refunded' : 'paid', hasInvoice: Boolean(options.confirmedInvoiceOrder || (!options.confirmedOrder && options.partialRefund)), ...(options.confirmedInvoiceOrder ? { invoiceUuid: specId, cancelBlockedReason: 'payment_started' } : {}), totalAmount: 1590, currency: 'CNY', notes: null, createdAt: reportingCreatedAt, items: [{ specificationUuid: specId, productName: 'API product', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }], canReplace: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder), canCancel: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder) }
+  let reportingOrder = { uuid: orderId, tradeOrderUuid: tradeOrderId, status: options.confirmedOrder || options.confirmedInvoiceOrder ? 'confirmed' : 'paid', paymentStatus: options.confirmedInvoiceOrder ? 'pending' : options.confirmedOrder ? null : options.partialRefund ? 'partial_refunded' : 'paid', hasInvoice: Boolean(options.confirmedInvoiceOrder || (!options.confirmedOrder && options.partialRefund)), ...(options.confirmedInvoiceOrder ? { invoiceUuid: specId, cancelBlockedReason: 'payment_started' } : {}), totalAmount: 1590, originalAmount: 1680, discountAmount: 90, discounts: [{ name: '会员优惠', type: 'member_discount', amount: 90 }], currency: 'CNY', notes: null, createdAt: reportingCreatedAt, items: [{ specificationUuid: specId, productName: 'API product', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }], canReplace: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder), canCancel: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder) }
   const counterVersion = options.freshCancelVersion ? 'b'.repeat(64) : version
   const counterView = () => ({ counter: { uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, enabled: true }, session: null, ordersVisible: true, orders: [reportingOrder], openAmount: 0, orderedAmount: 1590, openOrderCount: 0, currency: 'CNY', canEnd: true, version: counterVersion, paymentHold: false })
   await page.route('**/api/**', async (route) => {
@@ -102,7 +102,8 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
       reportingOrder = { ...reportingOrder, paymentStatus: null, hasInvoice: false, cancelBlockedReason: undefined }
       return respond({ status: 'closed', tradeOrderUuid: tradeOrderId, invoiceUuid: specId, invoiceStatus: 'cancelled', released: true })
     }
-    if (actualPath === `/api/v1/public/orders/${tradeOrderId}/payment`) return respond({ orderUuid: tradeOrderId, amount: 1590, currency: 'CNY', invoice: { uuid: specId, status: options.partialRefund ? 'partial_refunded' : 'paid', amount: 1590, refundedAmount: options.partialRefund ? 500 : 0, currency: 'CNY', payment: 'wechat' } })
+    const publicPayment = actualPath.match(/^\/api\/v1\/public\/orders\/([0-9a-f-]{36})\/payment$/)
+    if (publicPayment && [tradeOrderId, orderId].includes(publicPayment[1]!)) return respond({ orderUuid: publicPayment[1], amount: 1590, currency: 'CNY', invoice: { uuid: specId, status: options.partialRefund ? 'partial_refunded' : 'paid', amount: 1590, refundedAmount: options.partialRefund ? 500 : 0, currency: 'CNY', payment: 'wechat' } })
     if (actualPath === `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}/refunds`) return respond(options.partialRefund ? [{ uuid: counterId, tradeOrderUuid: tradeOrderId, invoiceUuid: specId, amount: 500, reason: 'Customer request', status: 'succeeded', actorUuid: storeId, createdAt: '2026-11-05T10:00:00+08:00', invoiceStatus: 'partial_refunded', refundedAmount: 500 }] : [])
     if (actualPath === `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}/refund` && method === 'POST') return respond({ uuid: counterId, tradeOrderUuid: tradeOrderId, invoiceUuid: specId, amount: 500, reason: '顾客申请部分退款', status: 'processing', actorUuid: storeId, createdAt: '2026-11-05T10:00:00+08:00', invoiceStatus: 'paid', refundedAmount: 0 })
     if (path === `/api/v1/store/${storeId}/products/availability`) {
@@ -346,6 +347,65 @@ test('reports summarize Trade Orders from the deployed counter query', async ({ 
   expect(requests.some((request) => request.path.endsWith('/operations/reporting-orders'))).toBe(false)
 })
 
+test('daily report shows net collection by day with month and custom date navigation', async ({ page }) => {
+  await mockApi(page, { partialRefund: true, grants: ['store:counter:read', 'store:counter_session:read', 'store:counter_order:read', 'store:order:read'] })
+  await login(page, '/', 'tables')
+  await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
+  await page.getByRole('button', { name: '日线报表', exact: true }).click()
+
+  await expect(page).toHaveURL(/view=daily-report/)
+  await expect(page.getByRole('heading', { name: '日线报表', exact: true })).toBeVisible()
+  const summary = page.locator('.daily-report-summary')
+  await expect(summary).toContainText('总实收金额')
+  await expect(summary).toContainText('¥10.90')
+  await expect(summary).toContainText('已退款')
+  await expect(summary).toContainText('¥5.00')
+  await expect(summary).toContainText('总折扣')
+  await expect(summary).toContainText('¥0.90')
+  const averageCard = summary.locator(':scope > div').filter({ hasText: '日均实收' })
+  await expect(averageCard).toContainText('¥10.90')
+  await expect(averageCard).toContainText('按 1 个有结账订单的营业日计算')
+  await expect(page.locator('.daily-report-chart-legend')).toContainText('法定假日')
+
+  const reportDate = reportingCreatedAt.slice(0, 10)
+  const [year, month] = reportDate.slice(0, 7).split('-').map(Number)
+  const daysInMonth = new Date(Date.UTC(year!, month!, 0)).getUTCDate()
+  await expect(page.locator('.daily-report-bar-row')).toHaveCount(daysInMonth)
+  await expect(page.locator(`.daily-report-bar-row:has(time[datetime="${reportDate}"])`)).toHaveAttribute('aria-label', new RegExp(`^${reportDate} · ¥10\\.90`))
+
+  const monthInput = page.getByLabel('选择月份', { exact: true })
+  const currentMonth = `${year}-${String(month).padStart(2, '0')}`
+  const previous = new Date(Date.UTC(year!, month! - 2, 1))
+  const previousMonth = `${previous.getUTCFullYear()}-${String(previous.getUTCMonth() + 1).padStart(2, '0')}`
+  await page.getByRole('button', { name: '上个月', exact: true }).click()
+  await expect(monthInput).toHaveValue(previousMonth)
+  await page.getByRole('button', { name: '下个月', exact: true }).click()
+  await expect(monthInput).toHaveValue(currentMonth)
+
+  const custom = page.locator('.daily-report-custom')
+  await custom.getByLabel('开始日期', { exact: true }).fill(reportDate)
+  await custom.getByLabel('结束日期', { exact: true }).fill(reportDate)
+  await custom.getByRole('button', { name: '查看', exact: true }).click()
+  await expect(page.locator('.daily-report-period-label')).toContainText(new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(`${reportDate}T12:00:00Z`)))
+  await expect(page.locator('.daily-report-bar-row')).toHaveCount(1)
+  await expect(summary).toContainText('¥10.90')
+
+  await custom.getByLabel('开始日期', { exact: true }).fill('2026-10-01')
+  await custom.getByLabel('结束日期', { exact: true }).fill('2026-10-01')
+  await custom.getByRole('button', { name: '查看', exact: true }).click()
+  const holidayBar = page.locator('.daily-report-bar-row').filter({ has: page.locator('time[datetime="2026-10-01"]') })
+  await expect(holidayBar).toHaveClass(/is-holiday/)
+  await expect(holidayBar.locator('.daily-report-day-marker')).toHaveText('国庆')
+  for (const width of [320, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+
+  await page.getByRole('button', { name: '返回经营数据', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '经营数据', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/view=reports/)
+})
+
 test('kitchen-only staff toggle sold-out products with product edit permission', async ({ page }) => {
   const requests = await mockApi(page, { grants: ['store:product:read', 'store:product:update'] })
   await login(page, '/?view=cashier')
@@ -470,7 +530,7 @@ test('cashier staff land on dining without product configuration, fulfillment or
   await page.route('**/counter-operations/counters?**', (route) => route.fulfill({ json: { code: 0, data: { items: [], total: 0, page: 1, hasNext: false } } }))
   await login(page, '/?view=kitchen', 'tables')
   const nav = page.getByRole('navigation')
-  await expect(nav.getByRole('button')).toHaveText(['收银', '交易订单', '经营数据', '成本分析', '我的'])
+  await expect(nav.getByRole('button')).toHaveText(['收银', '交易订单', '经营数据', '我的'])
   await expect(nav.getByRole('button', { name: '收银', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: '安排好每一张桌台', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '桌台配置', exact: true })).toHaveCount(0)
@@ -501,7 +561,7 @@ test('reconnecting a store discards the selected workspace and uses fresh grants
   const before = requests.length
   await page.getByRole('button', { name: 'Contract store S1', exact: true }).click()
   await expect(page.getByRole('navigation')).toBeVisible()
-  await expect(page.getByRole('navigation').getByRole('button')).toHaveText(['经营数据', '成本分析', '我的'])
+  await expect(page.getByRole('navigation').getByRole('button')).toHaveText(['经营数据', '我的'])
   await expect(page.locator('.report-hero')).toBeVisible()
   expect(requests.slice(before).some((request) => /products/.test(request.path))).toBe(false)
 })
@@ -709,6 +769,7 @@ test('trade orders default to paid and filter by table and date', async ({ page 
 
   const reportDate = reportingCreatedAt.slice(0, 10)
   const date = filters.getByLabel('交易日期', { exact: true })
+  await expect(date).toHaveValue(reportDate)
   await date.fill('1999-12-31')
   await expect(page.getByRole('heading', { name: '没有匹配的记录', exact: true })).toBeVisible()
   await expect(page.locator('.workspace-order-list article')).toHaveCount(0)
@@ -726,7 +787,7 @@ test('trade orders default to paid and filter by table and date', async ({ page 
   await expect(paid).toHaveAttribute('aria-pressed', 'true')
   await expect(refunded).toHaveAttribute('aria-pressed', 'false')
   await expect(table).toHaveValue('')
-  await expect(date).toHaveValue('')
+  await expect(date).toHaveValue(reportDate)
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
 })
 
@@ -1176,7 +1237,7 @@ test('redesigned workspace remains usable across phone, tablet and desktop layou
   await expect(page.getByRole('dialog')).toHaveCount(0)
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 })
-    for (const name of ['厨房', '收银', '门店订单（只读）', '经营数据', '成本分析', '我的']) {
+    for (const name of ['厨房', '收银', '门店订单（只读）', '经营数据', '我的']) {
       const navButton = page.getByRole('navigation').getByRole('button', { name, exact: true })
       if (name === '我的') {
         const box = await navButton.boundingBox()
@@ -1188,7 +1249,7 @@ test('redesigned workspace remains usable across phone, tablet and desktop layou
       await expect(page.locator('.workspace-skeleton')).toHaveCount(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       expect((await navButton.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-      if (width === 390) await page.screenshot({ path: `test-results/ui-${name === '收银' ? 'tables' : name === '我的' ? 'account' : name === '厨房' ? 'products' : name === '成本分析' ? 'cost-analysis' : name === '经营数据' ? 'reports' : 'orders'}.png`, fullPage: true })
+      if (width === 390) await page.screenshot({ path: `test-results/ui-${name === '收银' ? 'tables' : name === '我的' ? 'account' : name === '厨房' ? 'products' : name === '经营数据' ? 'reports' : 'orders'}.png`, fullPage: true })
     }
   }
   await page.getByRole('navigation').getByRole('button', { name: '厨房', exact: true }).click()

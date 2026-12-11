@@ -6,6 +6,8 @@ const sessionId = '10000000-0000-4000-8000-000000000003'
 const specId = '10000000-0000-4000-8000-000000000004'
 const productId = '10000000-0000-4000-8000-000000000005'
 const categoryId = '10000000-0000-4000-8000-000000000006'
+const soldOutSpecId = '10000000-0000-4000-8000-000000000014'
+const soldOutProductId = '10000000-0000-4000-8000-000000000015'
 const invoiceId = '10000000-0000-4000-8000-000000000007'
 const excludedCategoryId = '10000000-0000-4000-8000-000000000008'
 const orderId = '10000000-0000-4000-8000-000000000009'
@@ -19,7 +21,7 @@ const store = { uuid: storeId, name: 'Dining contract', code: 'D1', currency: 'U
 const item = { specificationUuid: specId, productName: 'Soup', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }
 const stamp = '2026-10-31T10:00:00+00:00'
 
-async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: boolean; conflict?: boolean; uncertain?: boolean; empty?: boolean; customerOrder?: boolean; pendingOrder?: boolean; payingOrder?: boolean; failedInvoice?: boolean; invoiceOrder?: boolean; mergedOrder?: boolean; paidOrder?: boolean; cancelFailure?: { status: number; message: string }; paymentClose?: 'success' | 'already-paid' | 'network'; paymentCloseAccess?: boolean; printAccess?: boolean; printOptions?: boolean; legacyPrintOptions?: boolean; recommended?: boolean; editOnly?: boolean; cancelOnly?: boolean; noReplace?: boolean; orderCount?: number; itemQuantity?: number; discountedOrder?: boolean; paymentHold?: boolean; restrictedDiningCatalog?: boolean } = {}) {
+async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: boolean; conflict?: boolean; uncertain?: boolean; empty?: boolean; customerOrder?: boolean; pendingOrder?: boolean; payingOrder?: boolean; failedInvoice?: boolean; invoiceOrder?: boolean; mergedOrder?: boolean; paidOrder?: boolean; cancelFailure?: { status: number; message: string }; paymentClose?: 'success' | 'already-paid' | 'network'; paymentCloseAccess?: boolean; printAccess?: boolean; printOptions?: boolean; legacyPrintOptions?: boolean; recommended?: boolean; editOnly?: boolean; cancelOnly?: boolean; noReplace?: boolean; orderCount?: number; itemQuantity?: number; discountedOrder?: boolean; paymentHold?: boolean; restrictedDiningCatalog?: boolean; soldOutProduct?: boolean } = {}) {
   const requests: { path: string; method: string; body: Record<string, unknown> | null }[] = []
   const storeResponse = options.restrictedDiningCatalog ? {
     ...store,
@@ -84,7 +86,11 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
     if (path.endsWith('/counter-operations/counters')) return list([view()])
     if (path.endsWith(`/counter-operations/counters/${counterId}`)) return respond(view())
     if (path.endsWith('/counter-operations/catalog')) return list([{ uuid: specId, productName: 'Soup', name: 'Regular', price: 1590, available: true, recommendationLevel: options.recommended ? 2 : 0 }])
-    if (path === '/api/v1/app/products') return route.fulfill({ json: { code: 0, data: [{ id: 1, uuid: productId, name: 'Soup', status: 'active', recommendationLevel: options.recommended ? 2 : 0, metadata: null, category: { id: 1, uuid: categoryId, name: 'Menu', enabled: true }, specifications: [{ id: 1, uuid: specId, name: 'Regular', price: 1590, status: 'active', sort: 0 }] }], paginator: { page: 1, has_next: false } } })
+    if (path === '/api/v1/app/products') {
+      const products: Record<string, unknown>[] = [{ id: 1, uuid: productId, name: 'Soup', status: 'active', recommendationLevel: options.recommended ? 2 : 0, metadata: null, category: { id: 1, uuid: categoryId, name: 'Menu', enabled: true }, specifications: [{ id: 1, uuid: specId, name: 'Regular', price: 1590, status: 'active', sort: 0 }] }]
+      if (options.soldOutProduct) products.push({ id: 2, uuid: soldOutProductId, name: 'Sold out Special', status: 'active', recommendationLevel: 0, isSoldout: true, metadata: null, category: { id: 1, uuid: categoryId, name: 'Menu', enabled: true }, specifications: [{ id: 2, uuid: soldOutSpecId, name: 'Regular', price: 1990, status: 'active', sort: 0 }] })
+      return route.fulfill({ json: { code: 0, data: products, paginator: { page: 1, has_next: false } } })
+    }
     if (method === 'GET' && path === `/api/v1/public/orders/${orderId}/payment`) return respond({ orderUuid: orderId, invoice: { uuid: invoiceId, status: 'failed' } })
     if (method === 'GET' && path === `/api/v1/store/${storeId}/operations/print-options`) {
       const printOptions = [
@@ -225,44 +231,38 @@ for (const width of [320, 390, 768, 1280]) {
   })
 }
 
-test('add order opens a standalone Store Console page with the full store catalog', async ({ page }) => {
-  const requests = await setup(page, { customerOrder: true, paymentHold: true, restrictedDiningCatalog: true })
+test('add order navigates in the current page, shows sold-out state, then returns and refreshes tables', async ({ page }) => {
+  const requests = await setup(page, { customerOrder: true, paymentHold: true, restrictedDiningCatalog: true, soldOutProduct: true })
   await viewTable(page)
   const addOrder = page.getByRole('button', { name: '加单', exact: true })
 
   await expect(addOrder).toBeEnabled()
   await expect(page.getByText('已有支付单，暂不能加菜或改动', { exact: true })).toHaveCount(0)
-  await page.evaluate(() => {
-    window.open = ((url?: string | URL) => {
-      ;(window as Window & { __openedOrderingUrl?: string }).__openedOrderingUrl = String(url ?? '')
-      return null
-    }) as typeof window.open
-  })
   await addOrder.click()
 
+  await expect(page).toHaveURL((url) => url.searchParams.get('view') === 'add-order' && url.searchParams.get('counter') === counterId)
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect.poll(() => page.evaluate(() => (window as Window & { __openedOrderingUrl?: string }).__openedOrderingUrl)).toBeTruthy()
-  const openedUrl = await page.evaluate(() => (window as Window & { __openedOrderingUrl?: string }).__openedOrderingUrl)
-  if (!openedUrl) throw new Error('standalone add-order URL was not opened')
-  const opened = new URL(openedUrl)
-  expect(opened.origin).toBe(new URL(page.url()).origin)
-  expect(opened.pathname).toBe('/')
-  expect(Object.fromEntries(opened.searchParams)).toEqual({ view: 'add-order', counter: counterId })
   expect(requests.some((request) => request.method !== 'GET' && request.path.includes('/counter-operations/'))).toBe(false)
 
-  await page.goto(opened.toString())
-  await expect(page).toHaveURL(opened.toString())
   await expect(page.getByRole('heading', { name: '加单', exact: true })).toBeVisible()
   await expect(page.getByRole('navigation')).toHaveCount(0)
   await expect(page.locator('.standalone-order-editor')).toBeVisible()
   // The table mode only exposes an unrelated category, but an add-round still
   // has to offer the store's full sellable catalog.
+  const soldOutRow = page.locator('.dining-menu li').filter({ hasText: 'Sold out Special' })
+  await expect(soldOutRow).toHaveClass(/is-sold-out/)
+  await expect(soldOutRow.getByText('已售罄', { exact: true })).toBeVisible()
+  await expect(soldOutRow.getByRole('button', { name: '加菜 Sold out Special Regular', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: '加菜 Soup Regular', exact: true }).click()
   await page.getByRole('button', { name: '确认下单', exact: true }).click()
   await expect(page.getByRole('button', { name: '创建订单', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '创建订单', exact: true }).click()
-  await expect(page.getByText('加单已提交，本桌新增订单批次。', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL((url) => url.searchParams.get('view') === 'tables' && !url.searchParams.has('counter'))
+  await expect(page.locator('.dining-card')).toContainText('Window table')
+  const postIndex = requests.findIndex((request) => request.path === '/api/v1/app/orders' && request.method === 'POST')
+  expect(postIndex).toBeGreaterThanOrEqual(0)
   expect(requests.filter((request) => request.path === '/api/v1/app/orders' && request.method === 'POST')).toHaveLength(1)
+  expect(requests.slice(postIndex + 1).some((request) => request.method === 'GET' && request.path.includes('/counter-operations/counters'))).toBe(true)
 })
 
 test('desktop table details can scroll the final order batch fully into view', async ({ page }) => {

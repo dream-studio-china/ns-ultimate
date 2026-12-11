@@ -17,8 +17,8 @@ export interface TradeOrderFilters {
   timeZone: string
 }
 
-export function tradeOrderDate(value: string, timeZone: string): string {
-  const date = new Date(value)
+export function tradeOrderDate(value: string | Date, timeZone: string): string {
+  const date = value instanceof Date ? value : new Date(value)
   if (Number.isNaN(date.getTime())) return ''
 
   try {

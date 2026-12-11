@@ -10,7 +10,7 @@ import { ApiError } from '../adapters/api-client'
 import { minorUnitsToInput, paidOrderCanRefund, paymentStatusMessage, refundReasonBytes, refundResultKind, validateRefundAmount } from '../order-refund'
 import { CancellationInvoiceError, releaseInvoiceBeforeCancellation } from '../order-cancellation'
 import { OrderRefundDetails } from './OrderRefundDetails'
-import { DEFAULT_TRADE_ORDER_STATUSES, filterTradeOrders } from './order-filters'
+import { DEFAULT_TRADE_ORDER_STATUSES, filterTradeOrders, tradeOrderDate } from './order-filters'
 import { counterQrFileNames, customerOrderingUrl } from '../table-qr'
 import { diningOrderCanCancel } from '../dining-table-state'
 import { AccessNotice, EditorAdvanced, EditorSection, EditorSheet, EditorToggle, ListFeedback, Notice, PageControls, StatusPill, useCommand, usePage, LiveSheet as Sheet } from './ui'
@@ -136,7 +136,7 @@ export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [statuses, setStatuses] = useState<Set<string>>(() => new Set(DEFAULT_TRADE_ORDER_STATUSES))
   const [tableCode, setTableCode] = useState('')
-  const [date, setDate] = useState('')
+  const [date, setDate] = useState(() => tradeOrderDate(new Date(), access.store.timezone))
   const canReadOrders = can(access, 'counter_order', 'read')
   const canCancelOrders = can(access, 'counter_order', 'cancel')
   const canRefundOrders = can(access, 'order', 'refund')
@@ -171,7 +171,7 @@ export function LiveOrders({ api, access }: { api: StoreApi; access: StoreAccess
   const resetFilters = () => {
     setStatuses(new Set(DEFAULT_TRADE_ORDER_STATUSES))
     setTableCode('')
-    setDate('')
+    setDate(tradeOrderDate(new Date(), access.store.timezone))
   }
   const openRefund = (target: CounterTradeOrder) => {
     setSelected(null)

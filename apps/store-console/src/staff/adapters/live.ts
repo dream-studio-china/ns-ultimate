@@ -270,6 +270,7 @@ const legacyProductSchema = z.object({
   name: z.string(),
   status: z.string(),
   recommendationLevel: z.number().int().nonnegative().optional(),
+  isSoldout: z.boolean().optional(),
   metadata: z.unknown().nullable().optional(),
   category: z.preprocess((value) => {
     if (value == null) return null
@@ -633,7 +634,7 @@ export class StoreApi {
       if (!rows.data.length) throw new ApiError('invalid')
     }
   }
-  private async legacyCatalogRows(storeCode: string, diningCatalog?: DiningCatalog): Promise<LegacyCatalogItem[]> {
+  private async legacyCatalogRows(storeCode: string, diningCatalog?: DiningCatalog, includeUnavailable = false): Promise<LegacyCatalogItem[]> {
     const products: z.infer<typeof legacyProductSchema>[] = []
     for (let sourcePage = 1; ; sourcePage += 1) {
       const query = new URLSearchParams({ page: String(sourcePage), limit: '100', '@expands': 'specifications,category' })
@@ -646,14 +647,15 @@ export class StoreApi {
       if (!rows.data.length) throw new ApiError('invalid')
     }
     return products.flatMap((product) => {
-      const productMetadata = record(product.metadata)
-      if (product.status !== 'active' || productMetadata.soldout === true || productMetadata.soldOut === true || product.category?.enabled === false) return []
+      // The kitchen catalog and cashier add-order screen share Product.isSoldout.
+      const soldOut = product.isSoldout === true
+      if (product.status !== 'active' || (soldOut && !includeUnavailable) || product.category?.enabled === false) return []
       if (diningCatalog && !inDiningCatalog({ productUuid: product.uuid, categoryUuid: product.category?.uuid }, diningCatalog)) return []
       const categoryName = (product.category?.name || product.category?.__toString?.replace(/^#\d+\s*/, '') || '').trim() || null
       return product.specifications.flatMap((specification) => {
         const specificationMetadata = record(specification.metadata ?? specification.__metadata)
         if (specification.status !== 'active' || specificationMetadata.isDeleted === true) return []
-        return [{ uuid: specification.uuid, specificationId: specification.id, productUuid: product.uuid, categoryUuid: product.category?.uuid ?? null, categoryName, productName: product.name, name: specification.name, price: specification.price, available: true, recommendationLevel: product.recommendationLevel ?? 0 }]
+        return [{ uuid: specification.uuid, specificationId: specification.id, productUuid: product.uuid, categoryUuid: product.category?.uuid ?? null, categoryName, productName: product.name, name: specification.name, price: specification.price, available: !soldOut, recommendationLevel: product.recommendationLevel ?? 0 }]
       })
     })
   }
@@ -663,9 +665,9 @@ export class StoreApi {
     const start = (page - 1) * 30
     return { items: items.slice(start, start + 30), page, hasNext: start + 30 < items.length, total: items.length }
   }
-  async legacyCatalogAll(q: string, storeCode: string, diningCatalog?: DiningCatalog): Promise<{ items: LegacyCatalogItem[]; page: number; hasNext: boolean; total: number }> {
+  async legacyCatalogAll(q: string, storeCode: string, diningCatalog?: DiningCatalog, includeUnavailable = false): Promise<{ items: LegacyCatalogItem[]; page: number; hasNext: boolean; total: number }> {
     const needle = q.trim().toLocaleLowerCase()
-    const items = (await this.legacyCatalogRows(storeCode, diningCatalog)).filter((item) => !needle || `${item.productName} ${item.name} ${item.categoryName ?? ''}`.toLocaleLowerCase().includes(needle))
+    const items = (await this.legacyCatalogRows(storeCode, diningCatalog, includeUnavailable)).filter((item) => !needle || `${item.productName} ${item.name} ${item.categoryName ?? ''}`.toLocaleLowerCase().includes(needle))
     return { items, page: 1, hasNext: false, total: items.length }
   }
   async legacySpecification(id: string, storeCode: string): Promise<LegacyCatalogItem> {

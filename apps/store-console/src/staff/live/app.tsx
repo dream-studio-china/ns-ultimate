@@ -9,6 +9,7 @@ import { ThemePicker } from '../../shared/theme-picker'
 import { LiveCatalog } from './catalog'
 import { LiveTables, LiveOrders } from './tables'
 import { LiveReports } from './reports'
+import { LiveDailyReport } from './daily-report'
 import { LiveCashRegister } from './cash-register'
 import { LiveAccounting } from './accounting'
 import { LiveCostAnalysis } from './cost-analysis'
@@ -80,6 +81,12 @@ export function LiveApp() {
     })
     return () => { active = false }
   }, [access, client, connectStore, restoreStoreUuid, signedIn])
+  useEffect(() => {
+    if (!access) return
+    const restorePage = () => setPage(defaultWorkspacePage(access, new URLSearchParams(window.location.search).get('view')))
+    window.addEventListener('popstate', restorePage)
+    return () => window.removeEventListener('popstate', restorePage)
+  }, [access])
   const logout = async () => {
     setAccess(null); api.current = null; setRestoreStoreUuid(null); setRestoringSession(false); setAutoConnectSingleStore(true)
     try { await client.logout(); setError(null) } catch { setError('logoutFailed') }
@@ -88,6 +95,30 @@ export function LiveApp() {
   const completeLogin = () => {
     const storeUuid = client.rememberedStoreUuid()
     setError(null); setSignedIn(true); setRestoreStoreUuid(storeUuid); setRestoringSession(Boolean(storeUuid)); setAutoConnectSingleStore(true)
+  }
+  const navigateToPage = (next: WorkspacePage) => {
+    setPage(next)
+    const url = new URL(window.location.href)
+    url.searchParams.set('view', next)
+    window.history.replaceState({ ...window.history.state, nsWorkspacePage: next }, '', url)
+  }
+  const openDailyReport = () => {
+    const url = new URL(window.location.href)
+    url.searchParams.set('view', 'reports')
+    window.history.replaceState({ ...window.history.state, nsWorkspacePage: 'reports' }, '', url)
+    url.searchParams.set('view', 'daily-report')
+    window.history.pushState({ ...window.history.state, nsWorkspacePage: 'daily-report', nsDailyReportFromReports: true }, '', url)
+    setPage('daily-report')
+  }
+  const closeDailyReport = () => {
+    setPage('reports')
+    if (window.history.state?.nsDailyReportFromReports) {
+      window.history.back()
+      return
+    }
+    const url = new URL(window.location.href)
+    url.searchParams.set('view', 'reports')
+    window.history.replaceState({ ...window.history.state, nsWorkspacePage: 'reports' }, '', url)
   }
   const exitStandaloneAddOrder = () => {
     const url = new URL(window.location.href)
@@ -104,7 +135,7 @@ export function LiveApp() {
       {signedIn && !access && <button className="workspace-icon" aria-label={t('logout')} onClick={() => void logout()}><LogOut size={18} /></button>}
     </header>
     {!online && <div role="alert" className="workspace-offline"><WifiOff size={16} /><span>{t('offline')}</span></div>}
-    {access && !addOrderRoute && <nav className="workspace-nav" aria-label={t('app')}>{visibleNavigation.map(({ key, icon: Icon, title }) => <button aria-label={t(title)} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => setPage(key)}><span><Icon size={21} strokeWidth={page === key ? 1.9 : 1.6} /></span><small>{t(key === 'orders' ? 'orderReference' : title)}</small></button>)}</nav>}
+    {access && !addOrderRoute && <nav className="workspace-nav" aria-label={t('app')}>{visibleNavigation.map(({ key, icon: Icon, title }) => <button aria-label={t(title)} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => navigateToPage(key)}><span><Icon size={21} strokeWidth={page === key ? 1.9 : 1.6} /></span><small>{t(key === 'orders' ? 'orderReference' : title)}</small></button>)}</nav>}
     <div className="workspace-body">
       {error && <div className="workspace-error" role="alert"><CircleHelp size={19} /><p>{t(error)}</p></div>}
       {!signedIn ? <Login client={client} done={completeLogin} /> : restoringSession ? <SessionRestore /> : !access ? <StoreSelection client={client} connected={connectStore} autoConnectSingle={autoConnectSingleStore} /> : addOrderRoute ? <StandaloneDiningPage api={api.current!} access={access} counterUuid={addOrderRoute.counterUuid} onExit={exitStandaloneAddOrder} /> : <WorkspaceRefreshProvider>
@@ -112,7 +143,8 @@ export function LiveApp() {
           {page === 'products' && <LiveCatalog api={api.current!} access={access} />}
           {page === 'tables' && <LiveTables api={api.current!} access={access} />}
           {page === 'orders' && <LiveOrders api={api.current!} access={access} />}
-          {page === 'reports' && <LiveReports api={api.current!} access={access} />}
+          {page === 'reports' && <LiveReports api={api.current!} access={access} openDailyReport={openDailyReport} />}
+          {page === 'daily-report' && <LiveDailyReport api={api.current!} access={access} onBack={closeDailyReport} />}
           {page === 'cost-analysis' && <LiveCostAnalysis api={api.current!} access={access} />}
           {page === 'cash' && <LiveCashRegister api={api.current!} access={access} />}
           {page === 'accounting' && <LiveAccounting api={api.current!} />}
