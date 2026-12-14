@@ -14,6 +14,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use NsUltimate\Business\Counter\Entity\Counter;
+use NsUltimate\Business\Counter\Entity\CounterSession;
 use NsUltimate\Business\Counter\Entity\OrderCounter;
 use NsUltimate\Business\Printer\Adapter\OrderPrintRuleEventAdapter;
 use NsUltimate\Business\Printer\Adapter\StoreOrderAcceptedPrintHandler;
@@ -86,6 +87,7 @@ final class TradeOrderPrintAdapterTest extends TestCase
         self::assertSame('', $snapshots[0]['order']['counterName']);
         self::assertSame('', $snapshots[0]['order']['counterLabel']);
         self::assertSame('', $snapshots[0]['order']['labelHeader']);
+        self::assertFalse($snapshots[0]['order']['isAdd']);
         self::assertSame(0, $snapshots[0]['order']['totalPrice']);
         self::assertSame(0, $snapshots[0]['order']['discount']);
         self::assertSame(0, $snapshots[0]['order']['amountDue']);
@@ -181,9 +183,10 @@ final class TradeOrderPrintAdapterTest extends TestCase
         $order = (new Order())->setMetadata(['staffName' => 'Untrusted', 'paymentUrl' => 'https://evil.example']);
         $store = new Store('shop-a', 'Shop A');
         $data = $this->snapshotAdapter($order, $store, [])->buildPrintData($order, $store)[0]['order'];
-        foreach (['staffName', 'bookingName', 'waiterName', 'isAdd', 'laterPay', 'paymentUrl'] as $field) {
+        foreach (['staffName', 'bookingName', 'waiterName', 'laterPay', 'paymentUrl'] as $field) {
             self::assertArrayNotHasKey($field, $data);
         }
+        self::assertFalse($data['isAdd']);
         self::assertSame(0, $data['totalPrice']);
     }
 
@@ -199,6 +202,23 @@ final class TradeOrderPrintAdapterTest extends TestCase
         self::assertSame('Table A, B01', $data['counterName']);
         self::assertSame('Table A, B01', $data['counterLabel']);
         self::assertSame('Table A, B01', $data['labelHeader']);
+        self::assertFalse($data['isAdd']);
+    }
+
+    public function testSnapshotMarksAddOnFromDurableSessionBinding(): void
+    {
+        $order = new Order();
+        $store = new Store('shop-a', 'Shop A');
+        $counter = (new Counter())->setName('Table A')->setCode('A01');
+        $session = new CounterSession($counter);
+        (new \ReflectionProperty($session, 'id'))->setValue($session, 3);
+        $binding = (new OrderCounter())->setCounter($counter)->setCounterSession($session)->setStoreUuid($store->getUuid());
+        (new \ReflectionProperty($binding, 'id'))->setValue($binding, 8);
+        $connection = $this->createStub(Connection::class);
+        $connection->method('fetchFirstColumn')->willReturn([]);
+        $connection->method('fetchOne')->willReturn(1);
+        $data = $this->snapshotAdapter($order, $store, [$binding], null, $connection)->buildPrintData($order, $store)[0]['order'];
+        self::assertTrue($data['isAdd']);
     }
 
     public function testSnapshotUsesOnlyProductMetadataSubtitleAndKeepsMissingValuesEmpty(): void
@@ -219,8 +239,13 @@ final class TradeOrderPrintAdapterTest extends TestCase
     }
 
     /** @param list<OrderCounter> $bindings */
-    private function snapshotAdapter(Order $order, Store $store, array $bindings, ?Product $product = null): TradeOrderPrintAdapter
-    {
+    private function snapshotAdapter(
+        Order $order,
+        Store $store,
+        array $bindings,
+        ?Product $product = null,
+        ?Connection $connection = null,
+    ): TradeOrderPrintAdapter {
         $repository = $this->createStub(EntityRepository::class);
         $repository->method('findBy')->willReturnCallback(
             static function (array $criteria, ?array $orderBy = null) use ($order, $store, $bindings): array {
@@ -239,6 +264,9 @@ final class TradeOrderPrintAdapterTest extends TestCase
             Product::class => $products,
             default => throw new \LogicException('Unexpected repository '.$class),
         });
+        if ($connection !== null) {
+            $em->method('getConnection')->willReturn($connection);
+        }
         return new TradeOrderPrintAdapter($em);
     }
 

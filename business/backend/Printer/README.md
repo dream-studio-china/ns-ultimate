@@ -98,12 +98,16 @@ requests without template snapshots fail closed and require operator investigati
 
 Order snapshots also expose demo-compatible `order.id` (nullable numeric database
 ID), `createdTime` (`Y/m/d H:i:s`, using the stored creation timestamp's timezone),
-`counterName`, `counterLabel`, `labelHeader`, `totalPrice`, `discount`, and
+`counterName`, `counterLabel`, `labelHeader`, `isAdd`, `totalPrice`, `discount`, and
 `amountDue`. Counter fields use the order's store-scoped Counter bindings,
 ordered by binding ID, and freeze the binding's name snapshot (falling back to its
 code snapshot). Multiple counters are joined with `, `; no bindings produce empty
 strings. `counterLabel` adds `(#id)` for each counter's database ID, and
-`labelHeader` matches `counterName`.
+`labelHeader` matches `counterName`. `isAdd` is derived at snapshot time from
+the durable Counter session bindings: an order bound after the session's first
+order is an add-on, replacements inherit the replaced order's classification,
+and a merged target is an add-on only when every merge source is an add-on.
+Unbound orders are not add-ons; reprints reuse the saved snapshot.
 Items expose `product`, `spec`, `subTitle`, `quantityLabel`, and `price` aliases for
 `name`, `specification`, the product display subtitle, `x{quantity}`, and `amount`.
 `subTitle` reads the current product metadata `subtitle` (display-only, not part of
@@ -117,7 +121,7 @@ monetary snapshot fields, including `totalPrice`, `discount`, `amountDue`,
 them in the template (for example `{order.amountDue|money}`) when needed. Payment
 links are not snapshotted: compose them in the template from `order.uuid` and
 `store.uuid` with a `string` or `qr` `template` property. Demo-only
-staff/booking/waiter names and labels, `isAdd`, `laterPay`, and item `tags` have no
+staff/booking/waiter names and labels, `laterPay`, and item `tags` have no
 validated equivalent in this adapter and are not fabricated from arbitrary order
 metadata. Existing queued requests and job reprints retain their saved snapshots
 without enrichment.

@@ -172,6 +172,7 @@
     "createdAt": "2026-11-13T17:52:07+08:00",
     "totalPrice": 22100,
     "counterName": "Outdoor 2 (Small)",
+    "isAdd": true,
     "createdTime": "2026/11/13 17:52:07",
     "labelHeader": "Outdoor 2 (Small)",
     "totalAmount": 21100,
