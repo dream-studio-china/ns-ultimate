@@ -78,6 +78,7 @@ final class RefreshPrintJobsCommandTest extends TestCase
 
         self::assertSame(Command::SUCCESS, $command->execute(['--limit' => '2']));
         self::assertSame(['provider-error', 'provider-printed'], $provider->queried);
+        self::assertStringContainsString('Marked 1 expired print job(s) failed with status_query_timeout.', $command->getDisplay());
         self::assertStringContainsString('Checked 2 print job(s): 1 printed, 1 failed.', $command->getDisplay());
         self::assertSame(PrinterJob::STATUS_SUBMITTED, $pending->getStatus());
         self::assertSame(PrinterJob::STATUS_PRINTED, $printed->getStatus());
@@ -86,7 +87,9 @@ final class RefreshPrintJobsCommandTest extends TestCase
         self::assertSame(PrinterJob::STATUS_UNKNOWN, $unknown->getStatus());
         self::assertSame(PrinterJob::STATUS_SUBMITTED, $disabledAccountJob->getStatus());
         self::assertSame(PrinterJob::STATUS_SUBMITTED, $disabledDeviceJob->getStatus());
-        self::assertSame(PrinterJob::STATUS_SUBMITTED, $expired->getStatus());
+        $entityManager->refresh($expired);
+        self::assertSame(PrinterJob::STATUS_FAILED, $expired->getStatus());
+        self::assertSame('status_query_timeout', $expired->getErrorCode());
         self::assertNotContains('provider-expired', $provider->queried);
 
         $time += 3.0;
