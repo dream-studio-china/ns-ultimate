@@ -38,8 +38,6 @@ use Symfony\Component\DependencyInjection\Attribute\Target;
  */
 final class CounterSessionOperations
 {
-    private const CLOSED = ['completed', 'cancelled', 'refunded', 'merged'];
-
     public function __construct(
         private readonly EntityManagerInterface $em,
         private readonly CounterSessionService $sessions,
@@ -117,7 +115,7 @@ final class CounterSessionOperations
                     'cancelBlockedReason' => $this->cancelBlockedReason($order, $lifecycle, $storeOrder),
                     'replaceBlockedReason' => $this->canReplace($order, $lifecycle, $storeOrder) ? null : ($this->changeBlockedReason($order, $lifecycle, $storeOrder) ?? 'unsupported_order_items')];
                 if (!in_array($order->getStatus(), ['cancelled', 'refunded', 'merged'], true)) $orderedAmount += $order->getTotalAmount();
-                if (!in_array($order->getStatus(), self::CLOSED, true)) ++$openOrders;
+                if (!CounterSessionService::isSettled($order)) ++$openOrders;
                 if (in_array($order->getStatus(), ['draft', 'pending', 'confirmed'], true)) {
                     $openAmount += $order->getTotalAmount();
                     $paymentHold = $paymentHold || $order->getInvoiceId() !== null;
@@ -437,7 +435,7 @@ final class CounterSessionOperations
         $sources = []; $quantities = []; $sourceTotal = 0;
         foreach ($view['orders'] as $row) {
             // Settled rounds remain on the table for history, not in the current bill.
-            if (in_array($row['status'], [...self::CLOSED, Order::STATUS_PAID, Order::STATUS_FULFILLED], true)) continue;
+            if (in_array($row['status'], [...CounterSessionService::TERMINAL_ORDER_STATUSES, Order::STATUS_PAID, Order::STATUS_FULFILLED], true)) continue;
             $uuid = $row['uuid'];
             $order = $this->findCurrent(Order::class, ['uuid' => $uuid], true);
             if (!$order instanceof Order || $order->getStatus() !== Order::STATUS_CONFIRMED) throw new StaffMergeBlocked('order_status', $uuid);

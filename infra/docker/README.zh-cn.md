@@ -17,7 +17,7 @@ docker compose --env-file infra/docker/.env -f infra/docker/compose.yaml up --bu
 
 Nginx 默认绑定 `127.0.0.1:8080`；应在其前方配置宿主机反向代理或负载均衡器并提供 TLS。管理前端通过 `/admin/` 提供，后端路由由 integration front controller 处理。MySQL 和 Redis 端口不映射到宿主机。数据库、应用运行数据和上传文件保存在持久化命名卷中。
 
-worker 默认不启动；如需消费 `async` Messenger transport，可显式启用：
+`workers` 配置默认不启动。启用后会消费 `async` Messenger 消息，并启动 `counter-sessions` 服务，每分钟执行一次 `app:counter:close-sessions`，补查已结清的台号。请勿重复配置外部调度：
 
 ```sh
 docker compose --env-file infra/docker/.env -f infra/docker/compose.yaml --profile workers up --build -d

@@ -9,6 +9,7 @@ use App\Store\Entity\Product;
 use App\Trade\Entity\Order;
 use Doctrine\ORM\EntityManagerInterface;
 use NsUltimate\Business\Counter\Entity\OrderCounter;
+use NsUltimate\Business\Counter\Service\CounterOrderAddOnResolver;
 use NsUltimate\Business\Printer\Service\OrderItemFilter;
 use NsUltimate\Business\Printer\Value\PrintCategoryContext;
 use NsUltimate\Business\Printer\Value\PrintItemContext;
@@ -18,10 +19,15 @@ use NsUltimate\Business\Printer\Value\PrintProductContext;
 final class TradeOrderPrintAdapter
 {
     private readonly OrderItemFilter $filter;
+    private readonly CounterOrderAddOnResolver $addOnResolver;
 
-    public function __construct(private readonly EntityManagerInterface $entityManager, ?OrderItemFilter $filter = null)
-    {
+    public function __construct(
+        private readonly EntityManagerInterface $entityManager,
+        ?OrderItemFilter $filter = null,
+        ?CounterOrderAddOnResolver $addOnResolver = null,
+    ) {
         $this->filter = $filter ?? new OrderItemFilter();
+        $this->addOnResolver = $addOnResolver ?? new CounterOrderAddOnResolver($entityManager);
     }
 
     /** @return list<array<string, mixed>> */
@@ -89,6 +95,7 @@ final class TradeOrderPrintAdapter
         }
         $counterNames = [];
         $counterLabels = [];
+        $isAdd = false;
         $bindings = $this->entityManager->getRepository(OrderCounter::class)->findBy([
             'tradeOrderUuid' => $order->getUuid(),
             'storeUuid' => $store->getUuid(),
@@ -98,6 +105,7 @@ final class TradeOrderPrintAdapter
             $counterNames[] = $name;
             $counterId = $binding->getCounter()?->getId();
             $counterLabels[] = $counterId === null ? $name : $name.'(#'.$counterId.')';
+            $isAdd = $isAdd || $this->addOnResolver->isAdd($binding, $order);
         }
         $counterName = implode(', ', $counterNames);
         $subtotal = 0;
@@ -113,6 +121,7 @@ final class TradeOrderPrintAdapter
                 'counterName' => $counterName,
                 'counterLabel' => implode(', ', $counterLabels),
                 'labelHeader' => $counterName,
+                'isAdd' => $isAdd,
                 'status' => $order->getStatus(),
                 'createdAt' => $order->getCreatedAt()->format(DATE_ATOM),
                 'createdTime' => $order->getCreatedAt()->format('Y/m/d H:i:s'),

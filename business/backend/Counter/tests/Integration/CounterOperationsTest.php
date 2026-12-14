@@ -88,7 +88,7 @@ final class CounterOperationsTest extends KernelTestCase
         $second = $this->place();
         $this->project($second['orderUuid']);
         $view = $this->view();
-        self::assertCount(3, $view['orders']);
+        self::assertCount(2, $view['orders']);
         self::assertSame(6360, $view['openAmount']);
         self::assertFalse($view['canEnd']);
         self::assertSame(409, $this->request('POST', '/counters/'.$this->counter->getUuid().'/session/end', ['commandUuid' => UUID::v4(), 'version' => $view['version']])->getStatusCode());
@@ -630,10 +630,6 @@ final class CounterOperationsTest extends KernelTestCase
         self::assertSame(422, $this->request('POST', $path, [...$body, 'commandUuid' => UUID::v4(), 'version' => $this->view()['version'], 'reason' => ' '])->getStatusCode());
         self::assertSame(422, $this->request('POST', $path, [...$body, 'commandUuid' => UUID::v4(), 'version' => $this->view()['version'], 'order' => $uuid])->getStatusCode());
         self::assertSame(409, $this->request('POST', $path, [...$body, 'commandUuid' => UUID::v4(), 'version' => $this->view()['version'], 'orderUuid' => UUID::v4()])->getStatusCode());
-        $row = $this->orderByUuid($uuid);
-        self::assertSame('cancelled', $row['status']);
-        self::assertFalse($row['canCancel']);
-        self::assertTrue($this->view()['canEnd']);
         $receipt = $this->em->getConnection()->fetchAssociative('SELECT action, actor_uuid, before_state, result FROM store_staff_operation WHERE command_uuid = ?', [$body['commandUuid']]);
         $before = json_decode($receipt['before_state'], true, flags: JSON_THROW_ON_ERROR);
         self::assertSame('counter_order.cancel.'.$this->counter->getUuid(), $receipt['action']);
@@ -642,6 +638,8 @@ final class CounterOperationsTest extends KernelTestCase
         self::assertSame('Guest left', $before['reason']);
         self::assertSame($result, json_decode($receipt['result'], true, flags: JSON_THROW_ON_ERROR));
         self::assertSame('cancelled', $this->em->getRepository(Order::class)->findOneBy(['uuid' => $uuid])->getStatus());
+        $view = $this->view();
+        self::assertNull($view['session']);
     }
 
     public function testAcceptedOrderCanBeCancelledBeforePayment(): void
@@ -674,8 +672,7 @@ final class CounterOperationsTest extends KernelTestCase
         $storeOrder = $this->em->getRepository(StoreOrder::class)->findOneBy(['tradeOrderUuid' => $uuid]);
         self::assertInstanceOf(StoreOrder::class, $storeOrder);
         self::assertSame(StoreOrder::STATUS_CANCELLED, $storeOrder->getOperationalStatus());
-        self::assertSame('cancelled', $this->orderByUuid($uuid)['status']);
-        self::assertTrue($this->view()['canEnd']);
+        self::assertNull($this->view()['session']);
     }
 
     public function testCancellationGrantIsIndependentFromOrderingAndModification(): void
@@ -945,7 +942,10 @@ final class CounterOperationsTest extends KernelTestCase
             'eventId' => UUID::v4(),
             'payload' => ['orderUuid' => $replacement['orderUuid'], 'storeUuid' => $this->store->getUuid()],
         ]), [new \Symfony\Component\Messenger\Stamp\ReceivedStamp('async')]);
-        self::assertSame('cancelled', $this->orderByUuid($replacement['orderUuid'])['status']);
+        $order = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $replacement['orderUuid']]);
+        self::assertInstanceOf(Order::class, $order);
+        self::assertSame('cancelled', $order->getStatus());
+        self::assertNull($this->view()['session']);
     }
 
     public function testDeferredReplacementConfirmationCanRetryAfterFailure(): void
