@@ -17,6 +17,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 final class RefreshPrintJobsCommand extends Command
 {
     private const MAX_AGE_DAYS = 7;
+    private const EXPIRED_ERROR_CODE = 'status_query_timeout';
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -39,6 +40,18 @@ final class RefreshPrintJobsCommand extends Command
         }
         $limit = (int) $limitOption;
         $since = new \DateTimeImmutable(sprintf('-%d days', self::MAX_AGE_DAYS));
+        $expired = $this->entityManager->createQueryBuilder()
+            ->update(PrinterJob::class, 'j')
+            ->set('j.status', ':failed')
+            ->set('j.errorCode', ':errorCode')
+            ->where('j.status = :submitted')
+            ->andWhere('j.createdAt < :since')
+            ->setParameter('failed', PrinterJob::STATUS_FAILED)
+            ->setParameter('errorCode', self::EXPIRED_ERROR_CODE)
+            ->setParameter('submitted', PrinterJob::STATUS_SUBMITTED)
+            ->setParameter('since', $since)
+            ->getQuery()
+            ->execute();
         $jobs = $this->entityManager->createQueryBuilder()
             ->select('j')
             ->from(PrinterJob::class, 'j')
@@ -74,6 +87,9 @@ final class RefreshPrintJobsCommand extends Command
                 ++$failed;
                 $output->writeln(sprintf('<error>Print job %s: %s</error>', $job->getUuid(), $exception->getMessage()));
             }
+        }
+        if ($expired > 0) {
+            $output->writeln(sprintf('Marked %d expired print job(s) failed with %s.', $expired, self::EXPIRED_ERROR_CODE));
         }
         $output->writeln(sprintf('Checked %d print job(s): %d printed, %d failed.', $checked, $printed, $failed));
         return Command::SUCCESS;
