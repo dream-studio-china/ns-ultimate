@@ -137,6 +137,19 @@ Missing or undecryptable account credentials are definitive failures
 instead of `unknown`. Failed requests remain visible in `printer_order_request`
 for investigation.
 
+Run `app:printer:refresh-jobs` periodically (for example after dispatching in
+the same worker) to refresh submitted jobs without opening the admin page. It
+queries at most `--limit=50` `submitted` jobs, newest first, that have a provider
+order ID and an enabled device/account. The provider `printed` result marks a
+job `printed`; `order_not_found` marks it failed. A pending result keeps the job
+`submitted`, and a provider query failure keeps its current state, so both
+remain eligible on later runs. Terminal jobs and jobs without a provider order
+ID are not queried, individual query failures do not stop the batch, and the
+command never submits a new print or reprint. Manual admin and Store Console
+status refresh remains available. Choose the worker interval to match the
+provider's query rate limits; no additional database column or migration is
+required.
+
 `GET /api/v1/manage/printer/jobs/{id}/preview` returns the stored job's
 `document` and `copies` in the standard success envelope, without re-rendering
 or contacting a provider. Document pages come from the saved print content;
@@ -290,8 +303,10 @@ A provider `false` result means not printed yet and leaves the job pending; it i
 not treated as a printing failure. A provider response that the order no longer
 exists is saved as a terminal `order_not_found` failure and is not queried again.
 Status queries require an enabled device and account and share a short cooldown
-through the application cache. Provider errors retain their bounded `providerCode`
-without returning credentials.
+through the application cache. The scheduled `app:printer:refresh-jobs` command
+also refreshes submitted jobs in the background at the configured worker
+interval. Provider errors retain their bounded `providerCode` without returning
+credentials.
 Job detail displays the saved template/data/rendered-content snapshots, while
 the preview action renders the stored paper document. Jobs are immutable after
 creation; deletion is allowed only for definitively failed jobs without a
