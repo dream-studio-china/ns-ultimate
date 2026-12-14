@@ -139,9 +139,11 @@ for investigation.
 
 Run `app:printer:refresh-jobs` periodically (for example after dispatching in
 the same worker) to refresh submitted jobs without opening the admin page. It
-queries at most `--limit=50` `submitted` jobs, newest first, that have a provider
-order ID and an enabled device/account. The provider `printed` result marks a
-job `printed`; `order_not_found` marks it failed. A pending result keeps the job
+queries at most `--limit=50` `submitted` jobs created within the last 7 days,
+newest first, that have a provider order ID and an enabled device/account. Older
+submitted jobs are skipped because provider orders may have expired. The
+provider `printed` result marks a job `printed`; `order_not_found` marks it
+failed. A pending result keeps the job
 `submitted`, and a provider query failure keeps its current state, so both
 remain eligible on later runs. Terminal jobs and jobs without a provider order
 ID are not queried, individual query failures do not stop the batch, and the

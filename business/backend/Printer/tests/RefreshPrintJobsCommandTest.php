@@ -55,7 +55,10 @@ final class RefreshPrintJobsCommandTest extends TestCase
         $disabledAccountJob->submitted('provider-disabled-account');
         $disabledDeviceJob = $this->job($disabledDeviceOwner, 'disabled-device');
         $disabledDeviceJob->submitted('provider-disabled-device');
-        foreach ([$account, $disabledAccount, $device, $disabledDevice, $disabledDeviceOwner, $pending, $printed, $failing, $failed, $unknown, $disabledAccountJob, $disabledDeviceJob] as $entity) {
+        $expired = $this->job($device, 'expired');
+        $expired->submitted('provider-expired');
+        (new \ReflectionProperty(PrinterJob::class, 'createdAt'))->setValue($expired, new \DateTimeImmutable('-8 days'));
+        foreach ([$account, $disabledAccount, $device, $disabledDevice, $disabledDeviceOwner, $pending, $printed, $failing, $failed, $unknown, $disabledAccountJob, $disabledDeviceJob, $expired] as $entity) {
             $entityManager->persist($entity);
         }
         $entityManager->flush();
@@ -83,12 +86,15 @@ final class RefreshPrintJobsCommandTest extends TestCase
         self::assertSame(PrinterJob::STATUS_UNKNOWN, $unknown->getStatus());
         self::assertSame(PrinterJob::STATUS_SUBMITTED, $disabledAccountJob->getStatus());
         self::assertSame(PrinterJob::STATUS_SUBMITTED, $disabledDeviceJob->getStatus());
+        self::assertSame(PrinterJob::STATUS_SUBMITTED, $expired->getStatus());
+        self::assertNotContains('provider-expired', $provider->queried);
 
         $time += 3.0;
         self::assertSame(Command::SUCCESS, $command->execute(['--limit' => '50']));
         self::assertSame(['provider-error', 'provider-printed', 'provider-error', 'provider-pending'], $provider->queried);
         self::assertStringContainsString('Checked 2 print job(s): 0 printed, 1 failed.', $command->getDisplay());
         self::assertSame(PrinterJob::STATUS_SUBMITTED, $pending->getStatus());
+        self::assertNotContains('provider-expired', $provider->queried);
 
         $entityManager->getConnection()->close();
     }

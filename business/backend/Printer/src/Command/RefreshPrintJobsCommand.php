@@ -13,9 +13,11 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[AsCommand(name: 'app:printer:refresh-jobs', description: 'Refresh submitted print job statuses from printer providers.')]
+#[AsCommand(name: 'app:printer:refresh-jobs', description: 'Refresh recent submitted print job statuses from printer providers.')]
 final class RefreshPrintJobsCommand extends Command
 {
+    private const MAX_AGE_DAYS = 7;
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly PrinterJobService $jobs,
@@ -36,6 +38,7 @@ final class RefreshPrintJobsCommand extends Command
             return Command::INVALID;
         }
         $limit = (int) $limitOption;
+        $since = new \DateTimeImmutable(sprintf('-%d days', self::MAX_AGE_DAYS));
         $jobs = $this->entityManager->createQueryBuilder()
             ->select('j')
             ->from(PrinterJob::class, 'j')
@@ -43,9 +46,11 @@ final class RefreshPrintJobsCommand extends Command
             ->innerJoin('d.account', 'a')
             ->where('j.status = :status')
             ->andWhere('j.providerOrderId IS NOT NULL')
+            ->andWhere('j.createdAt >= :since')
             ->andWhere('d.enabled = true')
             ->andWhere('a.enabled = true')
             ->setParameter('status', PrinterJob::STATUS_SUBMITTED)
+            ->setParameter('since', $since)
             ->orderBy('j.createdAt', 'DESC')
             ->addOrderBy('j.id', 'DESC')
             ->setMaxResults($limit)
