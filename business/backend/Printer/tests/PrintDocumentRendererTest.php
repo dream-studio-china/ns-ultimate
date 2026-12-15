@@ -107,6 +107,17 @@ final class PrintDocumentRendererTest extends TestCase
         self::assertSame('<C><B><BOLD>&ltDemo&gt<BR></BOLD></B></C><R><HB>Total<BR></HB></R><L><WB>Wide<BR></WB></L>', $document['content']);
     }
 
+    public function testOrderAddOnConditionalRendersOnlyWhenTrue(): void
+    {
+        $renderer = new PrintDocumentRenderer();
+        $template = ['kind' => 'receipt', 'nodes' => [
+            ['type' => 'if', 'path' => 'order.isAdd', 'children' => [['type' => 'text', 'value' => '[ADD]']]],
+            ['type' => 'text', 'value' => 'K'],
+        ]];
+        self::assertSame('K', $renderer->render($template, ['order' => ['isAdd' => false]])['content']);
+        self::assertSame('[ADD]K', $renderer->render($template, ['order' => ['isAdd' => true]])['content']);
+    }
+
     public function testReceiptLoopsDoNotDuplicateHeaderAndFooter(): void
     {
         $document = (new PrintDocumentRenderer())->render(['kind' => 'receipt', 'nodes' => [

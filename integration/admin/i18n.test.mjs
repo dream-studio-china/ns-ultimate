@@ -6,6 +6,7 @@ import en from '../../business/admin/i18n/en.js'
 import zh from '../../business/admin/i18n/zh.js'
 import zhHant from '../../business/admin/i18n/zh-Hant.js'
 import ja from '../../business/admin/i18n/ja.js'
+import { printAuditMessages } from '../../business/admin/i18n/order-print-audit.js'
 
 function translationHarness(locale = 'zh') {
   const source = readFileSync(new URL('./i18n.js', import.meta.url), 'utf8')
@@ -14,7 +15,7 @@ function translationHarness(locale = 'zh') {
     .replace('export default', 'globalThis.plugin =')
   const fallbacks = []
   const context = {
-    en, zh, zhHant, ja,
+    en, zh, zhHant, ja, printAuditMessages,
     coreI18n: { install(app) { app.config.globalProperties.$coreInstalled = true } },
     coreTranslate: (key, ...args) => { fallbacks.push([key, ...args]); return 'core result' },
     getCoreLocale: () => locale,
@@ -53,6 +54,14 @@ test('positional interpolation stays compatible with existing business callers',
   assert.equal(t('Copying product {0} of {1}', 0, false), 'Copying product 0 of false…')
   assert.equal(t('Copying product {0} of {1}', 1), 'Copying product 1 of …')
   assert.equal(t('Copying product {0} of {1}'), 'Copying product {0} of {1}…')
+})
+
+test('print audit feature messages use the same locale and interpolate copy counts', () => {
+  const { t, setLocale } = translationHarness()
+  assert.equal(t('Print reconciliation'), '小票对账')
+  assert.equal(t('{0} expected · {1} confirmed', 2, 0), '应打 2 份 · 确认已打 0 份')
+  setLocale('ja')
+  assert.equal(t('Print reconciliation'), '印刷照合')
 })
 
 test('named values are literal, own properties only, and missing values remain visible', () => {

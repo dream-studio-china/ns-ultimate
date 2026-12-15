@@ -1,6 +1,6 @@
 import { can, type StoreAccess } from '../adapters/live'
 
-export type WorkspacePage = 'products' | 'tables' | 'orders' | 'reports' | 'daily-report' | 'cost-analysis' | 'cash' | 'accounting' | 'mine'
+export type WorkspacePage = 'products' | 'tables' | 'orders' | 'reports' | 'daily-report' | 'cost-analysis' | 'accounting' | 'mine'
 
 // Temporarily hide the entry without removing the cost-analysis implementation.
 export const COST_ANALYSIS_ENTRY_ENABLED = false
@@ -22,7 +22,6 @@ export function workspacePages(access: StoreAccess): WorkspacePage[] {
   if (can(access, 'counter_order', 'read')) pages.push('orders')
   if (canViewReports(access)) pages.push('reports')
   if (COST_ANALYSIS_ENTRY_ENABLED && canViewCostAnalysis(access)) pages.push('cost-analysis')
-  if (can(access, 'cash_entry', 'read')) pages.push('cash')
   if (can(access, 'accounting', 'read')) pages.push('accounting')
   return [...pages, 'mine']
 }

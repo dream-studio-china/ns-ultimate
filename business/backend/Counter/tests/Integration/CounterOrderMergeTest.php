@@ -102,6 +102,43 @@ final class CounterOrderMergeTest extends KernelTestCase
         self::assertInstanceOf(CounterTradeOrderService::class, $service);
     }
 
+    public function testLastConfirmedPaymentClosesOnlyItsOwnSession(): void
+    {
+        $first = $this->source();
+        $second = $this->source();
+        $bindings = $this->em->getRepository(OrderCounter::class);
+        $session = $bindings->findOneBy(['tradeOrderUuid' => $first->getUuid()])->getCounterSession();
+        $orders = self::getContainer()->get(OrderServiceInterface::class);
+        $orders->createPayment($first, 'mock', ['autoPaid' => true]);
+        self::assertSame(Order::STATUS_PAID, $first->getStatus());
+        self::assertNull($session->getEndedAt());
+        $orders->createPayment($second, 'mock', ['autoPaid' => true]);
+        $this->em->refresh($session);
+        self::assertNotNull($session->getEndedAt());
+        $next = $this->source();
+        $newSession = $bindings->findOneBy(['tradeOrderUuid' => $next->getUuid()])->getCounterSession();
+        self::assertNotSame($session, $newSession);
+        self::getContainer()->get(\NsUltimate\Business\Counter\Service\CounterSessionLifecycle::class)->orderClosed($second);
+        self::assertNull($newSession->getEndedAt());
+    }
+
+    public function testPrepaidStoreKeepsPaidSessionForAddOns(): void
+    {
+        $store = $this->em->getRepository(Store::class)->findOneBy(['uuid' => $this->context->storeUuid]);
+        $store->setSettings(['counter' => ['closeOnPayment' => false]]);
+        $this->em->flush();
+        $first = $this->source();
+        $bindings = $this->em->getRepository(OrderCounter::class);
+        $session = $bindings->findOneBy(['tradeOrderUuid' => $first->getUuid()])->getCounterSession();
+        self::getContainer()->get(OrderServiceInterface::class)->createPayment($first, 'mock', ['autoPaid' => true]);
+        $this->em->refresh($session);
+        self::assertNull($session->getEndedAt());
+        $next = $this->source();
+        $binding = $bindings->findOneBy(['tradeOrderUuid' => $next->getUuid()]);
+        self::assertSame($session, $binding->getCounterSession());
+        self::assertTrue((new \NsUltimate\Business\Counter\Service\CounterOrderAddOnResolver($this->em))->isAdd($binding, $next));
+    }
+
     public function testAuthenticatedApiMergePaymentAndFulfillmentFlow(): void
     {
         if (getenv('INVENTORY_ENABLED') === '1') {
@@ -178,6 +215,8 @@ final class CounterOrderMergeTest extends KernelTestCase
         self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
         $targetOrder = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $target['uuid']]);
         self::assertSame(Order::STATUS_PAID, $targetOrder->getStatus());
+        $binding = $this->em->getRepository(OrderCounter::class)->findOneBy(['tradeOrderUuid' => $target['uuid']]);
+        self::assertNotNull($binding?->getCounterSession()?->getEndedAt());
         $response = $post('/api/v1/store/'.$store->getUuid().'/orders/'.$target['uuid'].'/fulfill');
         self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
         $storeOrder = $this->em->getRepository(StoreOrder::class)->findOneBy(['tradeOrderUuid' => $target['uuid']]);
@@ -192,6 +231,9 @@ final class CounterOrderMergeTest extends KernelTestCase
         self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
         $this->em->clear();
         self::assertSame(Order::STATUS_COMPLETED, $this->em->getRepository(Order::class)->findOneBy(['uuid' => $target['uuid']])->getStatus());
+        $binding = $this->em->getRepository(OrderCounter::class)->findOneBy(['tradeOrderUuid' => $target['uuid']]);
+        $session = $binding?->getCounterSession();
+        self::assertNotNull($session?->getEndedAt());
     }
 
     public function testOrdinaryOrderCannotBeMarkedMergedDirectly(): void

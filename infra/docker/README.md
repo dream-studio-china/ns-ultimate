@@ -17,7 +17,7 @@ Create production-specific `APP_SECRET`, `REFRESH_TOKEN_SECRET`, and `PRINTER_CO
 
 Nginx binds to `127.0.0.1:8080` by default; place a host reverse proxy/load balancer in front to provide TLS. The admin is served at `/admin/`; backend routes are handled by the integration front controller. MySQL and Redis ports are not published to the host. Persistent named volumes hold database data, application runtime data, and uploaded files.
 
-The worker is opt-in and consumes the `async` Messenger transport:
+The opt-in `workers` profile runs the `async` Messenger consumer and a `counter-sessions` service that runs `app:counter:close-sessions` every minute to reconcile settled tables. Use only one scheduler for this command.
 
 ```sh
 docker compose --env-file infra/docker/.env -f infra/docker/compose.yaml --profile workers up --build -d

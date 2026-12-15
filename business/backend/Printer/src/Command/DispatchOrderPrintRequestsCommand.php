@@ -75,7 +75,7 @@ final class DispatchOrderPrintRequestsCommand extends Command
                     throw new \DomainException('The configured printer device does not belong to the order store.');
                 }
                 $copies = (int) ($configuration['copies'] ?? 1);
-                $requestKey = 'ord-'.substr(hash('sha256', $request->getRequestKey()), 0, 40);
+                $requestKey = PrinterOrderRequest::jobKey($request->getRequestKey());
                 $job = $this->jobs->submitSnapshot(
                     $device,
                     $snapshot,

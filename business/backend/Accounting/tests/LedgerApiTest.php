@@ -24,6 +24,7 @@ use NsUltimate\Business\Accounting\Migrations\Version20261122150000;
 use NsUltimate\Business\Accounting\Migrations\Version20261122160000;
 use NsUltimate\Business\Accounting\Migrations\Version20261123100000;
 use NsUltimate\Business\Accounting\Migrations\Version20261124100000;
+use NsUltimate\Business\Accounting\Migrations\Version20261215100000;
 use NsUltimate\Integration\Backend\Kernel;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -86,8 +87,7 @@ final class LedgerApiTest extends KernelTestCase
         self::assertSame(403, $this->request('workspace', $otherToken, prefix: 'manage/accounting')->getStatusCode());
         self::assertSame(403, $this->request('workspace', $writerToken, prefix: 'manage/accounting')->getStatusCode());
         self::assertNull($this->ok('workspace', $adminToken, prefix: 'manage/accounting')['book']);
-        self::assertEqualsCanonicalizing(['read', 'audit', 'draft', 'post', 'reverse', 'configure', 'lock', 'reopen', 'cash_record'], $this->ok('workspace', $adminToken)['capabilities']);
-        self::assertSame(403, $this->request('cash-entries', $writerToken, [])->getStatusCode());
+        self::assertEqualsCanonicalizing(['read', 'audit', 'draft', 'post', 'reverse', 'configure', 'lock', 'reopen'], $this->ok('workspace', $adminToken)['capabilities']);
         self::assertSame(403, $this->request('reports/trial/csv', $otherToken)->getStatusCode());
         self::assertSame(403, $this->request('commands/initialize', $readerToken, [])->getStatusCode());
         self::assertSame(403, $this->request('commands/reopen-period', $readerToken, [])->getStatusCode());
@@ -107,7 +107,7 @@ final class LedgerApiTest extends KernelTestCase
         self::assertSame('CNY', $this->ok('books/1', $readerToken)['currency']);
         self::assertSame(404, $this->request('books/2', $readerToken)->getStatusCode());
         self::assertSame(405, $this->request('books/1', $adminToken, $bookSetup, $manage, 'PUT')->getStatusCode());
-        $this->ok('commands/add-period', $writerToken, ['month' => '2026-01']);
+        self::assertSame(404, $this->request('commands/add-period', $writerToken, ['month' => '2026-01'])->getStatusCode());
         foreach (['CASH' => 'asset', 'EQUITY' => 'equity'] as $code => $class) {
             $this->ok('commands/save-account', $writerToken, [
                 'code' => $code, 'name' => $code, 'classification' => $class, 'normal_side' => 'debit', 'active' => true, 'postable' => true,
@@ -136,13 +136,22 @@ final class LedgerApiTest extends KernelTestCase
         self::assertSame(2, $list['paginator']['page']);
         self::assertSame(400, $this->request('ledger-accounts?%40filter=anything', $adminToken, prefix: $manage)->getStatusCode());
         self::assertSame(405, $this->request('ledger-accounts/A.10', $adminToken, prefix: $manage, method: 'DELETE')->getStatusCode());
-        self::assertSame(403, $this->request('accounting-periods', $readerToken, ['month' => '2026-02'])->getStatusCode());
-        self::assertSame(400, $this->request('accounting-periods', $adminToken, ['month' => '2026-02', 'state' => 'locked'], $manage)->getStatusCode());
-        self::assertSame(201, $this->request('accounting-periods', $adminToken, ['month' => '2026-02'], $manage)->getStatusCode());
-        self::assertSame(409, $this->request('accounting-periods', $adminToken, ['month' => '2026-02'], $manage)->getStatusCode());
-        self::assertSame(['2026-02', '2026-01'], array_column($this->ok('accounting-periods?page=1&limit=20', $adminToken, prefix: $manage), 'id'));
+        self::assertSame([], $this->ok('accounting-periods?page=1&limit=20', $readerToken));
         self::assertSame('open', $this->ok('accounting-periods/2026-02', $readerToken)['state']);
+        self::assertSame(404, $this->request('accounting-periods/2025-12', $readerToken)->getStatusCode());
+        self::assertSame(405, $this->request('accounting-periods', $adminToken, ['month' => '2026-02'], $manage)->getStatusCode());
+        self::assertSame(403, $this->request('commands/lock-period', $readerToken, ['month' => '2026-02'])->getStatusCode());
+        self::assertSame(403, $this->request('accounting-periods', $otherToken)->getStatusCode());
+        $lock = ['month' => '2026-02', 'reason' => 'Close February', 'command_id' => UUID::v4()];
+        self::assertSame(['id' => '2026-02'], $this->ok('commands/lock-period', $writerToken, $lock));
+        self::assertSame(['id' => '2026-02'], $this->ok('commands/lock-period', $writerToken, $lock));
+        self::assertSame(409, $this->request('commands/lock-period', $writerToken, ['month' => '2026-02', 'reason' => 'Again', 'command_id' => UUID::v4()])->getStatusCode());
+        self::assertSame(['2026-02'], array_column($this->ok('accounting-periods?page=1&limit=20', $adminToken, prefix: $manage), 'id'));
+        self::assertSame('locked', $this->ok('accounting-periods/2026-02', $readerToken)['state']);
         self::assertSame(405, $this->request('accounting-periods/2026-02', $adminToken, ['state' => 'locked'], $manage, 'PUT')->getStatusCode());
+        $this->ok('commands/reopen-period', $writerToken, ['month' => '2026-02', 'reason' => 'Correction', 'command_id' => UUID::v4()]);
+        self::assertSame([], $this->ok('accounting-periods?page=1&limit=20', $adminToken, prefix: $manage));
+        self::assertSame('open', $this->ok('accounting-periods/2026-02', $readerToken)['state']);
         self::assertSame(2, (int) $db->fetchOne("SELECT COUNT(*) FROM ns_accounting_audit WHERE action IN ('create-account', 'update-account')"));
         $this->ok('commands/approve-zero-opening', $writerToken, ['reason' => 'No opening position', 'command_id' => UUID::v4()]);
         $draftPayload = [
@@ -262,7 +271,7 @@ final class LedgerApiTest extends KernelTestCase
         $metadata = array_values(array_filter($em->getMetadataFactory()->getAllMetadata(), static fn ($class) => str_starts_with($class->getTableName(), 'ns_accounting_')));
         $expected = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
         require_once __DIR__.'/AccountingTestManager.php';
-        AccountingTestManager::migrate($expected, Version20261121100000::class, Version20261122100000::class, Version20261122110000::class, Version20261122120000::class, Version20261122130000::class, Version20261122140000::class, Version20261122150000::class, Version20261122160000::class, Version20261123100000::class, Version20261124100000::class);
+        AccountingTestManager::migrate($expected, Version20261121100000::class, Version20261122100000::class, Version20261122110000::class, Version20261122120000::class, Version20261122130000::class, Version20261122140000::class, Version20261122150000::class, Version20261122160000::class, Version20261123100000::class, Version20261124100000::class, Version20261215100000::class);
         $from = new Schema(array_values(array_filter(
             $expected->createSchemaManager()->introspectSchema()->getTables(),
             static fn ($table) => str_starts_with($table->getName(), 'ns_accounting_'),
@@ -288,8 +297,8 @@ final class LedgerApiTest extends KernelTestCase
                 }
             }
         }
-        self::assertCount(11, $metadata);
-        self::assertCount(11, array_filter($tool->getSchemaFromMetadata($metadata)->getTables(), static fn ($table) => str_starts_with($table->getName(), 'ns_accounting_')));
+        self::assertCount(9, $metadata);
+        self::assertCount(9, array_filter($tool->getSchemaFromMetadata($metadata)->getTables(), static fn ($table) => str_starts_with($table->getName(), 'ns_accounting_')));
         $diff = $expected->createSchemaManager()->createComparator()->compareSchemas($from, $actual);
         self::assertSame([], $expected->getDatabasePlatform()->getAlterSchemaSQL($diff));
     }

@@ -98,12 +98,16 @@ requests without template snapshots fail closed and require operator investigati
 
 Order snapshots also expose demo-compatible `order.id` (nullable numeric database
 ID), `createdTime` (`Y/m/d H:i:s`, using the stored creation timestamp's timezone),
-`counterName`, `counterLabel`, `labelHeader`, `totalPrice`, `discount`, and
+`counterName`, `counterLabel`, `labelHeader`, `isAdd`, `totalPrice`, `discount`, and
 `amountDue`. Counter fields use the order's store-scoped Counter bindings,
 ordered by binding ID, and freeze the binding's name snapshot (falling back to its
 code snapshot). Multiple counters are joined with `, `; no bindings produce empty
 strings. `counterLabel` adds `(#id)` for each counter's database ID, and
-`labelHeader` matches `counterName`.
+`labelHeader` matches `counterName`. `isAdd` is derived at snapshot time from
+the durable Counter session bindings: an order bound after the session's first
+order is an add-on, replacements inherit the replaced order's classification,
+and a merged target is an add-on only when every merge source is an add-on.
+Unbound orders are not add-ons; reprints reuse the saved snapshot.
 Items expose `product`, `spec`, `subTitle`, `quantityLabel`, and `price` aliases for
 `name`, `specification`, the product display subtitle, `x{quantity}`, and `amount`.
 `subTitle` reads the current product metadata `subtitle` (display-only, not part of
@@ -117,7 +121,7 @@ monetary snapshot fields, including `totalPrice`, `discount`, `amountDue`,
 them in the template (for example `{order.amountDue|money}`) when needed. Payment
 links are not snapshotted: compose them in the template from `order.uuid` and
 `store.uuid` with a `string` or `qr` `template` property. Demo-only
-staff/booking/waiter names and labels, `isAdd`, `laterPay`, and item `tags` have no
+staff/booking/waiter names and labels, `laterPay`, and item `tags` have no
 validated equivalent in this adapter and are not fabricated from arbitrary order
 metadata. Existing queued requests and job reprints retain their saved snapshots
 without enrichment.
@@ -132,6 +136,22 @@ Missing or undecryptable account credentials are definitive failures
 (`missing_credentials` / `invalid_credentials`), so the job is marked `failed`
 instead of `unknown`. Failed requests remain visible in `printer_order_request`
 for investigation.
+
+Run `app:printer:refresh-jobs` periodically (for example after dispatching in
+the same worker) to refresh submitted jobs without opening the admin page. It
+queries at most `--limit=50` `submitted` jobs created within the last 7 days,
+newest first, that have a provider order ID and an enabled device/account.
+Submitted jobs older than 7 days are marked `failed` with
+`status_query_timeout` instead of being queried, because provider orders may
+have expired. The provider `printed` result marks a job `printed`;
+`order_not_found` marks it failed. A pending result keeps the job
+`submitted`, and a provider query failure keeps its current state, so both
+remain eligible on later runs. Terminal jobs and jobs without a provider order
+ID are not queried, individual query failures do not stop the batch, and the
+command never submits a new print or reprint. Manual admin and Store Console
+status refresh remains available. Choose the worker interval to match the
+provider's query rate limits; no additional database column or migration is
+required.
 
 `GET /api/v1/manage/printer/jobs/{id}/preview` returns the stored job's
 `document` and `copies` in the standard success envelope, without re-rendering
@@ -190,6 +210,49 @@ Disable the demo account and device after the check.
 
 ## Admin integration
 
+### Print reconciliation
+
+**Printer management → Print reconciliation** is read-only: it does not enqueue,
+send, refresh provider status, or modify any database row. It uses the existing
+Trade order, Store lifecycle, print request, and print job records and needs no
+schema migration. The board filters by store, receipt/label, and inclusive order
+creation dates in the backend timezone. It evaluates at most 31 days and 1,000
+store-bound orders per request and rejects overly broad scopes; orders without an
+verifiable Store lifecycle are outside this print flow. Counts are job copies, not
+physical pages, and dates filter the orders, not the jobs.
+
+- **Confirmed match:** all recorded expected copies have a provider-confirmed
+  job, with no detected differences. `submitted`, `submitting`, `unknown`, and
+  requests still in flight are not proof of printing.
+- **Needs review:** the output is unresolved, a job cannot be attributed to a
+  unique request, or a replay of current rules suggests absent requests. Rule
+  replay uses current order/product/template data; there is no historical record
+  of which rules did not enqueue. Estimates never add to the confirmed shortfall.
+- **Underprint / overprint:** a known request fell short, or confirmed matching
+  jobs exceeded the recorded copies. Copies are reconciled per request, so an
+  extra ticket never cancels out an unrelated missing ticket. Both differences
+  can appear on the same order. Known staff manual requests are separate intent.
+- **No print recorded:** no existing request or job was found and no applicable
+  current-rule estimate flagged a gap. This is not proof that nothing was due.
+
+The dispatch key joins an original job directly to its request. An additional
+job with a trusted rule/Trade reference matches only a unique request with the
+same device, copies, and immutable template and data snapshots. Ambiguous jobs
+are shown separately. Historical reprints without a rule reference and ad-hoc
+jobs are not attributable. The detail links to the original order and job
+records; it does not prove that a correctly formatted physical ticket was
+collected. A fixed type only shows evidence attributable to that type; choose
+**All print types** to see untyped records.
+
+Administrators use `GET /api/v1/manage/printer/order-audit` (`store`, `kind`,
+`from`, `to`), `GET /api/v1/manage/printer/order-audit/{orderUuid}` (optional
+`kind`), and `GET /api/v1/manage/printer/order-audit/stores` (optional `q`). The
+overview returns `items`, inclusive date bounds, and `timeZone`; the detail
+additionally returns order item summaries, recorded rule groups, and job links.
+Invalid filters or excessive result scopes return `422`.
+
+### Staff printing and administration
+
 Store employees can manually queue an order through the scoped
 `GET /api/v1/store/{storeUuid}/operations/print-options` and
 `POST /api/v1/store/{storeUuid}/operations/trade-orders/{tradeOrderUuid}/print`
@@ -236,7 +299,17 @@ error/result alerts. Job templates are filtered to match the selected device
 kind; without enabled devices, templates can still be previewed locally. The
 preview and submit handlers unwrap the shared request helper's `data` envelope.
 Disabled devices/accounts cannot be queried for provider status, and toolbar
-refresh skips disabled demo devices. Live submission requires confirmation.
+refresh skips disabled demo devices. Job status refresh queries the jobs currently
+shown on the list page, skips an individual provider/query failure, continues with the
+remaining jobs, and refreshes the list afterwards. Live submission requires confirmation.
+A provider `false` result means not printed yet and leaves the job pending; it is
+not treated as a printing failure. A provider response that the order no longer
+exists is saved as a terminal `order_not_found` failure and is not queried again.
+Status queries require an enabled device and account and share a short cooldown
+through the application cache. The scheduled `app:printer:refresh-jobs` command
+also refreshes submitted jobs in the background at the configured worker
+interval. Provider errors retain their bounded `providerCode` without returning
+credentials.
 Job detail displays the saved template/data/rendered-content snapshots, while
 the preview action renders the stored paper document. Jobs are immutable after
 creation; deletion is allowed only for definitively failed jobs without a

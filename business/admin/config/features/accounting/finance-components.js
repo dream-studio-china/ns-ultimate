@@ -5,7 +5,7 @@ import request from '@/utils/request'
 import { BOOK_API, finance, selectedBookId, selectBook } from './finance-context'
 import FinanceCommandDialog from './FinanceCommandDialog.vue'
 import FinanceRecordDialog from './FinanceRecordDialog.vue'
-import { minorToDecimal, reportFilters } from './ledger-ui.mjs'
+import { reportFilters } from './ledger-ui.mjs'
 
 /*
  * Small renderers referenced from the Accounting collection configs. They
@@ -23,13 +23,6 @@ export const moneyCell = markRaw(defineComponent({
   setup: props => () => h('span', { class: 'finance-money' }, finance.money(props.data) || '—')
 }))
 
-export const cashAmountCell = markRaw(defineComponent({
-  name: 'FinanceCashAmountCell',
-  inheritAttrs: false,
-  props: { ...cellProps, record: { type: Object, default: null } },
-  setup: props => () => h('span', `${minorToDecimal(props.data ?? '0', 2)} ${props.record?.currency ?? ''}`)
-}))
-
 /** Translated enum value (state, origin, side, classification, audit action). */
 export const labelCell = markRaw(defineComponent({
   name: 'FinanceLabelCell',
@@ -38,16 +31,8 @@ export const labelCell = markRaw(defineComponent({
   setup: props => () => h('span', props.data === null || props.data === '' ? '—' : t(String(props.data)))
 }))
 
-export const cashDirectionCell = markRaw(defineComponent({
-  name: 'FinanceCashDirectionCell',
-  inheritAttrs: false,
-  props: cellProps,
-  setup: props => () => h('span', props.data === 'income' ? t('cash_income') : t('cash_expense'))
-}))
-
 const TAG_TYPES = {
-  posted: 'success', open: 'success', voided: 'info', locked: 'info', draft: 'warning', pending: 'warning', approved: 'success',
-  cash_mapping_configured: 'success', cash_mapping_needs_review: 'warning', active: 'success'
+  posted: 'success', open: 'success', voided: 'info', locked: 'info', draft: 'warning', pending: 'warning', approved: 'success'
 }
 
 export const stateCell = markRaw(defineComponent({

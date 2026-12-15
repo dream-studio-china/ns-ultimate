@@ -82,6 +82,8 @@ final class PrinterManageController extends RestController
             return new JsonResponse($this->jobJson($job));
         } catch (\DomainException $exception) {
             return new JsonResponse(['error' => $exception->getMessage()], 409);
+        } catch (PrinterProviderException $exception) {
+            return new JsonResponse(['error' => 'Printer provider job status query failed.', 'providerCode' => $exception->providerCode], 502);
         } catch (\Throwable) {
             return new JsonResponse(['error' => 'Unable to refresh print job status.'], 502);
         }

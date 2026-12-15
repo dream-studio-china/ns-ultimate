@@ -94,8 +94,22 @@ final class XpyunPrinterProvider implements PrinterProviderInterface
         $credentials = $this->credentials($account);
         $orderId = $job->getProviderOrderId();
         if ($orderId === null) { throw new \DomainException('This job has no provider order ID.'); }
-        $response = $this->client->orderStatus($account->getDeveloperId(), $credentials['userKey'], $orderId);
-        return ['printed' => ($response['data'] ?? null) === true];
+        try {
+            $response = $this->client->orderStatus($account->getDeveloperId(), $credentials['userKey'], $orderId);
+        } catch (XpyunApiException $exception) {
+            if ($exception->providerCode === '2') {
+                throw new PrinterProviderException('order_not_found', 'The provider no longer recognizes this print job.');
+            }
+            throw $exception;
+        } catch (PrinterProviderException $exception) {
+            throw $exception;
+        } catch (\Throwable) {
+            throw new PrinterProviderException('provider_transport_error', 'Unable to query the printer provider.');
+        }
+        if (!is_bool($response['data'] ?? null)) {
+            throw new PrinterProviderException('invalid_job_status', 'Provider returned an invalid print job status.');
+        }
+        return ['printed' => $response['data']];
     }
 
     /** @return array{userKey: string} */

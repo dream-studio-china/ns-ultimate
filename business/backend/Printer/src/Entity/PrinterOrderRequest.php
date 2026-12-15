@@ -76,6 +76,7 @@ class PrinterOrderRequest
     public function getId(): ?int { return $this->id; }
     public function getUuid(): string { return $this->uuid; }
     public function getRequestKey(): string { return $this->requestKey; }
+    public static function jobKey(string $requestKey): string { return 'ord-'.substr(hash('sha256', $requestKey), 0, 40); }
     public function getOrderUuid(): string { return $this->orderUuid; }
     public function getStoreUuid(): string { return $this->storeUuid; }
     public function getCaseKey(): string { return $this->caseKey; }

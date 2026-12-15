@@ -136,9 +136,10 @@ The HTTP 202 response is `{"code":0,"data":{"commandUuid":"...",
 It means durable acceptance, **not** provider submission, successful printing or
 payment completion. Requests and the actor/command audit receipt commit together;
 the API never contacts the printer provider. Keep `app:printer:dispatch-orders`
-running through the existing scheduler. Its normal snapshot/unknown-outcome rules
-apply. Neither this API nor a one-second scheduler guarantees physical output
-within five seconds.
+and `app:printer:refresh-jobs` running through the existing scheduler. Dispatch
+uses its normal snapshot/unknown-outcome rules; status refresh only queries
+submitted jobs and never submits or reprints. Neither this API nor a one-second
+scheduler guarantees physical output or persisted status within five seconds.
 
 The Store Console loads the same rule options for order cards, order details,
 checkout receipts and payment receipts, then separates them by intent. Reprint

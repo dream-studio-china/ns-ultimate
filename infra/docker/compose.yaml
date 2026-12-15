@@ -134,6 +134,19 @@ services:
     networks:
       - internal
 
+  counter-sessions:
+    extends:
+      service: app
+    profiles: ["workers"]
+    command:
+      - /bin/sh
+      - -c
+      - |
+        while true; do
+          php integration/backend/bin/console app:counter:close-sessions --no-interaction
+          sleep 60
+        done
+
   worker:
     extends:
       service: app

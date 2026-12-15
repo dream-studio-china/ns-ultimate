@@ -11,6 +11,7 @@ function mount(name, request, confirm = () => true, record = {}, storage = null)
     .replace(/^import .*$/gm, '').replace('export default', 'globalThis.component =')
   const context = {
     defineComponent: value => value, ref: value => ({ value }), resolveComponent: name => name,
+    getCurrentInstance: () => ({ proxy: { $parent: null } }),
     h: (type, props, children) => Array.isArray(props) || typeof props === 'string'
       ? ({ type, props: {}, children: props }) : ({ type, props: props || {}, children }),
     t: key => key, request, printerSampleData, PrinterPaper: 'PrinterPaper', window: { confirm },
@@ -129,6 +130,61 @@ test('each task opens its stored snapshot paper preview without a print submissi
   await ui.button('Paper preview').props.onClick()
   assert.deepEqual(urls, ['/api/v1/manage/printer/jobs/12/preview'])
   assert.ok(ui.nodes().some(node => node.type === 'PrinterPaper' && node.props.document.pages[0] === 'Saved receipt'))
+})
+
+test('job status refresh queries the current page and skips failed queries', async() => {
+  const calls = []
+  let refreshed = false
+  const visibleJobs = [
+    { uuid: 'first', providerOrderId: 'one', status: 'submitted' },
+    { uuid: 'bad', providerOrderId: 'two', status: 'unknown' },
+    { uuid: 'last', providerOrderId: 'three', status: 'submitted' },
+    { uuid: 'done', providerOrderId: 'four', status: 'printed' }
+  ]
+  const source = readFileSync(new URL('../../business/admin/config/components/printer/PrinterJobAction.js', import.meta.url), 'utf8')
+    .replace(/^import .*$/gm, '').replace('export default', 'globalThis.component =')
+  const context = {
+    defineComponent: value => value,
+    ref: value => ({ value }),
+    resolveComponent: name => name,
+    getCurrentInstance: () => ({ proxy: { $parent: { list: visibleJobs } } }),
+    h: (type, props, children) => ({ type, props, children }),
+    t: key => key,
+    printerSampleData,
+    PrinterPaper: {},
+    request: {
+      get: async () => { assert.fail('The current page must not be fetched again.') },
+      post: async url => {
+        calls.push(url)
+        if (url.includes('/bad/')) {
+          const error = new Error('Provider unavailable')
+          error.response = { data: { error: 'Unable to refresh print job status.' }, status: 502 }
+          throw error
+        }
+        return { data: { status: 'printed' } }
+      }
+    },
+    globalThis: {}
+  }
+  runInNewContext(source, context)
+  const ui = context.globalThis.component.setup({ refresh() { refreshed = true } })
+  const nodes = []
+  const visit = node => {
+    if (!node || typeof node !== 'object') return
+    nodes.push(node)
+    const children = typeof node.children === 'function' ? node.children() : node.children
+    if (Array.isArray(children)) children.forEach(visit)
+  }
+  visit(ui())
+  const button = nodes.find(node => node.type === 'ElButton' && node.children() === 'Query print status')
+  await button.props.onClick()
+  assert.deepEqual(calls, [
+    '/api/v1/manage/printer/jobs/first/status',
+    '/api/v1/manage/printer/jobs/bad/status',
+    '/api/v1/manage/printer/jobs/last/status'
+  ])
+  assert.equal(refreshed, true)
+  assert.equal(button.props.loading, false)
 })
 
 test('reprint requires confirmation and posts the source job UUID as a new print request', async() => {

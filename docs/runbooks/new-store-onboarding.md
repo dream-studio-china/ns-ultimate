@@ -135,13 +135,16 @@ Open **Printer Management > Order Print Rules > New**.
 7. Select a template whose kind matches the device.
 8. Set the copy count.
 
-Rules enqueue print requests; they do not print by themselves. Run the dispatcher as a scheduled task or supervised worker:
+Rules enqueue print requests; they do not print by themselves. Run the dispatcher and status refresher as scheduled tasks or a supervised worker:
 
 ```sh
 php integration/backend/bin/console app:printer:dispatch-orders
+php integration/backend/bin/console app:printer:refresh-jobs --limit=50
 ```
 
-Done when the enabled rule has the correct store, events, conditions, device, template, and copies, the dispatcher is running, and a test order creates a visible print request and terminal job result.
+`app:printer:refresh-jobs` queries submitted jobs automatically and updates their stored status without submitting or reprinting. Pending jobs remain eligible on later runs, so choose a worker interval that matches the printer provider's query rate limits.
+
+Done when the enabled rule has the correct store, events, conditions, device, template, and copies, both printer commands are running, and a test order creates a visible print request and terminal job result.
 
 ## 7. Configure Store Huifu payments
 

@@ -58,11 +58,8 @@ export default {
         financePage('accounts', 'LedgerAccountList', 'LedgerAccount', 'list', 'Accounts'),
         hiddenPage('accounts/:id/edit', 'LedgerAccountUpdate', 'LedgerAccount', 'form', 'Accounts', 'accounts'),
         hiddenPage('accounts/:id', 'LedgerAccountDetail', 'LedgerAccount', 'detail', 'Accounts', 'accounts'),
-        financePage('periods', 'AccountingPeriodList', 'AccountingPeriod', 'list', 'Accounting periods'),
-        financePage('cash-entries', 'StoreCashEntryList', 'StoreCashEntry', 'list', 'Store cash entries'),
-        financePage('cash-categories', 'CashCategoryList', 'CashCategory', 'list', 'Cash categories'),
-        financePage('cash-mappings', 'CashJournalMappingList', 'CashJournalMapping', 'list', 'Cash journal settings'),
-        hiddenPage('periods/:id', 'AccountingPeriodDetail', 'AccountingPeriod', 'detail', 'Accounting periods', 'periods'),
+        financePage('periods', 'AccountingPeriodList', 'AccountingPeriod', 'list', 'Period locks'),
+        hiddenPage('periods/:id', 'AccountingPeriodDetail', 'AccountingPeriod', 'detail', 'Period locks', 'periods'),
         { ...financePage('journals', 'JournalEntryList', 'JournalEntry', 'list', 'Journals'), beforeEnter: legacyJournalLink },
         dialogPage('journals/new/:origin(opening)?', 'JournalEntryCreate', 'JournalEntry', 'create', 'journals', { beforeEnter: openingQuery }),
         dialogPage(`journals/${journalId}/edit`, 'JournalEntryUpdate', 'JournalEntry', 'update', 'journals'),
@@ -92,7 +89,13 @@ export default {
         ...r('PrinterDevice', t('Printer devices')),
         ...r('PrinterTemplate', t('Printer templates')),
         ...r('PrinterOrderRule', t('Order print rules')),
-        ...r('PrinterJob', t('Printer jobs'))
+        ...r('PrinterJob', t('Printer jobs')),
+        {
+          path: 'order-audit',
+          name: 'OrderPrintAudit',
+          component: () => import('./config/features/order-print-audit/OrderPrintAudit.vue'),
+          meta: { title: t('Print reconciliation'), icon: 'el-icon-tickets', roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN'] }
+        }
       ]
     },
     {

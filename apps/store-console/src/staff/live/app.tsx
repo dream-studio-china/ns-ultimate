@@ -10,7 +10,6 @@ import { LiveCatalog } from './catalog'
 import { LiveTables, LiveOrders } from './tables'
 import { LiveReports } from './reports'
 import { LiveDailyReport } from './daily-report'
-import { LiveCashRegister } from './cash-register'
 import { LiveAccounting } from './accounting'
 import { LiveCostAnalysis } from './cost-analysis'
 import { StandaloneDiningPage } from './dining'
@@ -27,7 +26,6 @@ const navigation = [
   { key: 'orders', icon: ReceiptText, title: 'readOnlyOrders' },
   { key: 'reports', icon: ChartNoAxesCombined, title: 'reports' },
   { key: 'cost-analysis', icon: Calculator, title: 'costAnalysis' },
-  { key: 'cash', icon: ReceiptText, title: 'cashRegister' },
   { key: 'accounting', icon: ChartNoAxesCombined, title: 'accountingBook' },
   { key: 'mine', icon: UserRound, title: 'mine' },
 ] as const
@@ -146,8 +144,7 @@ export function LiveApp() {
           {page === 'reports' && <LiveReports api={api.current!} access={access} openDailyReport={openDailyReport} />}
           {page === 'daily-report' && <LiveDailyReport api={api.current!} access={access} onBack={closeDailyReport} />}
           {page === 'cost-analysis' && <LiveCostAnalysis api={api.current!} access={access} />}
-          {page === 'cash' && <LiveCashRegister api={api.current!} access={access} />}
-          {page === 'accounting' && <LiveAccounting api={api.current!} />}
+          {page === 'accounting' && <LiveAccounting api={api.current!} access={access} />}
            {page === 'mine' && <LiveAccount api={api.current!} access={access} logout={() => void logout()} />}
         </div>
         {page !== 'tables' && <details className="workspace-connection"><summary><ShieldCheck size={14} />{t('connectionDetails')}<ChevronDown size={14} /></summary><p>{t('operationalScopeHint')}</p></details>}
