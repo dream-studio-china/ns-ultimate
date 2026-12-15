@@ -108,9 +108,10 @@ final class StoreLedgerApiTest extends KernelTestCase
         self::assertSame($a->getUuid(), $this->data($this->call($own.'/workspace', $managerToken))['book']['store_uuid']);
         self::assertSame([$journals[0]], array_column($this->data($this->call($own.'/journals', $managerToken)), 'id'));
         $detail = $this->data($this->call($own.'/journals/'.$journals[0], $managerToken));
-        foreach (['metadata', 'evidence', 'attachments'] as $field) {
+        foreach (['metadata', 'evidence'] as $field) {
             self::assertArrayNotHasKey($field, $detail);
         }
+        self::assertSame(['https://example.test/fixture.pdf'], $detail['attachments']);
         self::assertSame(404, $this->call($own.'/journals/'.$journals[1], $managerToken)->getStatusCode());
         self::assertSame(403, $this->call($other.'/journals', $managerToken)->getStatusCode());
         self::assertSame(403, $this->call($other.'/reports/ledger/csv'.$range, $managerToken)->getStatusCode());
@@ -183,7 +184,8 @@ final class StoreLedgerApiTest extends KernelTestCase
             'purchase' => ['item' => 'Coffee beans', 'quantity' => '2.5', 'unit' => 'kg', 'baseUnit' => 'g', 'baseQuantity' => '2500', 'unitPrice' => '0.048'],
             'reference' => 'INV-1',
         ]];
-        $quickDraft = $quickBase + ['metadata' => $storeMetadata];
+        $attachments = ['https://example.test/delivery.pdf'];
+        $quickDraft = $quickBase + ['metadata' => $storeMetadata, 'attachments' => $attachments];
         self::assertSame(403, $this->call($sharedStore.'/journals', $sharedToken, $quickDraft)->getStatusCode());
         self::assertSame(403, $this->call('/store/'.$a->getUuid().'/accounting/journals', $writerToken, $quickDraft)->getStatusCode());
         self::assertSame(400, $this->call($sharedStore.'/journals', $writerToken, $quickDraft + ['store_uuid' => $a->getUuid()])->getStatusCode());
@@ -192,6 +194,9 @@ final class StoreLedgerApiTest extends KernelTestCase
             ['metadata' => ['ref' => 'missing-envelope']],
             ['metadata' => ['schema' => '1', 'data' => []]],
             ['metadata' => ['schema' => 1, 'data' => ['blob' => str_repeat('a', 8200)]]],
+            ['attachments' => 'not-an-array'],
+            ['attachments' => ['not-a-url']],
+            ['attachments' => array_fill(0, 21, 'https://example.test/a.pdf')],
         ] as $invalid) {
             self::assertSame(400, $this->call($sharedStore.'/journals', $writerToken, $quickBase + $invalid)->getStatusCode());
         }
@@ -203,11 +208,12 @@ final class StoreLedgerApiTest extends KernelTestCase
         self::assertSame(1, $created['metadata']['schema']);
         self::assertSame('INV-1', $created['metadata']['data']['reference']);
         self::assertSame('0.048', $created['metadata']['data']['purchase']['unitPrice']);
+        self::assertSame($attachments, $created['attachments']);
         self::assertArrayNotHasKey('cash_source_uuid', $created);
         $storeDetail = $this->data($this->call($sharedStore.'/journals/'.$created['id'], $sharedToken));
         self::assertSame('INV-1', $storeDetail['metadata']['data']['reference']);
+        self::assertSame($attachments, $storeDetail['attachments']);
         self::assertArrayNotHasKey('evidence', $storeDetail);
-        self::assertArrayNotHasKey('attachments', $storeDetail);
         $sameCommand = ['command_id' => UUID::v4()];
         $retried = $this->data($this->call($sharedStore.'/journals', $writerToken, $quickDraft + $sameCommand));
         $replay = $this->data($this->call($sharedStore.'/journals', $writerToken, $quickDraft + $sameCommand));
@@ -223,6 +229,7 @@ final class StoreLedgerApiTest extends KernelTestCase
         self::assertSame('posted', $posted['state']);
         self::assertNotNull($posted['number']);
         self::assertSame('INV-1', $posted['metadata']['data']['reference']);
+        self::assertSame($attachments, $posted['attachments']);
         self::assertSame($posted['id'], $this->data($this->call($sharedStore.'/journals/'.$retried['id'].'/post', $storeManagerToken, $postInput))['id']);
         self::assertSame(409, $this->call($sharedStore.'/journals/'.$retried['id'].'/void', $storeManagerToken, [
             'revision' => $posted['revision'], 'reason' => 'Cannot void posted', 'command_id' => UUID::v4(),

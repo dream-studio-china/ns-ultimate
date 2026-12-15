@@ -65,7 +65,7 @@ final class StoreLedgerController extends RestController
         [$bookId, $uuid] = $this->authorizedScope('store:accounting:write');
         $user = $this->ledgerUser();
         $data = $this->ledgerPayload($request);
-        LedgerInput::fields($data, 'accounting_date', 'summary', 'lines', 'metadata', 'command_id');
+        LedgerInput::fields($data, 'accounting_date', 'summary', 'lines', 'attachments', 'metadata', 'command_id');
         $command = $data['command_id'] ?? UUID::v4();
         $result = $this->commands->execute($user->getUuid(), 'create-draft', [
             'origin' => 'manual',
@@ -73,7 +73,7 @@ final class StoreLedgerController extends RestController
             'summary' => $data['summary'] ?? null,
             'lines' => $data['lines'] ?? null,
             'evidence' => '',
-            'attachments' => [],
+            'attachments' => $data['attachments'] ?? [],
             'metadata' => LedgerInput::storeMetadata($data['metadata'] ?? (object) []),
             'store_uuid' => $uuid,
             'command_id' => $command,
