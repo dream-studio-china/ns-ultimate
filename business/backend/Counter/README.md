@@ -30,6 +30,10 @@ Customer and staff merges reprice existing items using current prices and rules,
 
 The `/api/v1` routes are the canonical API used by Admin. The earlier unprefixed Counter routes remain available for compatibility, with the same authorization requirements.
 
+### Store trade order history
+
+`GET /api/v1/store/{storeUuid}/trade-orders` and `GET /api/v1/store/{storeUuid}/trade-orders/{tradeOrderUuid}` provide a read-only Store-scoped Trade order history independent of active sessions. They require `store:counter_order:read`, whose existing capability roles are intentionally allowed to read all Store Trade order history rather than only active-session rows. They use `OrderStoreLifecycle` for Store ownership, include orders from ended sessions and orders without counter bindings, and return counter/session/batch context, refund/invoice summaries, merge links, and shared cancellation capability fields. Filters, date boundaries in the Store timezone, and pagination run in the database. See the [Store trade order history contract](../../../docs/contracts/store-trade-orders.md).
+
 The business Admin menu includes Counter management and immutable OrderCounter bindings. Collection files at `business/admin/config/collections/counter/*.js` export named entity maps. The composed Vite server watches the business Admin directory, including newly added glob matches outside the core root.
 
 ## Bind counters when creating an order
