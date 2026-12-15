@@ -1032,9 +1032,9 @@ final class CounterOperationsTest extends KernelTestCase
             new StaffOrderService($container->get(OrderServiceInterface::class), $storeOrders, $container->get('state_machine.order')),
             $storeOrders,
             $container->get('state_machine.order'),
-            $container->get('state_machine.store_order'),
             $container->get(SalesAvailabilityScope::class),
-            $container->get(CounterOrderMergeService::class));
+            $container->get(CounterOrderMergeService::class),
+            $container->get(\NsUltimate\Business\Counter\Service\CounterOrderCancelEligibility::class));
         $store = $this->em->getRepository(Store::class)->findOneBy(['uuid' => $this->store->getUuid()]);
         $events = $this->em->getRepository(TradeOutboxMessage::class)->count([]);
         try {

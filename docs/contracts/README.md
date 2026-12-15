@@ -14,6 +14,8 @@ The employee catalog and order-fulfillment boundary is described in [`store-cons
 
 The administrator-only Counter order explorer, its history filters, and session graph are described in [`admin-counter-orders.md`](admin-counter-orders.md).
 
+Store-scoped Trade order history, its filters, counter/session projection, and cancellation capability fields are described in [`store-trade-orders.md`](store-trade-orders.md).
+
 The anonymous, read-only order payment-page projection is described in [`public-order-payment.md`](public-order-payment.md). It exposes restricted order/Invoice information and Huifu channel configuration, not public payment initiation.
 
 The separate authenticated customer initiation path and its signed notification boundary are described in [`huifu-customer-payments.md`](huifu-customer-payments.md).
