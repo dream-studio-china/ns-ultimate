@@ -1,92 +1,221 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Button } from 'antd-mobile'
 import { ReceiptText } from 'lucide-react'
 import { z } from 'zod'
 import { useI18n, type MessageKey } from '../../shared/i18n'
-import type { StoreApi } from '../adapters/live'
-import { errorKey, ListFeedback, PageControls, PageHeading, usePage } from './ui'
+import { ApiError } from '../adapters/api-client'
+import { can, type StoreAccess, type StoreApi } from '../adapters/live'
+import {
+  minor, newCommandId, minorFromDecimal, money, postStoreJournal, readLedgerWorkspace, readStoreJournal,
+  readStoreJournals, voidStoreJournal, createStoreJournal,
+  type StoreLedgerAccount, type StoreLedgerJournalDetail, type StoreLedgerWorkspace,
+} from '../adapters/store-ledger'
+import { errorKey, ListFeedback, Notice, PageControls, PageHeading, usePage } from './ui'
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
-const minor = z.string().regex(/^-?\d+$/)
-const bookSchema = z.object({ entity: z.string(), currency: z.string(), scale: z.number().int().min(0).max(6), opening_date: isoDate, timezone: z.string() })
-const journalSchema = z.object({
-  id: z.string().uuid(), summary: z.string(), accounting_date: isoDate,
-  number: z.string().nullable(), state: z.enum(['draft', 'posted', 'voided']),
-})
-const detailSchema = journalSchema.extend({ lines: z.array(z.object({
-  position: z.number(), account_code: z.string(), side: z.enum(['debit', 'credit']), amount: minor,
-})) })
 const trialSchema = z.object({
   data: z.array(z.object({ code: z.string(), name: z.string(), closing_debit: minor, closing_credit: minor })),
   report: z.object({ cutoff: minor }),
   paginator: z.object({ page: z.number(), has_next: z.boolean() }),
 })
-type Book = z.infer<typeof bookSchema>
 type DateRange = { from: string; to: string }
 const states = { draft: 'accountingDraft', posted: 'accountingPosted', voided: 'accountingVoided' } as const
 
-function money(amount: string, book: Book) {
-  const sign = amount.startsWith('-') ? '-' : ''
-  const raw = amount.replace(/^-/, '').padStart(book.scale + 1, '0')
-  return `${sign}${book.scale ? `${raw.slice(0, -book.scale)}.${raw.slice(-book.scale)}` : raw} ${book.currency}`
-}
+const postable = (account: StoreLedgerAccount) => Boolean(Number(account.active)) && Boolean(Number(account.postable))
 
-export function LiveAccounting({ api }: { api: StoreApi }) {
+export function LiveAccounting({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t } = useI18n()
-  const base = `${api.base}/accounting`
-  const [book, setBook] = useState<Book | null>(null)
+  const [workspace, setWorkspace] = useState<StoreLedgerWorkspace | null>(null)
   const [error, setError] = useState<MessageKey | null>(null)
   useEffect(() => {
     let active = true
-    void api.client.data(`${base}/workspace`, z.object({ book: bookSchema })).then(result => {
-      if (active) setBook(result.book)
+    void readLedgerWorkspace(api).then(result => {
+      if (active) setWorkspace(result)
     }).catch(cause => { if (active) setError(errorKey(cause)) })
     return () => { active = false }
-  }, [api, base])
+  }, [api])
   return <>
-    <PageHeading eyebrow="staffWorkspace" title="accountingBook" subtitle="accountingReadOnly" />
+    <PageHeading eyebrow="staffWorkspace" title="accountingBook" subtitle={can(access, 'accounting', 'write') ? 'accountingEntryHint' : 'accountingReadOnly'} />
     {error && <p role="alert">{t(error)}</p>}
-    {!book && !error && <p role="status">{t('loadingRecords')}</p>}
-    {book && <StoreBook api={api} base={base} book={book} />}
+    {!workspace && !error && <p role="status">{t('loadingRecords')}</p>}
+    {workspace && <StoreBook api={api} access={access} workspace={workspace} />}
   </>
 }
 
-function StoreBook({ api, base, book }: { api: StoreApi; base: string; book: Book }) {
+function StoreBook({ api, access, workspace }: { api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace }) {
   const { t } = useI18n()
+  const { book } = workspace
   const [selected, setSelected] = useState('')
-  const [detail, setDetail] = useState<z.infer<typeof detailSchema> | null>(null)
+  const [detail, setDetail] = useState<StoreLedgerJournalDetail | null>(null)
   const [error, setError] = useState<MessageKey | null>(null)
-  const load = useCallback((page: number) => api.client.list(`${base}/journals`, journalSchema, page), [api, base])
+  const load = useCallback((page: number) => readStoreJournals(api, page), [api])
   const state = usePage(load)
-  useEffect(() => {
-    if (!selected) return
-    let active = true
-    void api.client.data(`${base}/journals/${selected}`, detailSchema).then(result => {
-      if (active) setDetail(result)
-    }).catch(cause => { if (active) setError(errorKey(cause)) })
-    return () => { active = false }
-  }, [api, base, selected])
+  const loadDetail = useCallback((id: string) => {
+    setDetail(null); setError(null)
+    void readStoreJournal(api, id).then(result => setDetail(result)).catch(cause => setError(errorKey(cause)))
+  }, [api])
+  const refresh = useCallback((id?: string) => {
+    state.reload()
+    if (id) setSelected(id), loadDetail(id)
+  }, [loadDetail, state])
+
   return <>
     <h2>{book.entity}</h2>
+    {can(access, 'accounting', 'write') && <QuickEntry api={api} access={access} workspace={workspace} saved={refresh} />}
     <h3>{t('accountingJournals')}</h3>
+    {error && <p role="alert">{t(error)}</p>}
     <ListFeedback state={state} empty="accountingNoJournals" hint="accountingReadOnly" icon={ReceiptText} />
     <ul>{state.items.map(row => <li key={row.id}><button type="button" onClick={() => {
       if (selected === row.id) return
-      setDetail(null); setError(null); setSelected(row.id)
+      setSelected(row.id); loadDetail(row.id)
     }}>{row.accounting_date} · {row.number ?? '—'} · {row.summary} · {t(states[row.state])}</button></li>)}</ul>
     <PageControls state={state} />
-    {error && <p role="alert">{t(error)}</p>}
     {selected && !detail && !error && <p role="status">{t('loadingRecords')}</p>}
-    {detail && <section>
-      <h3>{detail.summary}</h3>
-      <button type="button" onClick={() => { setSelected(''); setDetail(null) }}>{t('close')}</button>
-      <ul>{detail.lines.map(line => <li key={line.position}>{line.account_code} · {t(line.side === 'debit' ? 'accountingDebit' : 'accountingCredit')} · {money(line.amount, book)}</li>)}</ul>
-    </section>}
-    <TrialBalance api={api} base={base} book={book} />
+    {detail && <JournalDetail api={api} access={access} workspace={workspace} detail={detail} onUpdated={refresh} onClose={() => { setSelected(''); setDetail(null) }} />}
+    <TrialBalance api={api} workspace={workspace} />
   </>
 }
 
-function TrialBalance({ api, base, book }: { api: StoreApi; base: string; book: Book }) {
+function QuickEntry({ api, access, workspace, saved }: { api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace; saved: (id?: string) => void }) {
   const { t } = useI18n()
+  const { book } = workspace
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: book.timezone }).format(new Date())
+  const categoryAccounts = (direction: 'income' | 'expense') => workspace.accounts.filter(account =>
+    postable(account) && account.classification === (direction === 'income' ? 'revenue' : 'expense'))
+  const paymentAccounts = workspace.accounts.filter(account => postable(account) && account.classification === 'asset')
+  const [direction, setDirection] = useState<'income' | 'expense'>('expense')
+  const [category, setCategory] = useState(() => categoryAccounts('expense')[0]?.code ?? '')
+  const [payment, setPayment] = useState(() => paymentAccounts[0]?.code ?? '')
+  const [date, setDate] = useState(today)
+  const [amount, setAmount] = useState('')
+  const [summary, setSummary] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<MessageKey | null>(null)
+  const [pending, setPending] = useState<{ phase: 'create' | 'post'; postAfter: boolean; date: string; summary: string; lines: { account_code: string; side: 'debit' | 'credit'; amount: string }[]; createCommand: string; postCommand: string; draft?: StoreLedgerJournalDetail } | null>(null)
+  const mutex = useRef(false)
+  const categories = categoryAccounts(direction)
+  const needAccounts = categories.length === 0 || paymentAccounts.length === 0
+
+  useEffect(() => {
+    if (!categories.some(account => account.code === category)) setCategory(categories[0]?.code ?? '')
+    if (!paymentAccounts.some(account => account.code === payment)) setPayment(paymentAccounts[0]?.code ?? '')
+  }, [category, categories, payment, paymentAccounts])
+
+  async function send(intent: NonNullable<typeof pending>) {
+    if (mutex.current) return
+    mutex.current = true
+    setBusy(true); setError(null)
+    try {
+      let draft = intent.draft
+      if (intent.phase === 'create') {
+        draft = await createStoreJournal(api, {
+          accounting_date: intent.date, summary: intent.summary, lines: intent.lines, command_id: intent.createCommand,
+        })
+        if (!intent.postAfter) {
+          setPending(null); setAmount(''); setSummary(''); saved(draft.id); return
+        }
+        const next = { ...intent, phase: 'post' as const, draft }
+        setPending(next)
+        intent = next
+      }
+      if (!draft) throw new ApiError('invalid')
+      await postStoreJournal(api, draft.id, { revision: draft.revision, command_id: intent.postCommand })
+      setPending(null); setAmount(''); setSummary(''); saved(draft.id)
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) {
+        setPending(null)
+        if (intent.phase === 'post' && intent.draft) saved(intent.draft.id)
+      }
+      setError(errorKey(cause))
+    } finally {
+      mutex.current = false; setBusy(false)
+    }
+  }
+
+  function submit(postAfter: boolean) {
+    if (mutex.current || pending) return
+    const minor = minorFromDecimal(amount, book.scale)
+    if (!minor || !date || !summary.trim() || !categories.some(account => account.code === category) || !paymentAccounts.some(account => account.code === payment)) {
+      setError('accountingInvalidEntry'); return
+    }
+    const lines = direction === 'income'
+      ? [{ account_code: payment, side: 'debit' as const, amount: minor }, { account_code: category, side: 'credit' as const, amount: minor }]
+      : [{ account_code: category, side: 'debit' as const, amount: minor }, { account_code: payment, side: 'credit' as const, amount: minor }]
+    const intent = { phase: 'create' as const, postAfter, date, summary: summary.trim(), lines, createCommand: newCommandId(), postCommand: newCommandId() }
+    setPending(intent)
+    void send(intent)
+  }
+
+  if (needAccounts) return <Notice title="accountingEntryTitle">{t('accountingNeedAccounts')}</Notice>
+  return <section className="workspace-panel">
+    <h3>{t('accountingEntryTitle')}</h3>
+    <p>{t('accountingEntryHint')}</p>
+    <form onSubmit={event => { event.preventDefault(); submit(false) }}>
+      <fieldset disabled={busy || !!pending} style={{ border: 0, padding: 0, margin: 0 }}>
+        <label className="field">{t('accountingDirection')}<select value={direction} onChange={event => setDirection(event.target.value === 'income' ? 'income' : 'expense')}>
+          <option value="expense">{t('accountingExpense')}</option><option value="income">{t('accountingIncome')}</option>
+        </select></label>
+        <label className="field">{t('accountingCategory')}<select required value={category} onChange={event => setCategory(event.target.value)}>
+          {categories.map(account => <option key={account.code} value={account.code}>{account.code} · {account.name}</option>)}
+        </select></label>
+        <label className="field">{t('accountingPaymentAccount')}<select required value={payment} onChange={event => setPayment(event.target.value)}>
+          {paymentAccounts.map(account => <option key={account.code} value={account.code}>{account.code} · {account.name}</option>)}
+        </select></label>
+        <label className="field">{t('cashDate')}<input required type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
+        <label className="field">{t('cashAmount')} · {book.currency}<input required inputMode="decimal" value={amount} maxLength={22} onChange={event => setAmount(event.target.value)} /></label>
+        <label className="field">{t('accountingSummary')}<input required value={summary} maxLength={240} onChange={event => setSummary(event.target.value)} /></label>
+        <Button type="submit" color="primary" block loading={busy && !pending?.postAfter}>{t('accountingSaveDraft')}</Button>
+        {can(access, 'accounting', 'post') && <Button type="button" block disabled={busy || !!pending} onClick={() => submit(true)}>{t('accountingSavePost')}</Button>}
+      </fieldset>
+      {error && <p role="alert">{t(error)}</p>}
+      {pending && !busy && <>
+        <Notice>{t('accountingRetryUnknown')}</Notice>
+        <Button block onClick={() => void send(pending)}>{t('accountingRetry')}</Button>
+        <Button block fill="none" onClick={() => setPending(null)}>{t('accountingCancel')}</Button>
+      </>}
+    </form>
+  </section>
+}
+
+function JournalDetail({ api, access, workspace, detail, onUpdated, onClose }: {
+  api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace; detail: StoreLedgerJournalDetail; onUpdated: (id?: string) => void; onClose: () => void
+}) {
+  const { t } = useI18n()
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<MessageKey | null>(null)
+  const accountName = (code: string) => workspace.accounts.find(account => account.code === code)?.name ?? ''
+  async function run(action: () => Promise<unknown>) {
+    if (busy) return
+    setBusy(true); setError(null)
+    try {
+      await action(); onUpdated(detail.id)
+    } catch (cause) { setError(errorKey(cause)) } finally { setBusy(false) }
+  }
+  function post() {
+    void run(() => postStoreJournal(api, detail.id, { revision: detail.revision, command_id: newCommandId() }))
+  }
+  function voidDraft() {
+    if (!reason.trim()) { setError('accountingVoidRequired'); return }
+    void run(() => voidStoreJournal(api, detail.id, { revision: detail.revision, reason: reason.trim(), command_id: newCommandId() }))
+  }
+  return <section>
+    <h3>{detail.summary}</h3>
+    <p>{detail.accounting_date} · {t(states[detail.state])}{detail.number ? ` · ${detail.number}` : ''}</p>
+    <button type="button" onClick={onClose}>{t('close')}</button>
+    <ul>{detail.lines.map(line => <li key={line.position}>{line.account_code} · {accountName(line.account_code)} · {t(line.side === 'debit' ? 'accountingDebit' : 'accountingCredit')} · {money(line.amount, workspace.book.scale)} {workspace.book.currency}</li>)}</ul>
+    {error && <p role="alert">{t(error)}</p>}
+    {detail.state === 'draft' && can(access, 'accounting', 'post') && <Button block color="primary" loading={busy} onClick={post}>{t('accountingPost')}</Button>}
+    {detail.state === 'draft' && can(access, 'accounting', 'write') && <div>
+      <label className="field">{t('accountingVoidReason')}<input value={reason} maxLength={1000} onChange={event => setReason(event.target.value)} /></label>
+      <Button block fill="none" disabled={busy} onClick={voidDraft}>{t('accountingVoid')}</Button>
+    </div>}
+  </section>
+}
+
+function TrialBalance({ api, workspace }: { api: StoreApi; workspace: StoreLedgerWorkspace }) {
+  const { t } = useI18n()
+  const { book } = workspace
+  const base = `${api.base}/accounting`
   const mounted = useRef(false)
   useEffect(() => {
     mounted.current = true
@@ -134,7 +263,7 @@ function TrialBalance({ api, base, book }: { api: StoreApi; base: string; book: 
     {error && <p role="alert">{t(error)}</p>}
     {result && <>
       <p>{result.range.from} – {result.range.to}</p>
-      <ul>{result.data.map(row => <li key={row.code}>{row.code} · {row.name} · {t('accountingDebit')}: {money(row.closing_debit, book)} · {t('accountingCredit')}: {money(row.closing_credit, book)}</li>)}</ul>
+      <ul>{result.data.map(row => <li key={row.code}>{row.code} · {row.name} · {t('accountingDebit')}: {money(row.closing_debit, book.scale)} {book.currency} · {t('accountingCredit')}: {money(row.closing_credit, book.scale)} {book.currency}</li>)}</ul>
       <PageControls state={{
         page: result.paginator.page, hasNext: result.paginator.has_next, loading: busy, error,
         setPage: page => void run(page, result), reload: () => void run(result.paginator.page, result),
