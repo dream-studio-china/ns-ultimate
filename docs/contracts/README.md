@@ -19,5 +19,3 @@ The anonymous, read-only order payment-page projection is described in [`public-
 The separate authenticated customer initiation path and its signed notification boundary are described in [`huifu-customer-payments.md`](huifu-customer-payments.md).
 
 The independent manual ledger and its authorization, posting, reversal, and reporting guarantees are described in [`accounting.md`](accounting.md).
-
-The Store Console's separate manual income, expense, and purchase price workflow is described in [`store-cash-register.md`](store-cash-register.md).

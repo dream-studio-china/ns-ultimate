@@ -608,7 +608,7 @@ hq:settlement:adjust
 | `attachments` | 保存采购单、发票、收据和付款凭证 |
 | `AccountingBook` | 每个门店独立账簿；总部做跨店汇总 |
 | `AccountingPeriod` | 当前只支持自然月，实施自定义周期时必须扩展为实际起止日期 |
-| `StoreCashEntry` | 不能作为总部送货的正式会计记录；可保留为门店自付现金流水或后续合并到凭证入口 |
+| `StoreCashEntry` | 已退役；门店自付收支通过门店端简化表单直接生成会计凭证，不再保留独立流水、分类或映射模型 |
 | Core `Settlement` | 只适合分配已确认 funding，不负责门店应收应付净额、采购抵扣或银行打款；不得把 Wallet credit 当作银行到账证明 |
 | Core `Wallet` | 可作为内部资金账户能力；本项目不应仅依赖钱包余额证明总部净打款 |
 

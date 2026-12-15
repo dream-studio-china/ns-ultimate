@@ -176,6 +176,38 @@ async function login(page: Page, entry = '/', workspace: 'kitchen' | 'tables' = 
   }
 }
 
+test('late journal details cannot replace the selected draft or redirect posting', async ({ page }) => {
+  await mockApi(page, { grants: ['store:accounting:read', 'store:accounting:post'] })
+  const base = `/api/v1/store/${storeId}/accounting`
+  const draft = { accounting_date: '2026-01-01', state: 'draft', number: null, revision: 1, lines: [] }
+  const first = { ...draft, id: '00000000-0000-4000-8000-000000000011', summary: 'First draft' }
+  const second = { ...draft, id: '00000000-0000-4000-8000-000000000012', summary: 'Second draft' }
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  await page.route(`**${base}/**`, async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/workspace')) return route.fulfill({ json: { code: 0, data: {
+      book: { entity: 'Ledger', currency: 'CNY', scale: 2, timezone: 'UTC', opening_date: '2026-01-01' }, accounts: [], periods: [],
+    } } })
+    if (path.endsWith('/journals')) return route.fulfill({ json: { code: 0, data: [first, second], paginator: { page: 1, has_next: false } } })
+    if (path.endsWith(first.id)) await delayed
+    return route.fulfill({ json: { code: 0, data: path.endsWith(first.id) ? first : second } })
+  })
+  await login(page)
+  const started = page.waitForRequest(`**/journals/${first.id}`)
+  await page.getByRole('button', { name: /First draft/ }).click()
+  await started
+  await page.getByRole('button', { name: /Second draft/ }).click()
+  const heading = page.getByRole('heading', { name: second.summary })
+  await expect(heading).toBeVisible()
+  const finished = page.waitForEvent('requestfinished', request => request.url().endsWith(first.id))
+  release()
+  await finished
+  const posted = page.waitForRequest('**/journals/*/post')
+  await page.getByRole('button', { name: '过账', exact: true }).click()
+  expect(new URL((await posted).url()).pathname).toBe(`${base}/journals/${second.id}/post`)
+})
+
 test('login enters the only authorized store directly through the current-user stores endpoint', async ({ page }) => {
   const requests = await mockApi(page, { storeChoices: [{ uuid: storeId, name: 'Contract store', code: 'S1', role: 'manager' }] })
   await login(page)

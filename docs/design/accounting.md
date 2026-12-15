@@ -66,7 +66,7 @@ Full reversal copies the original lines and dimensions with debit and credit swa
 
 ## Access, evidence, and reporting
 
-Use existing identity and authorization and check access on every read, command, record lookup, and export. Headquarters uses global Finance grants. Store readers use a separate read-only API and a Store grant; it resolves the book through the authorized store, not a client-selected dimension or book identifier. Identify the accounting-policy reviewer and decide role separation for delegated users before enabling production writes.
+Use existing identity and authorization and check access on every read, command, record lookup, and export. Headquarters uses global Finance grants. Store users use separate Store-scoped APIs and Store grants; the server resolves the book through the authorized store, not a client-selected dimension or book identifier. Identify the accounting-policy reviewer and decide role separation for delegated users before enabling production writes.
 
 Only the journal service writes the ledger. Imported source evidence and audit use allowlisted identifiers, amounts, timestamps, reasons and bounded notes, never credentials, raw provider payloads or arbitrary file URLs. A manual journal can keep separate attachment references and bounded JSON metadata for operators; neither is verified source evidence or a reporting dimension. The posted ledger, not audit logs or import state, is the authority for balances. Audit, diagnostics, and evidence have their own read permissions.
 

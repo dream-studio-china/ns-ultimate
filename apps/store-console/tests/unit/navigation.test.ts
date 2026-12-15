@@ -77,6 +77,19 @@ describe('permission-based workspace navigation', () => {
     expect(workspacePages(employee)).toEqual(['mine'])
   })
 
+  it('keeps a single store ledger page for readers, writers, and managers', () => {
+    for (const permissions of [
+      ['store:accounting:read'],
+      ['store:accounting:read', 'store:accounting:write'],
+      ['store:accounting:read', 'store:accounting:write', 'store:accounting:post']
+    ]) {
+      const employee = access(permissions)
+      expect(workspacePages(employee)).toEqual(['accounting', 'mine'])
+    }
+    const legacy = access(['store:cash_entry:read'])
+    expect(workspacePages(legacy)).toEqual(['mine'])
+  })
+
   it('shows cost analysis only to active owners and managers', () => {
     for (const role of ['owner', 'manager']) {
       const manager = access(['store:counter_session:read', 'store:order:read'])

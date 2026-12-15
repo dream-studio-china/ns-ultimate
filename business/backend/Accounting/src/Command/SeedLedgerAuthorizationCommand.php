@@ -13,7 +13,7 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[AsCommand(name: 'app:accounting:seed-authorization', description: 'Register general ledger and store cash roles without assigning them')]
+#[AsCommand(name: 'app:accounting:seed-authorization', description: 'Register general ledger and store accounting roles without assigning them')]
 final class SeedLedgerAuthorizationCommand extends Command
 {
     public function __construct(private readonly EntityManagerInterface $em) { parent::__construct(); }
@@ -28,9 +28,9 @@ final class SeedLedgerAuthorizationCommand extends Command
             foreach (LedgerAccess::ROLES as $code => $actions) {
                 $grants[$code] = [Role::SCOPE_GLOBAL, array_map(static fn ($action) => 'accounting:ledger:'.$action, $actions)];
             }
-            $grants['store_cash_reader'] = [Role::SCOPE_STORE, ['store:cash_entry:read']];
-            $grants['store_cash_recorder'] = [Role::SCOPE_STORE, ['store:cash_entry:read', 'store:cash_entry:create']];
             $grants['store_accounting_reader'] = [Role::SCOPE_STORE, ['store:accounting:read']];
+            $grants['store_accounting_writer'] = [Role::SCOPE_STORE, ['store:accounting:read', 'store:accounting:write']];
+            $grants['store_accounting_manager'] = [Role::SCOPE_STORE, ['store:accounting:read', 'store:accounting:write', 'store:accounting:post']];
             foreach ($grants as $code => [$scope, $permissionCodes]) {
                 $role = $roles->findOneBy(['code' => $code]);
                 if ($role !== null && $role->getScopeType() !== $scope) {

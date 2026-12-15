@@ -7,6 +7,7 @@ namespace NsUltimate\Business\Accounting\Tests;
 use App\Core\Utils\UUID;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Schema\Schema;
 use NsUltimate\Business\Accounting\Migrations\Version20261121100000;
 use NsUltimate\Business\Accounting\Migrations\Version20261122100000;
 use NsUltimate\Business\Accounting\Migrations\Version20261122110000;
@@ -17,11 +18,13 @@ use NsUltimate\Business\Accounting\Migrations\Version20261122150000;
 use NsUltimate\Business\Accounting\Migrations\Version20261122160000;
 use NsUltimate\Business\Accounting\Migrations\Version20261123100000;
 use NsUltimate\Business\Accounting\Migrations\Version20261124100000;
+use NsUltimate\Business\Accounting\Migrations\Version20261215100000;
 use NsUltimate\Business\Accounting\Service\LedgerCommands;
 use NsUltimate\Business\Accounting\Service\LedgerError;
 use NsUltimate\Business\Accounting\Repository\LedgerReadRepository;
 use NsUltimate\Business\Accounting\Repository\LedgerWriteRepository;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 
 final class LedgerTest extends TestCase
 {
@@ -34,7 +37,7 @@ final class LedgerTest extends TestCase
         require_once __DIR__.'/AccountingTestManager.php';
         $this->db = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
         $this->db->executeStatement('PRAGMA foreign_keys = ON');
-        AccountingTestManager::migrate($this->db, Version20261121100000::class, Version20261122100000::class, Version20261122110000::class, Version20261122120000::class, Version20261122130000::class, Version20261122140000::class, Version20261122150000::class, Version20261122160000::class, Version20261123100000::class, Version20261124100000::class);
+        AccountingTestManager::migrate($this->db, Version20261121100000::class, Version20261122100000::class, Version20261122110000::class, Version20261122120000::class, Version20261122130000::class, Version20261122140000::class, Version20261122150000::class, Version20261122160000::class, Version20261123100000::class, Version20261124100000::class, Version20261215100000::class);
         $this->commands = new LedgerCommands(new LedgerWriteRepository(AccountingTestManager::create($this->db)));
         $this->queries = new LedgerReadRepository($this->db);
         $this->runCommand('initialize', [
@@ -45,6 +48,30 @@ final class LedgerTest extends TestCase
         $this->account('EQUITY', 'equity', 'credit');
         $this->runCommand('add-period', ['month' => '2026-01']);
         $this->runCommand('add-period', ['month' => '2026-02']);
+    }
+
+    public function testCashRetirementPreviewLeavesLegacySchemaAndDataIntact(): void
+    {
+        $db = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        foreach (['ns_accounting_cash_mapping', 'ns_accounting_cash_category', 'ns_store_cash_entry'] as $table) {
+            $db->executeStatement('CREATE TABLE '.$table.' (id INTEGER PRIMARY KEY)');
+        }
+        $db->executeStatement('INSERT INTO ns_store_cash_entry VALUES (1)');
+        $db->executeStatement('CREATE TABLE ns_accounting_journal (id INTEGER PRIMARY KEY, cash_source_uuid TEXT)');
+        $db->executeStatement('CREATE UNIQUE INDEX uniq_acct_cash_source ON ns_accounting_journal (cash_source_uuid)');
+        $schema = 'SELECT name, sql FROM sqlite_master ORDER BY name';
+        $before = $db->fetchAllAssociative($schema);
+
+        $migration = new Version20261215100000($db, new NullLogger());
+        $migration->up(new Schema());
+        self::assertSame($before, $db->fetchAllAssociative($schema));
+        self::assertSame(1, (int) $db->fetchOne('SELECT COUNT(*) FROM ns_store_cash_entry'));
+
+        foreach ($migration->getSql() as $query) {
+            $db->executeStatement($query->getStatement());
+        }
+        self::assertSame(['ns_accounting_journal'], $db->fetchFirstColumn('SELECT name FROM sqlite_master'));
+        self::assertSame(['id'], array_keys($db->createSchemaManager()->listTableColumns('ns_accounting_journal')));
     }
 
     public function testManualLedgerOpeningPostingClosingAndHistoricalReversal(): void
@@ -81,22 +108,6 @@ final class LedgerTest extends TestCase
         $this->runCommand('reopen-period', ['month' => '2026-01', 'reason' => 'Approved reopen', 'command_id' => UUID::v4()]);
         $this->assertError('account_not_postable', fn () => $this->post($backdated));
         self::assertSame('draft', $this->queries->journal($backdated['id'], false)['state']);
-    }
-
-    public function testCashCategoriesAreUserDefinedAndIndependentFromMappings(): void
-    {
-        self::assertSame(0, $this->queries->cashCategories(1, 1, 20)->total);
-        $category = ['category' => 'staff_meal', 'name' => 'Staff meals', 'direction' => 'expense'];
-        self::assertSame(['id' => 'staff_meal'], $this->runCommand('create-cash-category', $category));
-        $listed = $this->queries->cashCategories(1, 1, 20);
-        self::assertSame('Staff meals', $listed->items[0]['name']);
-        self::assertSame('expense', $listed->items[0]['direction']);
-        $this->runCommand('create-cash-mapping', [
-            'category' => 'staff_meal', 'debit_code' => 'EXPENSE', 'credit_code' => 'CASH',
-        ]);
-        $this->assertError('cash_category_in_use', fn () => $this->runCommand('delete-cash-category', ['category' => 'staff_meal']));
-        $this->runCommand('delete-cash-mapping', ['category' => 'staff_meal']);
-        self::assertSame(['id' => 'staff_meal'], $this->runCommand('delete-cash-category', ['category' => 'staff_meal']));
     }
 
     public function testExactMoneyValidationAndZeroOpening(): void

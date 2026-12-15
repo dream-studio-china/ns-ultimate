@@ -12,7 +12,6 @@ use NsUltimate\Business\Accounting\Controller\LedgerControllerSupport;
 use NsUltimate\Business\Accounting\Controller\LedgerCsv;
 use NsUltimate\Business\Accounting\Entity\AccountingBook;
 use NsUltimate\Business\Accounting\Repository\LedgerReadRepository;
-use NsUltimate\Business\Accounting\Repository\LedgerWriteRepository;
 use NsUltimate\Business\Accounting\Service\LedgerAccess;
 use NsUltimate\Business\Accounting\Service\LedgerAccountService;
 use NsUltimate\Business\Accounting\Service\LedgerCommands;
@@ -20,7 +19,6 @@ use NsUltimate\Business\Accounting\Service\LedgerError;
 use NsUltimate\Business\Accounting\Service\LedgerInput;
 use NsUltimate\Business\Accounting\Service\LedgerPage;
 use NsUltimate\Business\Accounting\Service\LedgerWorkspace;
-use NsUltimate\Business\Accounting\Service\StoreCashRegister;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -41,9 +39,6 @@ final class LedgerController extends RestController
         'lock-period' => 'lock', 'reopen-period' => 'reopen', 'approve-zero-opening' => 'post',
         'create-draft' => 'draft', 'update-draft' => 'draft', 'void-draft' => 'draft',
         'post' => 'post', 'reverse' => 'reverse',
-        'save-cash-mapping' => 'configure', 'create-cash-mapping' => 'configure', 'delete-cash-mapping' => 'configure',
-        'create-cash-category' => 'configure', 'update-cash-category' => 'configure', 'delete-cash-category' => 'configure',
-        'draft-from-cash' => 'draft', 'correct-cash-entry' => 'cash_record', 'void-cash-entry' => 'cash_record',
     ];
     private const ACCOUNT_CODE = '[A-Z0-9][A-Z0-9._-]{0,31}';
     private const MONTH = '[1-9][0-9]{3}-(?:0[1-9]|1[0-2])';
@@ -55,8 +50,6 @@ final class LedgerController extends RestController
         private readonly LedgerWorkspace $workspaceService,
         private readonly LedgerAccountService $accounts,
         private readonly StoreServiceInterface $stores,
-        private readonly StoreCashRegister $cash,
-        private readonly LedgerWriteRepository $writes,
     ) {}
 
     #[Route('/workspace', name: 'workspace', methods: ['GET'])]
@@ -72,9 +65,7 @@ final class LedgerController extends RestController
             }
 
             return $workspace + ['capabilities' => $capabilities, 'store_uuids' => $this->workspaceService->stores($id)]
-                + (array_intersect(['cash_record', 'configure'], $capabilities) !== [] ? ['cash_stores' => $this->workspaceService->cashStores($id)] : [])
-                + (array_intersect(['cash_record', 'configure'], $capabilities) !== [] ? ['cash_categories' => $this->workspaceService->cashCategories($id)] : [])
-                + (in_array('configure', $capabilities, true) ? ['mapped_cash_categories' => $this->workspaceService->mappedCashCategories($id)] : []);
+                + (in_array('configure', $capabilities, true) ? ['stores' => $this->workspaceService->boundStores($id)] : []);
         });
     }
 
@@ -87,168 +78,6 @@ final class LedgerController extends RestController
             $search = LedgerInput::text($params['q'] ?? '', 160, true);
 
             return $this->success((object) ['stores' => $this->workspaceService->availableStores($search)]);
-        });
-    }
-
-    #[Route('/cash-entries', name: 'cash_entries', methods: ['GET'])]
-    public function cashEntries(Request $request): Response
-    {
-        return $this->respond('read', fn (User $user, array $capabilities) => $this->queries->cashEntries(
-            $this->headquartersBookId(), $this->ledgerParameters($request), in_array('cash_record', $capabilities, true),
-        ));
-    }
-
-    #[Route('/cash-mappings', name: 'cash_mappings_list', methods: ['GET'])]
-    public function cashMappings(Request $request): Response
-    {
-        return $this->respond('read', function () use ($request): LedgerPage {
-            $params = $this->ledgerParameters($request);
-            LedgerInput::fields($params, 'page', 'limit');
-            [$page, $limit] = LedgerPage::window($params);
-
-            return $this->queries->cashMappings($this->headquartersBookId(), $page, $limit);
-        });
-    }
-
-    #[Route('/cash-categories', name: 'cash_categories', methods: ['GET'])]
-    public function cashCategories(Request $request): Response
-    {
-        return $this->respond('read', function () use ($request): LedgerPage {
-            $params = $this->ledgerParameters($request);
-            LedgerInput::fields($params, 'page', 'limit');
-            [$page, $limit] = LedgerPage::window($params);
-
-            return $this->queries->cashCategories($this->headquartersBookId(), $page, $limit);
-        });
-    }
-
-    #[Route('/cash-mappings/{category}', name: 'cash_mappings_detail', requirements: ['category' => '[a-z][a-z0-9_]{0,23}'], methods: ['GET'])]
-    public function cashMapping(string $category): Response
-    {
-        return $this->respond('read', function () use ($category): array {
-            return $this->queries->cashMapping($this->headquartersBookId(), $category);
-        });
-    }
-
-    #[Route('/cash-mappings', name: 'cash_mappings_create', methods: ['POST'])]
-    public function createCashMapping(Request $request): Response
-    {
-        return $this->respond('configure', function (User $user) use ($request): Response {
-            $data = $this->ledgerPayload($request);
-            $result = $this->commands->execute($user->getUuid(), 'create-cash-mapping', $data, $this->headquartersBookId());
-
-            return $this->success((object) $this->queries->cashMapping($this->headquartersBookId(), $result['id']), status: 201);
-        });
-    }
-
-    #[Route('/cash-mappings/{category}', name: 'cash_mappings_update', requirements: ['category' => '[a-z][a-z0-9_]{0,23}'], methods: ['PUT'])]
-    public function updateCashMapping(string $category, Request $request): Response
-    {
-        return $this->respond('configure', function (User $user) use ($category, $request): array {
-            $data = $this->ledgerPayload($request);
-            if (array_key_exists('category', $data) && $data['category'] !== $category) {
-                throw new LedgerError('invalid_option');
-            }
-            $this->commands->execute($user->getUuid(), 'save-cash-mapping', ['category' => $category] + $data, $this->headquartersBookId());
-
-            return $this->queries->cashMapping($this->headquartersBookId(), $category);
-        });
-    }
-
-    #[Route('/cash-mappings/{category}', name: 'cash_mappings_delete', requirements: ['category' => '[a-z][a-z0-9_]{0,23}'], methods: ['DELETE'])]
-    public function deleteCashMapping(string $category, Request $request): Response
-    {
-        return $this->respond('configure', function (User $user) use ($category): array {
-            $this->commands->execute($user->getUuid(), 'delete-cash-mapping', ['category' => $category], $this->headquartersBookId());
-
-            return ['id' => $category];
-        });
-    }
-
-    #[Route('/cash-categories/{category}', name: 'cash_category', requirements: ['category' => '[a-z][a-z0-9_]{0,23}'], methods: ['GET'])]
-    public function cashCategory(string $category, Request $request): Response
-    {
-        return $this->respond('read', function () use ($category, $request): array {
-            LedgerInput::fields($this->ledgerParameters($request));
-            foreach ($this->workspaceService->cashCategories($this->headquartersBookId()) as $row) {
-                if ($row['id'] === $category) return $row;
-            }
-            throw new LedgerError('cash_category_not_found', 404);
-        });
-    }
-
-    #[Route('/cash-categories', name: 'cash_category_create', methods: ['POST'])]
-    public function createCashCategory(Request $request): Response
-    {
-        return $this->respond('configure', function (User $user) use ($request): Response {
-            $data = $this->ledgerPayload($request);
-            $data['category'] = 'c_'.bin2hex(random_bytes(11));
-            $result = $this->commands->execute($user->getUuid(), 'create-cash-category', $data, $this->headquartersBookId());
-            return $this->success((object) $this->cashCategoryRecord($result['id']), status: 201);
-        });
-    }
-
-    #[Route('/cash-categories/{category}', name: 'cash_category_update', requirements: ['category' => '[a-z][a-z0-9_]{0,23}'], methods: ['PUT'])]
-    public function updateCashCategory(string $category, Request $request): Response
-    {
-        return $this->respond('configure', function (User $user) use ($category, $request): array {
-            $data = $this->ledgerPayload($request);
-            if (isset($data['category']) && $data['category'] !== $category) throw new LedgerError('invalid_option');
-            $this->commands->execute($user->getUuid(), 'update-cash-category', ['category' => $category] + $data, $this->headquartersBookId());
-            return $this->cashCategoryRecord($category);
-        });
-    }
-
-    #[Route('/cash-categories/{category}', name: 'cash_category_delete', requirements: ['category' => '[a-z][a-z0-9_]{0,23}'], methods: ['DELETE'])]
-    public function deleteCashCategory(string $category): Response
-    {
-        return $this->respond('configure', function (User $user) use ($category): array {
-            return $this->commands->execute($user->getUuid(), 'delete-cash-category', ['category' => $category], $this->headquartersBookId());
-        });
-    }
-
-    /** @return array{id: string, name: string, direction: string} */
-    private function cashCategoryRecord(string $category): array
-    {
-        foreach ($this->workspaceService->cashCategories($this->headquartersBookId()) as $row) {
-            if ($row['id'] === $category) return $row;
-        }
-        throw new LedgerError('cash_category_not_found', 404);
-    }
-
-    #[Route('/cash-entries', name: 'cash_entries_create', methods: ['POST'])]
-    public function recordCashEntry(Request $request): Response
-    {
-        return $this->respond('cash_record', function (User $user) use ($request): Response {
-            $data = $this->ledgerPayload($request);
-            LedgerInput::fields($data, 'store_uuid', 'command_id', 'date', 'direction', 'category', 'amount', 'note', 'metadata');
-            $uuid = LedgerInput::uuid($data['store_uuid'] ?? null);
-            if (array_key_exists('metadata', $data)) {
-                if (!$data['metadata'] instanceof \stdClass) {
-                    throw new LedgerError('invalid_metadata');
-                }
-                $data['metadata'] = get_object_vars($data['metadata']);
-                if (($data['metadata']['extra'] ?? null) instanceof \stdClass) {
-                    $data['metadata']['extra'] = get_object_vars($data['metadata']['extra']);
-                }
-            }
-            $data['commandUuid'] = LedgerInput::uuid($data['command_id'] ?? null);
-            unset($data['command_id'], $data['store_uuid']);
-            $bookId = $this->headquartersBookId();
-            $entry = $this->writes->transactional(function () use ($user, $data, $uuid, $bookId): array {
-                $this->writes->lockBook($bookId);
-                if ($this->writes->storeBinding($uuid)?->getBook()->getId() !== $bookId) {
-                    throw new LedgerError('store_not_in_book', 409);
-                }
-                $store = $this->stores->get(['uuid' => $uuid], false);
-                if (!$store instanceof Store) {
-                    throw new LedgerError('store_not_found', 404);
-                }
-
-                return $this->cash->record($store, $user->getUuid(), $data);
-            });
-
-            return $this->success((object) ['id' => $entry['uuid']], status: 201);
         });
     }
 
