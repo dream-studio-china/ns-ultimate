@@ -36,6 +36,12 @@ const api = vi.hoisted(() => {
     'GET /api/v1/finance/accounting/available-stores': params => ({ code: 0, data: { stores: params.q === 'north' ? [store] : [] } }),
     'POST /api/v1/finance/accounting/commands/bind-store': () => ({ code: 0, data: { store_uuid: store.uuid } }),
     'POST /api/v1/finance/accounting/commands/unbind-store': () => ({ code: 0, data: { id: store.uuid } }),
+    'GET /api/v1/finance/accounting/accounting-periods': () => ({
+      code: 0, paginator: paginator(1),
+      data: [{ id: '2026-01', month: '2026-01', state: 'locked' }]
+    }),
+    'POST /api/v1/finance/accounting/commands/lock-period': () => ({ code: 0, data: { id: '2026-02' } }),
+    'POST /api/v1/finance/accounting/commands/reopen-period': () => ({ code: 0, data: { id: '2026-01' } }),
     'GET /api/v1/finance/accounting/journals': () => ({
       code: 0, paginator: paginator(1),
       data: [{ id: journalId, accounting_date: '2026-01-02', summary: 'Stored draft', origin: 'manual', state: 'draft', revision: 3, number: null, reversal_of: null }]
@@ -105,6 +111,7 @@ const dialog = (path, name, open) => ({
 })
 const routes = [
   page('/finance/accounting/ledger', 'AccountingBookList', 'AccountingBook', 'list'),
+  page('/finance/accounting/periods', 'AccountingPeriodList', 'AccountingPeriod', 'list'),
   page('/finance/accounting/journals', 'JournalEntryList', 'JournalEntry', 'list'),
   dialog('/finance/accounting/journals/new/:origin(opening)?', 'JournalEntryCreate', 'create'),
   dialog('/finance/accounting/journals/:id([0-9a-fA-F-]{36})/edit', 'JournalEntryUpdate', 'update'),
@@ -164,6 +171,33 @@ describe('Accounting resources render from collection configs', () => {
     bodyButton('Confirm').click()
     await settle()
     expect(calls('POST', '/api/v1/finance/accounting/commands/unbind-store')[0].body).toMatchObject({ id: api.store.uuid, reason: 'Wrong book' })
+    wrapper.unmount()
+  })
+
+  it('locks a chosen month and unlocks a locked month without creating periods', async() => {
+    const { wrapper } = await open('/finance/accounting/periods')
+    expect(wrapper.text()).toContain('2026-01')
+    expect(wrapper.findAll('button').some(node => node.text().trim().startsWith('New AccountingPeriodList'))).toBe(false)
+
+    await button(wrapper, 'Lock month').trigger('click')
+    await settle()
+    Object.assign(formAdmin(wrapper).vm.form, { month: '2026-02', reason: 'Close February' })
+    await settle()
+    bodyButton('Confirm').click()
+    await settle()
+    const [lock] = calls('POST', '/api/v1/finance/accounting/commands/lock-period')
+    expect(lock.body).toMatchObject({ month: '2026-02', reason: 'Close February' })
+    expect(lock.body.command_id).toMatch(/^[0-9a-f-]{36}$/)
+
+    rowButton('Unlock month').click()
+    await settle()
+    formAdmin(wrapper).vm.form.reason = 'Correction'
+    await settle()
+    bodyButton('Confirm').click()
+    await settle()
+    const [reopen] = calls('POST', '/api/v1/finance/accounting/commands/reopen-period')
+    expect(reopen.body).toMatchObject({ month: '2026-01', reason: 'Correction' })
+    expect(reopen.body.command_id).toMatch(/^[0-9a-f-]{36}$/)
     wrapper.unmount()
   })
 

@@ -129,8 +129,6 @@ $run('initialize', ['entity' => 'Synthetic book', 'currency' => 'CNY', 'scale' =
 foreach (['CASH' => 'asset', 'EQUITY' => 'equity'] as $code => $class) {
     $run('save-account', ['code' => $code, 'name' => $code, 'classification' => $class, 'normal_side' => 'debit', 'active' => true, 'postable' => true]);
 }
-$run('add-period', ['month' => '2026-01']);
-$run('add-period', ['month' => '2026-02']);
 $run('approve-zero-opening', ['reason' => 'Synthetic opening', 'command_id' => UUID::v4()]);
 $draft = fn () => $run('create-draft', [
     'origin' => 'manual', 'accounting_date' => '2026-01-05', 'summary' => 'Synthetic', 'command_id' => UUID::v4(),

@@ -193,6 +193,30 @@ test('journal resource declares fields, filters, and explicit ledger commands in
   assert.equal(journal.adapters.finance.commandId, true)
 })
 
+test('period locks choose a month to lock and expose no creation action', () => {
+  const { AccountingPeriod: period } = loadConfigs()
+  assert.ok(period.list.disabled_actions.includes('new'))
+  assert.deepEqual(plain(period.list.actions.map(action => [action.position, action.name, action.component.spec.action])), [
+    ['top', 'accounting-period-lock', 'lock-period'],
+    ['list', 'accounting-period-reopen', 'reopen-period']
+  ])
+  const lock = period.list.actions[0].component.spec
+  assert.equal(lock.label, 'Lock month')
+  assert.equal(lock.capability, 'lock')
+  assert.deepEqual(plain(lock.fields.map(property)), ['month', 'reason'])
+  assert.equal(lock.fields[0].component.kind, 'iso-date')
+  assert.equal(lock.fields[0].type_options.picker, 'month')
+  assert.equal(lock.initial({ month: '2026-01' }).month, '2026-01')
+  assert.deepEqual(plain(lock.initial(null)), {})
+  assert.equal(lock.when(undefined), true)
+  assert.equal(lock.when({ month: '2026-01', state: 'open' }), true)
+  assert.equal(lock.when({ month: '2026-01', state: 'locked' }), false)
+  assert.deepEqual(plain(period.list.actions[1].component.spec.input({ month: '2026-01' })), { month: '2026-01' })
+  assert.equal(period.list.actions[1].component.spec.when({ state: 'open' }), false)
+  assert.equal(period.list.actions[1].component.spec.when({ state: 'locked' }), true)
+  assert.equal(period.list.actions[1].component.spec.label, 'Unlock month')
+})
+
 test('shared book binding is a configure-only collection action', () => {
   const { AccountingBook: book } = loadConfigs()
   const binding = book.list.actions.find(action => action.name === 'accounting-bind-store').component.spec
