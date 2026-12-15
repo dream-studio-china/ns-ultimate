@@ -18,7 +18,7 @@ final class Version20261215100000 extends AbstractMigration
         $manager = $this->connection->createSchemaManager();
         foreach (['ns_accounting_cash_mapping', 'ns_accounting_cash_category', 'ns_store_cash_entry'] as $table) {
             if ($manager->tablesExist([$table])) {
-                $this->connection->executeStatement('DROP TABLE '.$table);
+                $this->addSql('DROP TABLE '.$table);
             }
         }
         if (!$manager->tablesExist(['ns_accounting_journal'])) {
@@ -29,11 +29,11 @@ final class Version20261215100000 extends AbstractMigration
             $sql = $this->connection->getDatabasePlatform() instanceof SQLitePlatform
                 ? 'DROP INDEX uniq_acct_cash_source'
                 : 'DROP INDEX uniq_acct_cash_source ON ns_accounting_journal';
-            $this->connection->executeStatement($sql);
+            $this->addSql($sql);
         }
         $columns = $manager->listTableColumns('ns_accounting_journal');
         if (isset($columns['cash_source_uuid'])) {
-            $this->connection->executeStatement('ALTER TABLE ns_accounting_journal DROP COLUMN cash_source_uuid');
+            $this->addSql('ALTER TABLE ns_accounting_journal DROP COLUMN cash_source_uuid');
         }
     }
 
