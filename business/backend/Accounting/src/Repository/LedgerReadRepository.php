@@ -43,7 +43,21 @@ final class LedgerReadRepository
                 $journal['attachments'] = json_decode((string) ($journal['attachments'] ?? '[]'), true, flags: JSON_THROW_ON_ERROR);
                 $journal['metadata'] = json_decode((string) ($journal['metadata'] ?? '{}'), flags: JSON_THROW_ON_ERROR);
             } else {
-                unset($journal['evidence'], $journal['attachments'], $journal['metadata']);
+                unset($journal['evidence'], $journal['attachments']);
+                if ($storeUuid === null) {
+                    unset($journal['metadata']);
+                } else {
+                    try {
+                        $metadata = LedgerInput::storeMetadata(json_decode((string) ($journal['metadata'] ?? '{}'), flags: JSON_THROW_ON_ERROR));
+                        if ((array) $metadata === []) {
+                            unset($journal['metadata']);
+                        } else {
+                            $journal['metadata'] = $metadata;
+                        }
+                    } catch (LedgerError|\JsonException) {
+                        unset($journal['metadata']);
+                    }
+                }
             }
             $journal['lines'] = [];
             foreach ($rows as $row) {

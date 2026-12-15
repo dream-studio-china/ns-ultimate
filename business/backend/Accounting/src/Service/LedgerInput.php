@@ -39,6 +39,24 @@ final class LedgerInput
         return self::sortMetadataObject($value);
     }
 
+    /**
+     * Validate the store-owned metadata envelope: an optional empty object or
+     * {schema: positive integer, data: object}. All business fields live inside data.
+     */
+    public static function storeMetadata(mixed $value): \stdClass
+    {
+        $metadata = self::metadata($value);
+        $fields = (array) $metadata;
+        if ($fields === []) {
+            return $metadata;
+        }
+        if (array_keys($fields) !== ['data', 'schema'] || !is_int($fields['schema']) || $fields['schema'] < 1 || !$fields['data'] instanceof \stdClass) {
+            throw new LedgerError('invalid_journal_metadata');
+        }
+
+        return $metadata;
+    }
+
     private static function sortMetadataObject(\stdClass $value): \stdClass
     {
         $fields = (array) $value;

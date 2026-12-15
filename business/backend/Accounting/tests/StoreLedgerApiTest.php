@@ -175,28 +175,54 @@ final class StoreLedgerApiTest extends KernelTestCase
         self::assertSame($c->getUuid(), $this->data($this->call($sharedStore.'/journals/'.$reversed['id'], $sharedToken))['store_uuid']);
         self::assertSame(404, $this->call($own.'/journals/'.$reversed['id'], $managerToken)->getStatusCode());
 
-        $quickDraft = ['accounting_date' => '2026-01-08', 'summary' => 'Store freight',
+        $quickBase = ['accounting_date' => '2026-01-08', 'summary' => 'Store freight',
             'lines' => [['account_code' => 'EQUITY', 'side' => 'debit', 'amount' => '12000'], ['account_code' => 'CASH', 'side' => 'credit', 'amount' => '12000']]];
+        $storeMetadata = ['schema' => 1, 'data' => [
+            'template' => 'store_expense',
+            'category' => ['code' => 'EQUITY', 'name' => 'Equity', 'classification' => 'expense'],
+            'purchase' => ['item' => 'Coffee beans', 'quantity' => '2.5', 'unit' => 'kg', 'baseUnit' => 'g', 'baseQuantity' => '2500', 'unitPrice' => '0.048'],
+            'reference' => 'INV-1',
+        ]];
+        $quickDraft = $quickBase + ['metadata' => $storeMetadata];
         self::assertSame(403, $this->call($sharedStore.'/journals', $sharedToken, $quickDraft)->getStatusCode());
         self::assertSame(403, $this->call('/store/'.$a->getUuid().'/accounting/journals', $writerToken, $quickDraft)->getStatusCode());
         self::assertSame(400, $this->call($sharedStore.'/journals', $writerToken, $quickDraft + ['store_uuid' => $a->getUuid()])->getStatusCode());
+        foreach ([
+            ['metadata' => []],
+            ['metadata' => ['ref' => 'missing-envelope']],
+            ['metadata' => ['schema' => '1', 'data' => []]],
+            ['metadata' => ['schema' => 1, 'data' => ['blob' => str_repeat('a', 8200)]]],
+        ] as $invalid) {
+            self::assertSame(400, $this->call($sharedStore.'/journals', $writerToken, $quickBase + $invalid)->getStatusCode());
+        }
         $created = $this->data($this->call($sharedStore.'/journals', $writerToken, $quickDraft + ['command_id' => UUID::v4()]));
         self::assertSame('draft', $created['state']);
         self::assertSame($c->getUuid(), $created['store_uuid']);
         self::assertSame('2026-01-08', $created['accounting_date']);
         self::assertSame(['12000', '12000'], array_column($created['lines'], 'amount'));
+        self::assertSame(1, $created['metadata']['schema']);
+        self::assertSame('INV-1', $created['metadata']['data']['reference']);
+        self::assertSame('0.048', $created['metadata']['data']['purchase']['unitPrice']);
         self::assertArrayNotHasKey('cash_source_uuid', $created);
+        $storeDetail = $this->data($this->call($sharedStore.'/journals/'.$created['id'], $sharedToken));
+        self::assertSame('INV-1', $storeDetail['metadata']['data']['reference']);
+        self::assertArrayNotHasKey('evidence', $storeDetail);
+        self::assertArrayNotHasKey('attachments', $storeDetail);
         $sameCommand = ['command_id' => UUID::v4()];
         $retried = $this->data($this->call($sharedStore.'/journals', $writerToken, $quickDraft + $sameCommand));
         $replay = $this->data($this->call($sharedStore.'/journals', $writerToken, $quickDraft + $sameCommand));
         self::assertSame($retried['id'], $replay['id']);
         self::assertSame(409, $this->call($sharedStore.'/journals', $writerToken, ['summary' => 'Changed'] + $quickDraft + $sameCommand)->getStatusCode());
+        $changedMetadata = $storeMetadata;
+        $changedMetadata['data']['reference'] = 'INV-2';
+        self::assertSame(409, $this->call($sharedStore.'/journals', $writerToken, $quickBase + ['metadata' => $changedMetadata] + $sameCommand)->getStatusCode());
         self::assertSame(403, $this->call($sharedStore.'/journals/'.$retried['id'].'/post', $writerToken, ['revision' => $retried['revision'], 'command_id' => UUID::v4()])->getStatusCode());
         self::assertSame(404, $this->call($sharedStore.'/journals/'.$hqJournal['id'].'/post', $storeManagerToken, ['revision' => $hqJournal['revision'], 'command_id' => UUID::v4()])->getStatusCode());
         $postInput = ['revision' => $retried['revision'], 'command_id' => UUID::v4()];
         $posted = $this->data($this->call($sharedStore.'/journals/'.$retried['id'].'/post', $storeManagerToken, $postInput));
         self::assertSame('posted', $posted['state']);
         self::assertNotNull($posted['number']);
+        self::assertSame('INV-1', $posted['metadata']['data']['reference']);
         self::assertSame($posted['id'], $this->data($this->call($sharedStore.'/journals/'.$retried['id'].'/post', $storeManagerToken, $postInput))['id']);
         self::assertSame(409, $this->call($sharedStore.'/journals/'.$retried['id'].'/void', $storeManagerToken, [
             'revision' => $posted['revision'], 'reason' => 'Cannot void posted', 'command_id' => UUID::v4(),

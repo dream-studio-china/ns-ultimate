@@ -34,6 +34,11 @@ export const journalSchema = z.object({
   revision: z.number().int().positive(),
 })
 
+export const storeMetadataSchema = z.object({
+  schema: z.number().int().positive(),
+  data: z.record(z.string(), z.unknown()),
+})
+
 export const journalDetailSchema = journalSchema.extend({
   lines: z.array(z.object({
     position: z.number(),
@@ -41,12 +46,29 @@ export const journalDetailSchema = journalSchema.extend({
     side: z.enum(['debit', 'credit']),
     amount: minor,
   })),
+  metadata: storeMetadataSchema.optional(),
 })
 
 export type StoreLedgerAccount = z.infer<typeof accountSchema>
 export type StoreLedgerWorkspace = z.infer<typeof workspaceSchema>
 export type StoreLedgerJournal = z.infer<typeof journalSchema>
 export type StoreLedgerJournalDetail = z.infer<typeof journalDetailSchema>
+export type StoreJournalMetadata = z.infer<typeof storeMetadataSchema>
+
+export const purchaseUnits = ['g', 'kg', 'ml', 'l', 'piece'] as const
+export type PurchaseUnit = typeof purchaseUnits[number]
+export type StorePurchaseSnapshot = {
+  item: string
+  quantity: string
+  unit: PurchaseUnit
+  baseUnit: 'g' | 'ml' | 'piece'
+  baseQuantity: string
+  unitPrice: string
+}
+
+const purchaseUnitFactors: Record<PurchaseUnit, readonly ['g' | 'ml' | 'piece', bigint]> = {
+  g: ['g', 1n], kg: ['g', 1000n], ml: ['ml', 1n], l: ['ml', 1000n], piece: ['piece', 1n],
+}
 
 const base = (api: StoreApi) => `${api.base}/accounting`
 
@@ -62,7 +84,13 @@ export function readStoreJournal(api: StoreApi, id: string) {
   return api.client.data(`${base(api)}/journals/${z.string().uuid().parse(id)}`, journalDetailSchema)
 }
 
-export function createStoreJournal(api: StoreApi, input: { accounting_date: string; summary: string; lines: { account_code: string; side: 'debit' | 'credit'; amount: string }[]; command_id: string }) {
+export function createStoreJournal(api: StoreApi, input: {
+  accounting_date: string
+  summary: string
+  lines: { account_code: string; side: 'debit' | 'credit'; amount: string }[]
+  metadata?: StoreJournalMetadata
+  command_id: string
+}) {
   return api.client.data(`${base(api)}/journals`, journalDetailSchema, 'POST', input)
 }
 
@@ -99,4 +127,67 @@ export function money(amount: string, scale: number) {
   const sign = amount.startsWith('-') ? '-' : ''
   const raw = amount.replace(/^-/, '').padStart(scale + 1, '0')
   return `${sign}${scale ? `${raw.slice(0, -scale)}.${raw.slice(-scale)}` : raw}`
+}
+
+function formatScaled(value: bigint, decimals: number): string {
+  if (decimals === 0) return value.toString()
+  const raw = value.toString().padStart(decimals + 1, '0')
+  return `${raw.slice(0, -decimals)}.${raw.slice(-decimals)}`
+}
+
+function stripDecimal(value: string): string {
+  return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value
+}
+
+/**
+ * Build the frontend-owned purchase snapshot from a journal amount and the
+ * optional purchase quantity. Unit prices are display metadata, not an
+ * authoritative accounting amount.
+ */
+export function purchaseSnapshot(amountMinor: string, scale: number, item: string, quantity: string, unit: PurchaseUnit): StorePurchaseSnapshot | null {
+  const name = item.trim()
+  if (!name || name.length > 160 || !Number.isInteger(scale) || scale < 0 || scale > 6 || !/^\d+$/.test(amountMinor)) return null
+  const amount = BigInt(amountMinor)
+  if (amount <= 0n) return null
+  const match = /^(0|[1-9]\d{0,8})(?:\.(\d{1,3}))?$/.exec(quantity.trim())
+  if (!match) return null
+  const whole = match[1]!
+  const fraction = match[2] ?? ''
+  if (unit === 'piece' && fraction) return null
+  const quantityDigits = BigInt(`${whole}${fraction}`)
+  if (quantityDigits === 0n) return null
+  const quantityDecimals = fraction.length
+  const [baseUnit, factor] = purchaseUnitFactors[unit]
+  const baseQuantity = stripDecimal(formatScaled(quantityDigits * factor, quantityDecimals))
+  const numerator = amount * (10n ** BigInt(quantityDecimals)) * 100_000_000n
+  const denominator = (10n ** BigInt(scale)) * quantityDigits * factor
+  const rounded = (numerator * 2n + denominator) / (denominator * 2n)
+  const unitPrice = stripDecimal(formatScaled(rounded, 8))
+  return {
+    item: name,
+    quantity: stripDecimal(formatScaled(quantityDigits, quantityDecimals)),
+    unit,
+    baseUnit,
+    baseQuantity,
+    unitPrice,
+  }
+}
+
+export function buildStoreJournalMetadata(input: {
+  direction: 'income' | 'expense'
+  category: Pick<StoreLedgerAccount, 'code' | 'name' | 'classification'>
+  reference?: string
+  purchase?: StorePurchaseSnapshot
+}): StoreJournalMetadata {
+  const data: Record<string, unknown> = {
+    template: input.direction === 'income' ? 'store_income' : 'store_expense',
+    category: {
+      code: input.category.code,
+      name: input.category.name,
+      classification: input.category.classification,
+    },
+  }
+  if (input.reference?.trim()) data.reference = input.reference.trim()
+  if (input.purchase) data.purchase = input.purchase
+  return { schema: 1, data }
 }

@@ -6,9 +6,10 @@ import { useI18n, type MessageKey } from '../../shared/i18n'
 import { ApiError } from '../adapters/api-client'
 import { can, type StoreAccess, type StoreApi } from '../adapters/live'
 import {
-  minor, newCommandId, minorFromDecimal, money, postStoreJournal, readLedgerWorkspace, readStoreJournal,
-  readStoreJournals, voidStoreJournal, createStoreJournal,
-  type StoreLedgerAccount, type StoreLedgerJournalDetail, type StoreLedgerWorkspace,
+  buildStoreJournalMetadata, minor, newCommandId, minorFromDecimal, money, postStoreJournal, purchaseSnapshot,
+  purchaseUnits, readLedgerWorkspace, readStoreJournal, readStoreJournals, voidStoreJournal, createStoreJournal,
+  type PurchaseUnit, type StoreJournalMetadata, type StoreLedgerAccount, type StoreLedgerJournalDetail, type StoreLedgerWorkspace,
+  type StorePurchaseSnapshot,
 } from '../adapters/store-ledger'
 import { errorKey, ListFeedback, Notice, PageControls, PageHeading, usePage } from './ui'
 
@@ -21,6 +22,8 @@ type DateRange = { from: string; to: string }
 const states = { draft: 'accountingDraft', posted: 'accountingPosted', voided: 'accountingVoided' } as const
 
 const postable = (account: StoreLedgerAccount) => Boolean(Number(account.active)) && Boolean(Number(account.postable))
+const asRecord = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+const asText = (value: unknown) => typeof value === 'string' ? value : ''
 
 export function LiveAccounting({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t } = useI18n()
@@ -88,12 +91,23 @@ function QuickEntry({ api, access, workspace, saved }: { api: StoreApi; access: 
   const [date, setDate] = useState(today)
   const [amount, setAmount] = useState('')
   const [summary, setSummary] = useState('')
+  const [reference, setReference] = useState('')
+  const [item, setItem] = useState('')
+  const [quantity, setQuantity] = useState('')
+  const [unit, setUnit] = useState<PurchaseUnit>('g')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<MessageKey | null>(null)
-  const [pending, setPending] = useState<{ phase: 'create' | 'post'; postAfter: boolean; date: string; summary: string; lines: { account_code: string; side: 'debit' | 'credit'; amount: string }[]; createCommand: string; postCommand: string; draft?: StoreLedgerJournalDetail } | null>(null)
+  const [pending, setPending] = useState<{ phase: 'create' | 'post'; postAfter: boolean; date: string; summary: string; lines: { account_code: string; side: 'debit' | 'credit'; amount: string }[]; metadata: StoreJournalMetadata; createCommand: string; postCommand: string; draft?: StoreLedgerJournalDetail } | null>(null)
   const mutex = useRef(false)
   const categories = categoryAccounts(direction)
   const needAccounts = categories.length === 0 || paymentAccounts.length === 0
+  const clearEntry = () => {
+    setAmount(''); setSummary(''); setReference(''); setItem(''); setQuantity(''); setUnit('g')
+  }
+  const amountMinor = minorFromDecimal(amount, book.scale)
+  const purchasePreview = direction === 'expense' && amountMinor && (item.trim() || quantity.trim())
+    ? purchaseSnapshot(amountMinor, book.scale, item, quantity, unit)
+    : null
 
   useEffect(() => {
     if (!categories.some(account => account.code === category)) setCategory(categories[0]?.code ?? '')
@@ -108,10 +122,10 @@ function QuickEntry({ api, access, workspace, saved }: { api: StoreApi; access: 
       let draft = intent.draft
       if (intent.phase === 'create') {
         draft = await createStoreJournal(api, {
-          accounting_date: intent.date, summary: intent.summary, lines: intent.lines, command_id: intent.createCommand,
+          accounting_date: intent.date, summary: intent.summary, lines: intent.lines, metadata: intent.metadata, command_id: intent.createCommand,
         })
         if (!intent.postAfter) {
-          setPending(null); setAmount(''); setSummary(''); saved(draft.id); return
+          setPending(null); clearEntry(); saved(draft.id); return
         }
         const next = { ...intent, phase: 'post' as const, draft }
         setPending(next)
@@ -119,7 +133,7 @@ function QuickEntry({ api, access, workspace, saved }: { api: StoreApi; access: 
       }
       if (!draft) throw new ApiError('invalid')
       await postStoreJournal(api, draft.id, { revision: draft.revision, command_id: intent.postCommand })
-      setPending(null); setAmount(''); setSummary(''); saved(draft.id)
+      setPending(null); clearEntry(); saved(draft.id)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) {
         setPending(null)
@@ -133,14 +147,22 @@ function QuickEntry({ api, access, workspace, saved }: { api: StoreApi; access: 
 
   function submit(postAfter: boolean) {
     if (mutex.current || pending) return
-    const minor = minorFromDecimal(amount, book.scale)
-    if (!minor || !date || !summary.trim() || !categories.some(account => account.code === category) || !paymentAccounts.some(account => account.code === payment)) {
+    const amountMinor = minorFromDecimal(amount, book.scale)
+    const categoryAccount = categories.find(account => account.code === category)
+    if (!amountMinor || !date || !summary.trim() || !categoryAccount || !paymentAccounts.some(account => account.code === payment)) {
       setError('accountingInvalidEntry'); return
     }
+    let purchase: StorePurchaseSnapshot | undefined
+    if (direction === 'expense' && (item.trim() || quantity.trim())) {
+      const snapshot = purchaseSnapshot(amountMinor, book.scale, item, quantity, unit)
+      if (!snapshot) { setError('accountingInvalidPurchase'); return }
+      purchase = snapshot
+    }
+    const metadata = buildStoreJournalMetadata({ direction, category: categoryAccount, reference, purchase })
     const lines = direction === 'income'
-      ? [{ account_code: payment, side: 'debit' as const, amount: minor }, { account_code: category, side: 'credit' as const, amount: minor }]
-      : [{ account_code: category, side: 'debit' as const, amount: minor }, { account_code: payment, side: 'credit' as const, amount: minor }]
-    const intent = { phase: 'create' as const, postAfter, date, summary: summary.trim(), lines, createCommand: newCommandId(), postCommand: newCommandId() }
+      ? [{ account_code: payment, side: 'debit' as const, amount: amountMinor }, { account_code: category, side: 'credit' as const, amount: amountMinor }]
+      : [{ account_code: category, side: 'debit' as const, amount: amountMinor }, { account_code: payment, side: 'credit' as const, amount: amountMinor }]
+    const intent = { phase: 'create' as const, postAfter, date, summary: summary.trim(), lines, metadata, createCommand: newCommandId(), postCommand: newCommandId() }
     setPending(intent)
     void send(intent)
   }
@@ -163,6 +185,16 @@ function QuickEntry({ api, access, workspace, saved }: { api: StoreApi; access: 
         <label className="field">{t('cashDate')}<input required type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
         <label className="field">{t('cashAmount')} · {book.currency}<input required inputMode="decimal" value={amount} maxLength={22} onChange={event => setAmount(event.target.value)} /></label>
         <label className="field">{t('accountingSummary')}<input required value={summary} maxLength={240} onChange={event => setSummary(event.target.value)} /></label>
+        <label className="field">{t('accountingReference')}<input value={reference} maxLength={120} onChange={event => setReference(event.target.value)} /></label>
+        {direction === 'expense' && <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend>{t('accountingPurchaseDetails')}</legend>
+          <label className="field">{t('accountingPurchaseItem')}<input value={item} maxLength={160} onChange={event => setItem(event.target.value)} /></label>
+          <label className="field">{t('accountingPurchaseQuantity')}<input inputMode="decimal" value={quantity} maxLength={13} onChange={event => setQuantity(event.target.value.trim())} /></label>
+          <label className="field">{t('accountingPurchaseUnit')}<select value={unit} onChange={event => setUnit(event.target.value as PurchaseUnit)}>
+            {purchaseUnits.map(value => <option key={value} value={value}>{value === 'piece' ? t('accountingPiece') : value}</option>)}
+          </select></label>
+          {purchasePreview && <p>{t('accountingPurchasePrice')} · {purchasePreview.unitPrice} {book.currency}/{purchasePreview.baseUnit === 'piece' ? t('accountingPiece') : purchasePreview.baseUnit}</p>}
+        </fieldset>}
         <Button type="submit" color="primary" block loading={busy && !pending?.postAfter}>{t('accountingSaveDraft')}</Button>
         {can(access, 'accounting', 'post') && <Button type="button" block disabled={busy || !!pending} onClick={() => submit(true)}>{t('accountingSavePost')}</Button>}
       </fieldset>
@@ -184,6 +216,10 @@ function JournalDetail({ api, access, workspace, detail, onUpdated, onClose }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<MessageKey | null>(null)
   const accountName = (code: string) => workspace.accounts.find(account => account.code === code)?.name ?? ''
+  const unitLabel = (value: string) => value === 'piece' ? t('accountingPiece') : value
+  const metadata = detail.metadata?.data
+  const reference = asText(metadata?.reference)
+  const purchase = asRecord(metadata?.purchase)
   async function run(action: () => Promise<unknown>) {
     if (busy) return
     setBusy(true); setError(null)
@@ -203,6 +239,13 @@ function JournalDetail({ api, access, workspace, detail, onUpdated, onClose }: {
     <p>{detail.accounting_date} · {t(states[detail.state])}{detail.number ? ` · ${detail.number}` : ''}</p>
     <button type="button" onClick={onClose}>{t('close')}</button>
     <ul>{detail.lines.map(line => <li key={line.position}>{line.account_code} · {accountName(line.account_code)} · {t(line.side === 'debit' ? 'accountingDebit' : 'accountingCredit')} · {money(line.amount, workspace.book.scale)} {workspace.book.currency}</li>)}</ul>
+    {reference && <p>{t('accountingReference')}: {reference}</p>}
+    {purchase && <div>
+      <p>{t('accountingPurchaseDetails')}</p>
+      <p>{t('accountingPurchaseItem')}: {asText(purchase.item)}</p>
+      {asText(purchase.quantity) && <p>{t('accountingPurchaseQuantity')}: {asText(purchase.quantity)} {unitLabel(asText(purchase.unit))}</p>}
+      {asText(purchase.unitPrice) && <p>{t('accountingPurchasePrice')}: {asText(purchase.unitPrice)} {workspace.book.currency}/{unitLabel(asText(purchase.baseUnit))}</p>}
+    </div>}
     {error && <p role="alert">{t(error)}</p>}
     {detail.state === 'draft' && can(access, 'accounting', 'post') && <Button block color="primary" loading={busy} onClick={post}>{t('accountingPost')}</Button>}
     {detail.state === 'draft' && can(access, 'accounting', 'write') && <div>
