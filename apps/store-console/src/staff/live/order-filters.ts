@@ -1,20 +1,17 @@
 export const DEFAULT_TRADE_ORDER_STATUSES = ['paid'] as const
 
-export interface TradeOrderFilterRow {
-  order: {
-    status: string
-    createdAt: string
-  }
-  counter: {
-    code: string
-  }
-}
-
 export interface TradeOrderFilters {
   statuses: ReadonlySet<string>
   tableCode: string
-  date: string
-  timeZone: string
+  startDate: string
+  endDate: string
+}
+
+export interface TradeOrderQuery {
+  statuses: string[]
+  counterCode: string
+  startDate: string
+  endDate: string
 }
 
 export function tradeOrderDate(value: string | Date, timeZone: string): string {
@@ -38,8 +35,18 @@ export function tradeOrderDate(value: string | Date, timeZone: string): string {
   }
 }
 
-export function filterTradeOrders<T extends TradeOrderFilterRow>(rows: T[], filters: TradeOrderFilters): T[] {
-  return rows.filter(({ order, counter }) => filters.statuses.has(order.status)
-    && (!filters.tableCode || counter.code === filters.tableCode)
-    && (!filters.date || tradeOrderDate(order.createdAt, filters.timeZone) === filters.date))
+/**
+ * The Store trade order API filters before counting and paging, so these filters are sent
+ * with every page request. An empty status selection or a reversed inclusive date range
+ * can never match; return null instead of issuing an invalid or unfiltered query.
+ */
+export function tradeOrderQuery(filters: TradeOrderFilters): TradeOrderQuery | null {
+  if (filters.statuses.size === 0) return null
+  if (filters.startDate && filters.endDate && filters.startDate > filters.endDate) return null
+  return {
+    statuses: [...filters.statuses],
+    counterCode: filters.tableCode.trim(),
+    startDate: filters.startDate,
+    endDate: filters.endDate,
+  }
 }

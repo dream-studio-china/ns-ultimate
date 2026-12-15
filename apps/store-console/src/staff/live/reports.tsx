@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CalendarDays, ChartNoAxesCombined, ChevronRight, ReceiptText } from 'lucide-react'
 import { useI18n } from '../../shared/i18n'
-import type { StoreAccess, StoreApi } from '../adapters/live'
+import { can, type StoreAccess, type StoreApi, type TradeOrderDetail } from '../adapters/live'
 import {
+  calculatePaymentFee,
   isValidReportDateTimeRange,
   loadTradeReportingOrders,
   ordersForRefundReporting,
@@ -31,7 +32,7 @@ function initialReportDateTimeRange(access: StoreAccess): ReportDateTimeRange {
   return { ...range, ...readReportTimePreference(access.store.uuid) }
 }
 
-export function LiveReports({ api, access, openDailyReport }: { api: StoreApi; access: StoreAccess; openDailyReport: () => void }) {
+export function LiveReports({ api, access, openDailyReport, openOrders, openCashier }: { api: StoreApi; access: StoreAccess; openDailyReport: () => void; openOrders: (range: ReportDateTimeRange) => void; openCashier: () => void }) {
   const { t, locale } = useI18n()
   const [range, setRange] = useState<ReportRange>('today')
   const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => initialReportDateTimeRange(access))
@@ -43,7 +44,48 @@ export function LiveReports({ api, access, openDailyReport }: { api: StoreApi; a
     hasNext: false,
   }), [api])
   const list = usePage(load)
-  const summary = useMemo(() => summarizeReport(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
+  const baseSummary = useMemo(() => summarizeReport(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
+  const [orderItems, setOrderItems] = useState<ReadonlyMap<string, TradeOrderDetail['items']>>(() => new Map())
+  const missingDetailIds = useMemo(() => [...new Set(baseSummary.orders
+    .map((order) => order.tradeOrderUuid ?? order.uuid)
+    .filter((tradeOrderUuid) => !orderItems.has(tradeOrderUuid)))].sort(), [baseSummary.orders, orderItems])
+  const missingDetailKey = missingDetailIds.join(',')
+  const [detailState, setDetailState] = useState({ loading: false, failed: false })
+  useEffect(() => {
+    const tradeOrderUuids = missingDetailKey ? missingDetailKey.split(',') : []
+    if (!tradeOrderUuids.length) {
+      setDetailState({ loading: false, failed: false })
+      return
+    }
+    let active = true
+    const next = new Map(orderItems)
+    let cursor = 0
+    let failed = false
+    setDetailState({ loading: true, failed: false })
+    async function worker() {
+      while (cursor < tradeOrderUuids.length) {
+        const tradeOrderUuid = tradeOrderUuids[cursor++]!
+        try {
+          const detail = await api.tradeOrderDetail(tradeOrderUuid)
+          if (active) next.set(tradeOrderUuid, detail.items)
+        } catch {
+          failed = true
+        }
+      }
+    }
+    void Promise.all(Array.from({ length: Math.min(4, tradeOrderUuids.length) }, () => worker())).then(() => {
+      if (!active) return
+      setOrderItems(next)
+      setDetailState({ loading: false, failed })
+    })
+    return () => { active = false }
+  }, [api, missingDetailKey])
+  const ordersWithItems = useMemo(() => list.items.map((order) => {
+    const items = orderItems.get(order.tradeOrderUuid ?? order.uuid)
+    return items ? { ...order, orderSnapshot: { items: items.map((item) => ({ ...item })) } } : order
+  }), [list.items, orderItems])
+  const summary = useMemo(() => summarizeReport(ordersWithItems, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, ordersWithItems, range, reportingDay])
+  const rankingPending = detailState.loading || (missingDetailIds.length > 0 && !detailState.failed)
   const refundOrders = useMemo(() => ordersForRefundReporting(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
   const customRangeValid = isValidReportDateTimeRange(customDraft)
   const [refunds, setRefunds] = useState<{ loading: boolean; amount: number; failed: number }>({ loading: true, amount: 0, failed: 0 })
@@ -63,6 +105,23 @@ export function LiveReports({ api, access, openDailyReport }: { api: StoreApi; a
     return () => { active = false }
   }, [api, refundKey])
   const money = (cents: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: access.store.currency }).format(cents / 100)
+  const percentage = (value: number, total: number) => total > 0
+    ? new Intl.NumberFormat(locale, { style: 'percent', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value / total)
+    : '0%'
+  const paymentAmount = Math.max(0, summary.orderAmount - summary.discountAmount)
+  const paymentFee = calculatePaymentFee(paymentAmount)
+  const netAmount = summary.orderAmount - summary.discountAmount - refunds.amount - paymentFee
+  const reportingReady = !refunds.loading
+  const orderRange = { startDate: summary.window.start, startTime: summary.window.startTime, endDate: summary.window.end, endTime: summary.window.endTime }
+  const canOpenOrders = can(access, 'counter_order', 'read')
+  const canOpenCashier = can(access, 'counter_session', 'read')
+  const amountRows = [
+    { key: 'reportRevenue', value: summary.orderAmount, percent: null },
+    { key: 'reportDiscountAmount', value: summary.discountAmount, percent: percentage(summary.discountAmount, summary.orderAmount) },
+    { key: 'refundAmount', value: reportingReady ? refunds.amount : null, percent: reportingReady ? percentage(refunds.amount, summary.orderAmount) : null },
+    { key: 'reportPaymentFee', value: paymentFee, percent: percentage(paymentFee, paymentAmount) },
+    { key: 'reportNetAmount', value: reportingReady ? netAmount : null, percent: reportingReady ? percentage(netAmount, summary.orderAmount) : null },
+  ] as const
   const payments = paymentOrder.flatMap((method) => {
     const row = summary.payments.find((payment) => payment.method === method)
     return row ? [row] : []
@@ -94,21 +153,30 @@ export function LiveReports({ api, access, openDailyReport }: { api: StoreApi; a
     </form>}
     <ListFeedback state={{ ...list, items: summary.orders }} empty="noReportOrders" hint="noReportOrdersHint" icon={ChartNoAxesCombined} />
     {!list.loading && !list.error && <>
-      <section className="report-hero" aria-label={t('reportRevenue')}>
-        <p>{t('reportRevenue')}</p>
-        <h2>{money(summary.totalAmount)}</h2>
-        <span className="report-window-label"><CalendarDays size={13} />{t(range)} · {rangeLabel}</span>
-        <div className="report-hero-metrics report-live-metrics">
-          <div><ReceiptText size={18} /><p>{t('settledOrders')}</p><strong>{summary.settledOrders.length}</strong></div>
-          <div><ChartNoAxesCombined size={18} /><p>{t('pendingOrders')}</p><strong>{summary.pendingOrders.length}</strong></div>
-          <div><ReceiptText size={18} /><p>{t('refundAmount')}</p><strong>{refunds.loading ? '…' : money(refunds.amount)}</strong></div>
+      <section className="report-hero report-financials" aria-label={t('reportRevenue')}>
+        <div className="report-financial-heading"><p>{t('reportRevenue')}</p><span className="report-window-label"><CalendarDays size={13} />{t(range)} · {rangeLabel}</span></div>
+        <div className="report-amount-list">
+          {amountRows.map(({ key, value, percent }, index) => <div className={`report-amount-row ${key === 'reportNetAmount' ? 'is-net' : ''}`} key={key}>
+            <span>{t(key)}</span>
+            <strong>{value === null ? '…' : money(value)}</strong>
+            {index > 0 && <small>{percent ?? '…'}</small>}
+          </div>)}
+        </div>
+        <p className="report-fee-hint">{t('reportFeeHint')}</p>
+        <div className="report-order-counts">
+          <button type="button" disabled={!canOpenOrders} title={canOpenOrders ? undefined : t('reportOrderAccessRequired')} onClick={() => openOrders(orderRange)}><ReceiptText size={17} /><span>{t('settledOrders')}</span><strong>{summary.settledBatchCount}</strong><ChevronRight size={15} /></button>
+          <button type="button" disabled={!canOpenCashier} title={canOpenCashier ? undefined : t('cashierAccessHint')} onClick={openCashier}><ChartNoAxesCombined size={17} /><span>{t('pendingOrders')}</span><strong>{summary.pendingTableCount}</strong><ChevronRight size={15} /></button>
         </div>
       </section>
       {refunds.failed > 0 && !refunds.loading && <p className="workspace-report-hint" role="status">{t('reportRefundPartial').replace('{count}', String(refunds.failed))}</p>}
       <p className="workspace-report-hint">{t('reportScopeHint')}</p>
       <section className="surface-card workspace-report-card"><div className="section-heading"><h2>{t('salesRanking')}</h2><span className="section-mark">TOP PRODUCTS</span></div>
-        {summary.products.length ? <div className="sales-ranking">{summary.products.map((item, index) => <div key={item.name}><span className="rank-number">{String(index + 1).padStart(2, '0')}</span><div><h3>{item.name}</h3><div className="rank-track"><span style={{ width: `${item.quantity / summary.products[0]!.quantity * 100}%` }} /></div></div><strong>{item.quantity}<small>{t('portion')}</small></strong></div>)}</div>
-          : <p className="workspace-report-empty">{t('noSales')}</p>}
+        {rankingPending ? <p className="workspace-report-empty" role="status">{t('loadingRecords')}</p>
+          : summary.products.length ? <>
+            {detailState.failed && <p className="workspace-report-hint" role="status">{t('requestFailed')}</p>}
+            <div className="sales-ranking">{summary.products.map((item, index) => <div key={item.name}><span className="rank-number">{String(index + 1).padStart(2, '0')}</span><div><h3>{item.name}</h3><div className="rank-track"><span style={{ width: `${item.quantity / summary.products[0]!.quantity * 100}%` }} /></div></div><strong>{item.quantity}<small>{t('portion')}</small></strong></div>)}</div>
+          </>
+          : <p className="workspace-report-empty">{detailState.failed ? t('requestFailed') : t('noSales')}</p>}
       </section>
       <section className="surface-card workspace-report-card"><div className="section-heading"><h2>{t('paymentMix')}</h2><span className="section-mark">{t('settledOrders')}</span></div>
         {payments.length ? <div className="payment-mix">{payments.map(({ method, amount }) => <div key={method}><span className={`method-dot ${method === 'unrecorded' || method === 'other' ? 'unknown' : method}`} />{t(method)}<strong>{money(amount)}</strong></div>)}</div> : <p className="workspace-report-empty">{t('noRecordedPayments')}</p>}

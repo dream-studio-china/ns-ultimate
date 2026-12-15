@@ -18,7 +18,7 @@ describe('permission-based workspace navigation', () => {
     const counter = access(['store:counter_session:read', 'store:order:read'])
     expect(workspacePages(availability)).toEqual(['products', 'mine'])
     expect(defaultWorkspacePage(availability, 'cashier')).toBe('products')
-    expect(workspacePages(counter)).toEqual(['tables', 'reports', 'mine'])
+    expect(workspacePages(counter)).toEqual(['tables', 'mine'])
     expect(defaultWorkspacePage(counter, 'kitchen')).toBe('tables')
   })
 
@@ -40,19 +40,20 @@ describe('permission-based workspace navigation', () => {
     expect(defaultWorkspacePage(both, 'kitchen')).toBe('tables')
   })
 
-  it('uses Trade orders for the order-only cashier view without requiring legacy Store order grants', () => {
+  it('uses Store trade-order history for both orders and reports without requiring legacy grants', () => {
     const cashier = access(['store:counter_order:read', 'store:counter_order:create'])
-    expect(workspacePages(cashier)).toEqual(['orders', 'mine'])
+    expect(workspacePages(cashier)).toEqual(['orders', 'reports', 'mine'])
     expect(defaultWorkspacePage(cashier, null)).toBe('orders')
     expect(defaultWorkspacePage(cashier, 'kitchen')).toBe('orders')
+    expect(defaultWorkspacePage(cashier, 'reports')).toBe('reports')
   })
 
-  it('retains category, counter-configuration and legacy report-only users', () => {
+  it('retains category and counter-configuration users without exposing a separate accounting entry', () => {
     for (const [code, pages, page] of [
       ['product_category', ['products', 'mine'], 'products'],
       ['counter', ['tables', 'mine'], 'tables'],
-      ['order', ['reports', 'mine'], 'reports'],
-      ['accounting', ['accounting', 'mine'], 'accounting'],
+      ['order', ['mine'], 'mine'],
+      ['accounting', ['mine'], 'mine'],
     ] as const) {
       const employee = access([`store:${code}:read`])
       expect(workspacePages(employee)).toEqual(pages)
@@ -79,40 +80,41 @@ describe('permission-based workspace navigation', () => {
     expect(workspacePages(employee)).toEqual(['mine'])
   })
 
-  it('keeps a single store ledger page for readers, writers, and managers', () => {
+  it('removes the separate store accounting entry for readers, writers, and managers', () => {
     for (const permissions of [
       ['store:accounting:read'],
       ['store:accounting:read', 'store:accounting:write'],
       ['store:accounting:read', 'store:accounting:write', 'store:accounting:post']
     ]) {
       const employee = access(permissions)
-      expect(workspacePages(employee)).toEqual(['accounting', 'mine'])
+      expect(workspacePages(employee)).toEqual(['mine'])
+      expect(defaultWorkspacePage(employee, 'accounting')).toBe('mine')
     }
     const legacy = access(['store:cash_entry:read'])
     expect(workspacePages(legacy)).toEqual(['mine'])
   })
 
-  it('keeps cost analysis hidden during rollout while preserving its permission rules', () => {
-    expect(COST_ANALYSIS_ENTRY_ENABLED).toBe(false)
+  it('shows cost analysis to eligible managers and preserves its permission rules', () => {
+    expect(COST_ANALYSIS_ENTRY_ENABLED).toBe(true)
     for (const role of ['owner', 'manager']) {
-      const manager = access(['store:counter_session:read', 'store:order:read'])
+      const manager = access(['store:accounting:read'])
       manager.membership.role = role
       expect(canViewCostAnalysis(manager)).toBe(true)
-      expect(workspacePages(manager)).not.toContain('cost-analysis')
+      expect(workspacePages(manager)).toContain('cost-analysis')
     }
     for (const role of ['clerk', 'fulfillment', 'unknown']) {
-      const employee = access(['store:counter_session:read', 'store:order:read'])
+      const employee = access(['store:accounting:read', 'store:order:read'])
       employee.membership.role = role
       expect(canViewCostAnalysis(employee)).toBe(false)
       expect(workspacePages(employee)).not.toContain('cost-analysis')
     }
-    const suspended = access(['store:counter_session:read', 'store:order:read'])
+    const suspended = access(['store:accounting:read'])
     suspended.membership.status = 'suspended'
     expect(canViewCostAnalysis(suspended)).toBe(false)
 
-    const noRevenueAccess = access(['store:product:read'])
-    noRevenueAccess.membership.role = 'manager'
-    expect(canViewCostAnalysis(noRevenueAccess)).toBe(false)
-    expect(workspacePages(noRevenueAccess)).not.toContain('cost-analysis')
+    const operationalAccess = access(['store:product:read', 'store:order:read', 'store:counter_session:read'])
+    operationalAccess.membership.role = 'manager'
+    expect(canViewCostAnalysis(operationalAccess)).toBe(false)
+    expect(workspacePages(operationalAccess)).not.toContain('cost-analysis')
   })
 })

@@ -31,8 +31,8 @@ function operationalList(route: Route, records: Record<string, unknown>[], hasNe
   return route.fulfill({ json: { code: 0, data: { items, total: items.length, page: Number(url.searchParams.get('page') ?? 1), hasNext } } })
 }
 
-async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?: boolean; membership?: string; malformed?: boolean; denyWrite?: boolean; orderOperations?: boolean; refundAccess?: boolean; cancelAccess?: boolean; confirmedOrder?: boolean; confirmedInvoiceOrder?: boolean; freshCancelVersion?: boolean; auditor?: boolean; grants?: string[]; kitchenPrint?: boolean; kitchenTicketDisabled?: boolean; kitchenTicketDisabledSupported?: boolean; productCount?: number; soldOut?: boolean; productCover?: string; extensionEditable?: boolean; specifications?: { uuid: string; name: string; price: number; status: string; sort: number }[]; storeChoices?: { uuid: string; name: string; code: string; role?: string }[] } = {}) {
-  const requests: { path: string; method: string; body: Record<string, unknown> | null; rawBody: string }[] = []
+async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?: boolean; membership?: string; malformed?: boolean; denyWrite?: boolean; orderOperations?: boolean; refundAccess?: boolean; cancelAccess?: boolean; confirmedOrder?: boolean; confirmedInvoiceOrder?: boolean; freshCancelVersion?: boolean; auditor?: boolean; accounting?: boolean; grants?: string[]; kitchenPrint?: boolean; kitchenTicketDisabled?: boolean; kitchenTicketDisabledSupported?: boolean; productCount?: number; soldOut?: boolean; productCover?: string; extensionEditable?: boolean; specifications?: { uuid: string; name: string; price: number; status: string; sort: number }[]; storeChoices?: { uuid: string; name: string; code: string; role?: string }[]; extraHistoricalOrders?: { uuid: string; totalAmount: number; createdAt?: string; status?: string; paymentStatus?: string | null }[] } = {}) {
+  const requests: { path: string; search: string; method: string; body: Record<string, unknown> | null; rawBody: string }[] = []
   let products: { uuid: string; name: string; category: { uuid: string } | null; status: string; [key: string]: unknown }[] = Array.from({ length: options.productCount ?? 1 }, (_, index) => ({
     uuid: index === 0 ? productId : `00000000-0000-4000-8000-${String(index + 2).padStart(12, '0')}`,
     name: index === 0 ? 'API product' : `API product ${index + 1}`,
@@ -48,6 +48,37 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
   let counters: { uuid: string; name: string; code: string; capacity: number | null; sort: number; enabled: boolean }[] = [{ uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, sort: 0, enabled: true }]
   let order = { uuid: orderId, tradeOrderUuid: orderId, operationalStatus: 'pending_validation', totalAmount: 1590, currency: 'CNY', createdAt: '2026-10-30T10:00:00+08:00', orderSnapshot: { items: [{ productName: 'API product', quantity: 1 }] }, allowedActions: options.orderOperations ? ['accept', 'reject'] : [], verificationRequired: true }
   let reportingOrder = { uuid: orderId, tradeOrderUuid: tradeOrderId, status: options.confirmedOrder || options.confirmedInvoiceOrder ? 'confirmed' : 'paid', paymentStatus: options.confirmedInvoiceOrder ? 'pending' : options.confirmedOrder ? null : options.partialRefund ? 'partial_refunded' : 'paid', hasInvoice: Boolean(options.confirmedInvoiceOrder || (!options.confirmedOrder && options.partialRefund)), ...(options.confirmedInvoiceOrder ? { invoiceUuid: specId, cancelBlockedReason: 'payment_started' } : {}), totalAmount: 1590, originalAmount: 1680, discountAmount: 90, discounts: [{ name: '会员优惠', type: 'member_discount', amount: 90 }], currency: 'CNY', notes: null, createdAt: reportingCreatedAt, items: [{ specificationUuid: specId, productName: 'API product', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }], canReplace: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder), canCancel: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder) }
+  let tradeOrder = {
+    tradeOrderUuid: tradeOrderId, storeOrderUuid: null, status: reportingOrder.status, paymentStatus: reportingOrder.paymentStatus,
+    paymentMethod: reportingOrder.paymentStatus ? 'wechat' : null, operationalStatus: null, currency: 'CNY',
+    totalAmount: 1590, originalAmount: 1680, discountAmount: 90, discounts: reportingOrder.discounts,
+    refundedAmount: options.partialRefund ? 500 : 0, hasInvoice: reportingOrder.hasInvoice,
+    invoiceUuid: reportingOrder.hasInvoice ? specId : null,
+    invoiceStatus: reportingOrder.hasInvoice ? (options.partialRefund ? 'partial_refunded' : 'paid') : null,
+    createdAt: reportingCreatedAt, paidAt: reportingOrder.paymentStatus ? reportingCreatedAt : null,
+    completedAt: null, cancelledAt: null, refundedAt: null,
+    counter: { uuid: counterId, code: 'A01', name: 'Real A01' }, counterSessionUuid: storeId, batchNumber: '01',
+    diningModeUuid: null, diningModeName: null, mergedIntoOrderUuid: null, mergedSourceOrderUuids: [],
+    canCancel: reportingOrder.canCancel, cancelBlockedReason: options.confirmedInvoiceOrder ? 'payment_started' : null,
+  }
+  const accountingDate = new Intl.DateTimeFormat('en-CA', { timeZone: store.timezone }).format(new Date())
+  const hqPurchaseId = '00000000-0000-4000-8000-000000000010'
+  const dailyCostId = '00000000-0000-4000-8000-000000000011'
+  const accountingRows = [
+    { id: hqPurchaseId, summary: '牛顺总部送货', accounting_date: accountingDate, number: 'J-001', state: 'posted', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
+    { id: dailyCostId, summary: '日常采购', accounting_date: accountingDate, number: 'J-002', state: 'posted', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
+  ]
+  const accountingDetails = new Map(accountingRows.map((entry) => [entry.id, {
+    ...entry,
+    reversed_by: null,
+    lines: [
+      { position: 1, account_code: 'PURCHASE_COST', side: 'debit', amount: entry.id === hqPurchaseId ? '12345' : '2300' },
+      { position: 2, account_code: 'STAFF_ADVANCE_PAYABLE', side: 'credit', amount: entry.id === hqPurchaseId ? '12345' : '2300' },
+    ],
+    metadata: entry.id === hqPurchaseId
+      ? { schema: 1, data: { template: 'hq_delivery_purchase', sourceNumber: 'DEL-001', supplierName: '牛顺总部', items: [{ name: '牛肉', quantity: '20' }] } }
+      : { schema: 1, data: { template: 'daily_cost', category: { id: 'purchase', label: '物料采购', account_code: 'PURCHASE_COST' }, items: [{ name: '牛肉', quantity: '2' }] } },
+  }]))
   const counterVersion = options.freshCancelVersion ? 'b'.repeat(64) : version
   const counterView = () => ({ counter: { uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, enabled: true }, session: null, ordersVisible: true, orders: [reportingOrder], openAmount: 0, orderedAmount: 1590, openOrderCount: 0, currency: 'CNY', canEnd: true, version: counterVersion, paymentHold: false })
   await page.route('**/api/**', async (route) => {
@@ -57,7 +88,7 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
     const path = actualPath.replace('/operations/', '/')
     const method = request.method()
     const body = request.headers()['content-type']?.startsWith('multipart/') ? null : request.postDataJSON() as Record<string, unknown> | null
-    requests.push({ path: actualPath, method, body, rawBody: request.postData() ?? '' })
+    requests.push({ path: actualPath, search: url.search, method, body, rawBody: request.postData() ?? '' })
     const respond = (data: unknown, paged = false) => {
       if (actualPath.includes('/operations/')) {
         if (paged) return operationalList(route, data as Record<string, unknown>[])
@@ -87,19 +118,92 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
       if (options.cancelAccess) scopes['store:counter_order:cancel'] = [storeId]
       if (options.confirmedInvoiceOrder) scopes['store:order:payment_close'] = [storeId]
       if (options.auditor) scopes['store:operation:read'] = [storeId]
+      if (options.accounting) { scopes['store:accounting:read'] = [storeId]; scopes['store:accounting:write'] = [storeId] }
       return respond({ permissions: Object.keys(scopes), storeScopes: scopes })
     }
     if (options.denyWrite && method !== 'GET') return route.fulfill({ status: 403, json: { code: 403, message: 'denied' } })
     if (actualPath.endsWith('/counter-operations/counters')) return respond({ items: [{ ...counterView(), version }], total: 1, page: 1, hasNext: false })
+    if (actualPath === `/api/v1/store/${storeId}/accounting/workspace` && method === 'GET') {
+      return respond({
+        book: { id: 1, entity: 'S1', store_uuid: storeId, currency: 'CNY', scale: 2, opening_date: '2026-01-01', opening_state: 'confirmed', timezone: store.timezone },
+        accounts: [
+          { code: 'PURCHASE_COST', name: '物料采购', classification: 'expense', normal_side: 'debit', active: 1, postable: 1 },
+          { code: 'STAFF_ADVANCE_PAYABLE', name: '店长垫付报销款', classification: 'liability', normal_side: 'credit', active: 1, postable: 1 },
+        ],
+        periods: [{ month: accountingDate.slice(0, 7), state: 'open' }],
+      })
+    }
+    if (actualPath === `/api/v1/store/${storeId}/accounting/journals` && method === 'GET') {
+      const pageNumber = Number(url.searchParams.get('page') ?? 1)
+      return route.fulfill({ json: { code: 0, data: accountingRows, paginator: { page: pageNumber, has_next: false } } })
+    }
+    const accountingDetail = actualPath.match(new RegExp(`^/api/v1/store/${storeId}/accounting/journals/([0-9a-f-]{36})$`))
+    if (accountingDetail && method === 'GET') {
+      const found = accountingDetails.get(accountingDetail[1]!)
+      return found ? respond(found) : route.fulfill({ status: 404, json: { code: 404 } })
+    }
+    if (actualPath === `/api/v1/store/${storeId}/trade-orders` && method === 'GET') {
+      const statuses = (url.searchParams.get('status') ?? '').split(',').filter(Boolean)
+      const paymentStatuses = (url.searchParams.get('paymentStatus') ?? '').split(',').filter(Boolean)
+      const counterCode = url.searchParams.get('counterCode') ?? ''
+      const startDate = url.searchParams.get('startDate') ?? ''
+      const endDate = url.searchParams.get('endDate') ?? ''
+      const historyRows = [
+        tradeOrder,
+        ...(options.extraHistoricalOrders ?? []).map((entry) => {
+          const status = entry.status ?? 'paid'
+          const paymentStatus = entry.paymentStatus === undefined ? 'paid' : entry.paymentStatus
+          const createdAt = entry.createdAt ?? reportingCreatedAt
+          return {
+            ...tradeOrder,
+            tradeOrderUuid: entry.uuid,
+            storeOrderUuid: null,
+            status,
+            paymentStatus,
+            paymentMethod: paymentStatus ? 'wechat' : null,
+            totalAmount: entry.totalAmount,
+            originalAmount: entry.totalAmount,
+            discountAmount: 0,
+            discounts: [],
+            refundedAmount: 0,
+            hasInvoice: false,
+            invoiceUuid: null,
+            invoiceStatus: null,
+            createdAt,
+            paidAt: paymentStatus ? createdAt : null,
+            counterSessionUuid: null,
+            batchNumber: null,
+          }
+        }),
+      ]
+      const items = historyRows.filter((entry) => {
+        const orderDate = new Intl.DateTimeFormat('en-CA', { timeZone: store.timezone }).format(new Date(String(entry.createdAt)))
+        return (!statuses.length || statuses.includes(String(entry.status)))
+          && (!paymentStatuses.length || paymentStatuses.includes(String(entry.paymentStatus)))
+          && (!counterCode || entry.counter.code === counterCode)
+          && (!startDate || orderDate >= startDate)
+          && (!endDate || orderDate <= endDate)
+      })
+      return respond({ items, page: Number(url.searchParams.get('page') ?? 1), limit: Number(url.searchParams.get('limit') ?? 30), total: items.length, hasNext: false })
+    }
+    if (actualPath === `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}` && method === 'GET') {
+      return respond({
+        ...tradeOrder, notes: null, metadata: null,
+        items: [{ specificationUuid: specId, productName: 'API product', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }],
+        invoice: tradeOrder.hasInvoice ? { uuid: specId, status: tradeOrder.invoiceStatus, amount: 1590, currency: 'CNY', payment: 'wechat', refundedAmount: tradeOrder.refundedAmount, paidAt: reportingCreatedAt, refundedAt: null } : null,
+      })
+    }
     if (actualPath === `/api/v1/store/${storeId}/counter-operations/counters/${counterId}` && method === 'GET') return respond(counterView())
     if (actualPath === `/api/v1/store/${storeId}/counter-operations/counters/${counterId}/orders/cancel` && method === 'POST') {
       expect(body).toMatchObject({ version: counterVersion, orderUuid: orderId, reason: expect.any(String), commandUuid: expect.any(String) })
       reportingOrder = { ...reportingOrder, status: 'cancelled', canCancel: false, canReplace: false }
+      tradeOrder = { ...tradeOrder, status: 'cancelled', canCancel: false, cancelBlockedReason: null }
       return respond({ counterUuid: counterId, sessionUuid: storeId, orderUuid: orderId, status: 'cancelled' })
     }
     if (actualPath === `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}/payment/close` && method === 'POST') {
       expect(body).toMatchObject({ invoiceUuid: specId, reason: 'Release linked invoice before cancelling order.', commandUuid: expect.any(String) })
       reportingOrder = { ...reportingOrder, paymentStatus: null, hasInvoice: false, cancelBlockedReason: undefined }
+      tradeOrder = { ...tradeOrder, paymentStatus: null, hasInvoice: false, invoiceUuid: null, invoiceStatus: null, cancelBlockedReason: null }
       return respond({ status: 'closed', tradeOrderUuid: tradeOrderId, invoiceUuid: specId, invoiceStatus: 'cancelled', released: true })
     }
     const publicPayment = actualPath.match(/^\/api\/v1\/public\/orders\/([0-9a-f-]{36})\/payment$/)
@@ -176,38 +280,6 @@ async function login(page: Page, entry = '/', workspace: 'kitchen' | 'tables' = 
     await expect(kitchen).toHaveAttribute('aria-current', 'page')
   }
 }
-
-test('late journal details cannot replace the selected draft or redirect posting', async ({ page }) => {
-  await mockApi(page, { grants: ['store:accounting:read', 'store:accounting:post'] })
-  const base = `/api/v1/store/${storeId}/accounting`
-  const draft = { accounting_date: '2026-01-01', state: 'draft', number: null, revision: 1, lines: [] }
-  const first = { ...draft, id: '00000000-0000-4000-8000-000000000011', summary: 'First draft' }
-  const second = { ...draft, id: '00000000-0000-4000-8000-000000000012', summary: 'Second draft' }
-  let release!: () => void
-  const delayed = new Promise<void>(resolve => { release = resolve })
-  await page.route(`**${base}/**`, async route => {
-    const path = new URL(route.request().url()).pathname
-    if (path.endsWith('/workspace')) return route.fulfill({ json: { code: 0, data: {
-      book: { entity: 'Ledger', currency: 'CNY', scale: 2, timezone: 'UTC', opening_date: '2026-01-01' }, accounts: [], periods: [],
-    } } })
-    if (path.endsWith('/journals')) return route.fulfill({ json: { code: 0, data: [first, second], paginator: { page: 1, has_next: false } } })
-    if (path.endsWith(first.id)) await delayed
-    return route.fulfill({ json: { code: 0, data: path.endsWith(first.id) ? first : second } })
-  })
-  await login(page)
-  const started = page.waitForRequest(`**/journals/${first.id}`)
-  await page.getByRole('button', { name: /First draft/ }).click()
-  await started
-  await page.getByRole('button', { name: /Second draft/ }).click()
-  const heading = page.getByRole('heading', { name: second.summary })
-  await expect(heading).toBeVisible()
-  const finished = page.waitForEvent('requestfinished', request => request.url().endsWith(first.id))
-  release()
-  await finished
-  const posted = page.waitForRequest('**/journals/*/post')
-  await page.getByRole('button', { name: '过账', exact: true }).click()
-  expect(new URL((await posted).url()).pathname).toBe(`${base}/journals/${second.id}/post`)
-})
 
 test('login enters the only authorized store directly through the current-user stores endpoint', async ({ page }) => {
   const requests = await mockApi(page, { storeChoices: [{ uuid: storeId, name: 'Contract store', code: 'S1', role: 'manager' }] })
@@ -336,7 +408,7 @@ test('kitchen defaults to the first category and restores sold-out products with
   expect(requests.some((request) => request.path.endsWith('/operations/products/availability'))).toBe(false)
 })
 
-test('reports summarize Trade Orders from the deployed counter query', async ({ page }) => {
+test('reports summarize Store trade order history without closing-session gaps', async ({ page }) => {
   const requests = await mockApi(page, { grants: ['store:counter:read', 'store:counter_session:read', 'store:counter_order:read', 'store:order:read'] })
   await login(page, '/', 'tables')
   const dailySummary = page.locator('.dining-daily-summary')
@@ -346,9 +418,21 @@ test('reports summarize Trade Orders from the deployed counter query', async ({ 
   await expect(dailySummary.getByText('待收金额', { exact: true })).toHaveCount(1)
   await expect(dailySummary).toContainText('¥15.90')
   await expect(dailySummary).toContainText('¥0.00')
+  const beforeReports = requests.length
   await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
-  await expect(page.locator('.report-hero')).toContainText('¥15.90')
+  const financials = page.locator('.report-financials')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '订单金额' })).toContainText('¥16.80')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '优惠金额' })).toContainText('¥0.90')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '优惠金额' })).toContainText('5.36%')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '退款金额' })).toContainText('¥0.00')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '支付手续费' })).toContainText('¥0.06')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '支付手续费' })).toContainText('0.38%')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '实收金额' })).toContainText('¥15.84')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '实收金额' })).toContainText('94.29%')
   await expect(page.locator('.sales-ranking')).toContainText('API product')
+  const reportRequests = requests.slice(beforeReports)
+  expect(reportRequests.some((request) => request.path.endsWith('/trade-orders'))).toBe(true)
+  expect(reportRequests.some((request) => request.path.endsWith('/counter-operations/counters'))).toBe(false)
   await page.getByRole('button', { name: '自定义', exact: true }).click()
   const customRange = page.locator('.report-date-range')
   const reportDate = reportingCreatedAt.slice(0, 10)
@@ -367,7 +451,7 @@ test('reports summarize Trade Orders from the deployed counter query', async ({ 
   await customRange.getByLabel('结束时间', { exact: true }).fill('10:00:00')
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), timeCacheKey)).toEqual({ startTime: '09:00:00', endTime: '09:59:59' })
   await customRange.getByRole('button', { name: '查询', exact: true }).click()
-  await expect(page.locator('.report-hero')).toContainText('¥15.90')
+  await expect(page.locator('.report-financials')).toContainText('¥16.80')
   await expect(page.locator('.report-window-label')).toContainText('09:00:00 - 10:00:00')
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), timeCacheKey)).toEqual({ startTime: '09:00:00', endTime: '10:00:00' })
   await page.reload()
@@ -375,8 +459,63 @@ test('reports summarize Trade Orders from the deployed counter query', async ({ 
   await page.getByRole('button', { name: '自定义', exact: true }).click()
   await expect(page.locator('.report-date-range').getByLabel('开始时间', { exact: true })).toHaveValue('09:00:00')
   await expect(page.locator('.report-date-range').getByLabel('结束时间', { exact: true })).toHaveValue('10:00:00')
-  expect(requests.some((request) => request.path.endsWith('/counter-operations/counters'))).toBe(true)
+  await page.locator('.report-order-counts > button').first().click()
+  await expect(page).toHaveURL(/view=orders/)
+  await page.getByRole('button', { name: '交易订单筛选', exact: true }).click()
+  const orderFilters = page.locator('.trade-order-filters')
+  await expect(orderFilters.getByLabel('开始日期', { exact: true })).toHaveValue(reportDate)
+  await expect(orderFilters.getByLabel('结束日期', { exact: true })).toHaveValue(reportDate)
+  expect(requests.some((request) => request.path.endsWith('/trade-orders'))).toBe(true)
   expect(requests.some((request) => request.path.endsWith('/operations/reporting-orders'))).toBe(false)
+})
+
+test('cashier top totals combine today history with live session orders without double-counting', async ({ page }) => {
+  const historicalOrderId = '00000000-0000-4000-8000-000000000009'
+  const requests = await mockApi(page, {
+    confirmedOrder: true,
+    extraHistoricalOrders: [{ uuid: historicalOrderId, totalAmount: 2000 }],
+  })
+  await login(page, '/', 'tables')
+
+  const dailySummary = page.locator('.dining-daily-summary')
+  await expect(dailySummary.locator('article').filter({ hasText: '总营业额' })).toContainText('¥35.90')
+  await expect(dailySummary.locator('article').filter({ hasText: '已收金额' })).toContainText('¥20.00')
+  await expect(dailySummary.locator('article').filter({ hasText: '待收金额' })).toContainText('¥15.90')
+
+  const orderDate = reportingCreatedAt.slice(0, 10)
+  expect(requests.some((request) => {
+    if (!request.path.endsWith('/trade-orders')) return false
+    const query = new URLSearchParams(request.search)
+    return query.get('startDate') === orderDate && query.get('endDate') === orderDate
+  })).toBe(true)
+})
+
+test('trade orders and reports remain readable when no counter session is active', async ({ page }) => {
+  const requests = await mockApi(page, { grants: ['store:counter_session:read', 'store:counter_order:read'] })
+  await page.route('**/counter-operations/counters?**', (route) => route.fulfill({ json: { code: 0, data: { items: [], total: 0, page: 1, hasNext: false } } }))
+  await login(page, '/', 'tables')
+  const beforeReports = requests.length
+
+  await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
+
+  await expect(page.locator('.report-financials')).toContainText('¥15.84')
+  await expect(page.locator('.sales-ranking')).toContainText('API product')
+  expect(requests.slice(beforeReports).some((request) => request.path.endsWith('/trade-orders'))).toBe(true)
+  expect(requests.slice(beforeReports).some((request) => request.path.endsWith('/counter-operations/counters'))).toBe(false)
+})
+
+test('unsettled report batches open the cashier board', async ({ page }) => {
+  await mockApi(page, { confirmedOrder: true, grants: ['store:counter:read', 'store:counter_session:read', 'store:counter_order:read', 'store:order:read'] })
+  await login(page, '/', 'tables')
+  await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
+
+  const pending = page.locator('.report-order-counts > button').nth(1)
+  await expect(pending).toContainText('未结账')
+  await expect(pending).toContainText('1')
+  await pending.click()
+
+  await expect(page).toHaveURL(/view=tables/)
+  await expect(page.getByRole('navigation').getByRole('button', { name: '收银', exact: true })).toHaveAttribute('aria-current', 'page')
 })
 
 test('daily report shows net collection by day with month and custom date navigation', async ({ page }) => {
@@ -560,6 +699,7 @@ test('unlisted kitchen products show a top-right stamp, sort last, and filter fr
 test('cashier staff land on dining without product configuration, fulfillment or payment', async ({ page }) => {
   const requests = await mockApi(page, { grants: ['store:counter_session:read', 'store:counter_session:update', 'store:counter_session:end', 'store:counter_order:read', 'store:counter_order:create', 'store:counter_order:replace', 'store:order:read'] })
   await page.route('**/counter-operations/counters?**', (route) => route.fulfill({ json: { code: 0, data: { items: [], total: 0, page: 1, hasNext: false } } }))
+  await page.route('**/trade-orders?**', (route) => route.fulfill({ json: { code: 0, data: { items: [], total: 0, page: 1, limit: 30, hasNext: false } } }))
   await login(page, '/?view=kitchen', 'tables')
   const nav = page.getByRole('navigation')
   await expect(nav.getByRole('button')).toHaveText(['收银', '交易订单', '经营数据', '我的'])
@@ -589,11 +729,14 @@ test('reconnecting a store discards the selected workspace and uses fresh grants
   await login(page, '/?view=kitchen')
   await page.getByRole('navigation').getByRole('button', { name: '厨房', exact: true }).click()
   await page.getByRole('button', { name: '切换门店', exact: true }).click()
-  grants.splice(0, grants.length, 'store:order:read')
+  grants.splice(0, grants.length, 'store:counter_order:read')
   const before = requests.length
   await page.getByRole('button', { name: 'Contract store S1', exact: true }).click()
   await expect(page.getByRole('navigation')).toBeVisible()
-  await expect(page.getByRole('navigation').getByRole('button')).toHaveText(['经营数据', '我的'])
+  const nav = page.getByRole('navigation')
+  await expect(nav.getByRole('button')).toHaveText(['交易订单', '经营数据', '我的'])
+  await expect(nav.getByRole('button', { name: '门店订单（只读）', exact: true })).toHaveAttribute('aria-current', 'page')
+  await nav.getByRole('button', { name: '经营数据', exact: true }).click()
   await expect(page.locator('.report-hero')).toBeVisible()
   expect(requests.slice(before).some((request) => /products/.test(request.path))).toBe(false)
 })
@@ -770,7 +913,7 @@ test('order details expose operational state without fulfillment or payment comm
   expect(requests.some((request) => /payment|refund|manage/.test(request.path))).toBe(false)
 })
 
-test('trade orders default to paid and filter by table and date', async ({ page }) => {
+test('trade orders default to paid and filter by table and date range', async ({ page }) => {
   await mockApi(page, { orderOperations: true })
   await login(page)
   await page.getByRole('navigation').getByRole('button', { name: '门店订单（只读）', exact: true }).click()
@@ -791,6 +934,7 @@ test('trade orders default to paid and filter by table and date', async ({ page 
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
   const card = page.locator('.workspace-order-list article')
   await expect(card.locator('.order-card-reference')).toContainText('订单号')
+  await expect(card.locator('.order-card-reference')).toContainText(`#${orderId.slice(0, 8).toUpperCase()}-01`)
   await expect(card.locator('.order-card-reference')).toContainText('#00000000')
   await expect(card.locator('.order-card-table h2')).toHaveText('Real A01')
 
@@ -800,12 +944,19 @@ test('trade orders default to paid and filter by table and date', async ({ page 
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
 
   const reportDate = reportingCreatedAt.slice(0, 10)
-  const date = filters.getByLabel('交易日期', { exact: true })
-  await expect(date).toHaveValue(reportDate)
-  await date.fill('1999-12-31')
+  const startDate = filters.getByLabel('开始日期', { exact: true })
+  const endDate = filters.getByLabel('结束日期', { exact: true })
+  await expect(startDate).toHaveValue(reportDate)
+  await expect(endDate).toHaveValue(reportDate)
+  const previous = new Date(`${reportDate}T12:00:00Z`)
+  previous.setUTCDate(previous.getUTCDate() - 1)
+  await startDate.fill(previous.toISOString().slice(0, 10))
+  await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
+  await endDate.fill('1999-12-31')
   await expect(page.getByRole('heading', { name: '没有匹配的记录', exact: true })).toBeVisible()
   await expect(page.locator('.workspace-order-list article')).toHaveCount(0)
-  await date.fill(reportDate)
+  await startDate.fill(reportDate)
+  await endDate.fill(reportDate)
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
 
   await paid.click()
@@ -819,7 +970,8 @@ test('trade orders default to paid and filter by table and date', async ({ page 
   await expect(paid).toHaveAttribute('aria-pressed', 'true')
   await expect(refunded).toHaveAttribute('aria-pressed', 'false')
   await expect(table).toHaveValue('')
-  await expect(date).toHaveValue(reportDate)
+  await expect(startDate).toHaveValue(reportDate)
+  await expect(endDate).toHaveValue(reportDate)
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
 })
 
@@ -1230,6 +1382,36 @@ test('late responses from a discarded store view cannot repopulate it', async ({
   await returned
   await expect(page.getByRole('heading', { name: '选择门店', exact: true })).toBeVisible()
   await expect(page.getByText('Late old record', { exact: true })).toHaveCount(0)
+})
+
+test('cost analysis opens first and integrates fixed costs with headquarters purchase vouchers', async ({ page }) => {
+  await mockApi(page, { accounting: true })
+  await login(page)
+  await page.getByRole('navigation').getByRole('button', { name: '成本分析', exact: true }).click()
+
+  const tabs = page.getByRole('tab')
+  await expect(tabs).toHaveText(['成本分析', '牛顺采购', '日常成本', '固定成本'])
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.cost-panel-heading h2')).toHaveText('成本分析')
+
+  await tabs.nth(3).click()
+  await page.getByLabel('成本名称', { exact: true }).fill('每日设备租金')
+  await page.getByLabel(/^金额/).fill('5.00')
+  await page.getByRole('combobox', { name: '计算周期', exact: true }).selectOption('daily')
+  await page.getByRole('button', { name: '保存固定成本', exact: true }).click()
+  await expect(page.getByText('固定成本已保存。', { exact: true })).toBeVisible()
+  await expect(page.locator('.daily-cost-list').getByText('每日设备租金', { exact: true })).toBeVisible()
+
+  await page.reload()
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.cost-break-grid > div').filter({ hasText: '今日固定成本分摊' })).toContainText('5.00')
+  await expect(page.locator('.cost-break-grid > div').filter({ hasText: '今日固定成本分摊' })).not.toContainText('CNY')
+  await expect(page.locator('.cost-hero')).not.toContainText('CNY')
+
+  await tabs.nth(1).click()
+  await expect(page.getByText('牛顺总部送货', { exact: true })).toBeVisible()
+  await expect(page.getByText('DEL-001', { exact: true })).toBeVisible()
+  await expect(page.getByText('日常采购', { exact: true })).toHaveCount(0)
 })
 
 test('redesigned workspace remains usable across phone, tablet and desktop layouts', async ({ page }) => {

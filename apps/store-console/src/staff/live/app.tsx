@@ -10,10 +10,9 @@ import { LiveCatalog } from './catalog'
 import { LiveTables, LiveOrders } from './tables'
 import { LiveReports } from './reports'
 import { LiveDailyReport } from './daily-report'
-import { LiveAccounting } from './accounting'
 import { LiveCostAnalysis } from './cost-analysis'
 import { StandaloneDiningPage } from './dining'
-import { readReportingDay, writeReportingDay } from '../reporting'
+import { readReportingDay, writeReportingDay, type ReportDateTimeRange } from '../reporting'
 import { standaloneAddOrderRoute } from '../standalone-add-order'
 import { errorKey, ListFeedback, MessageError, MutationForm, Notice, PageControls, PageHeading, StatusPill, usePage, LiveSheet, WorkspaceRefreshProvider } from './ui'
 import { BrandArt } from './brand-art'
@@ -26,7 +25,6 @@ const navigation = [
   { key: 'orders', icon: ReceiptText, title: 'readOnlyOrders' },
   { key: 'reports', icon: ChartNoAxesCombined, title: 'reports' },
   { key: 'cost-analysis', icon: Calculator, title: 'costAnalysis' },
-  { key: 'accounting', icon: ChartNoAxesCombined, title: 'accountingBook' },
   { key: 'mine', icon: UserRound, title: 'mine' },
 ] as const
 
@@ -51,6 +49,7 @@ export function LiveApp() {
   const [restoringSession, setRestoringSession] = useState(() => client.hasSession() && Boolean(client.rememberedStoreUuid()))
   const [autoConnectSingleStore, setAutoConnectSingleStore] = useState(true)
   const [page, setPage] = useState<WorkspacePage>('mine')
+  const [ordersInitialRange, setOrdersInitialRange] = useState<ReportDateTimeRange | null>(null)
   const addOrderRoute = standaloneAddOrderRoute(window.location.search)
   const visibleNavigation = access ? navigation.filter(({ key }) => workspacePages(access).includes(key)) : []
   const api = useRef<StoreApi | null>(null)
@@ -95,10 +94,25 @@ export function LiveApp() {
     setError(null); setSignedIn(true); setRestoreStoreUuid(storeUuid); setRestoringSession(Boolean(storeUuid)); setAutoConnectSingleStore(true)
   }
   const navigateToPage = (next: WorkspacePage) => {
+    setOrdersInitialRange(null)
     setPage(next)
     const url = new URL(window.location.href)
     url.searchParams.set('view', next)
     window.history.replaceState({ ...window.history.state, nsWorkspacePage: next }, '', url)
+  }
+  const openOrders = (range: ReportDateTimeRange) => {
+    setOrdersInitialRange(range)
+    setPage('orders')
+    const url = new URL(window.location.href)
+    url.searchParams.set('view', 'orders')
+    window.history.pushState({ ...window.history.state, nsWorkspacePage: 'orders', nsOrdersFromReports: true }, '', url)
+  }
+  const openCashier = () => {
+    setOrdersInitialRange(null)
+    setPage('tables')
+    const url = new URL(window.location.href)
+    url.searchParams.set('view', 'tables')
+    window.history.pushState({ ...window.history.state, nsWorkspacePage: 'tables', nsCashierFromReports: true }, '', url)
   }
   const openDailyReport = () => {
     const url = new URL(window.location.href)
@@ -140,11 +154,10 @@ export function LiveApp() {
         <div className="workspace-page" key={`${access.store.uuid}:${page}`}>
           {page === 'products' && <LiveCatalog api={api.current!} access={access} />}
           {page === 'tables' && <LiveTables api={api.current!} access={access} />}
-          {page === 'orders' && <LiveOrders api={api.current!} access={access} />}
-          {page === 'reports' && <LiveReports api={api.current!} access={access} openDailyReport={openDailyReport} />}
+          {page === 'orders' && <LiveOrders api={api.current!} access={access} initialRange={ordersInitialRange} />}
+          {page === 'reports' && <LiveReports api={api.current!} access={access} openDailyReport={openDailyReport} openOrders={openOrders} openCashier={openCashier} />}
           {page === 'daily-report' && <LiveDailyReport api={api.current!} access={access} onBack={closeDailyReport} />}
           {page === 'cost-analysis' && <LiveCostAnalysis api={api.current!} access={access} />}
-          {page === 'accounting' && <LiveAccounting api={api.current!} access={access} />}
            {page === 'mine' && <LiveAccount api={api.current!} access={access} logout={() => void logout()} />}
         </div>
         {page !== 'tables' && <details className="workspace-connection"><summary><ShieldCheck size={14} />{t('connectionDetails')}<ChevronDown size={14} /></summary><p>{t('operationalScopeHint')}</p></details>}

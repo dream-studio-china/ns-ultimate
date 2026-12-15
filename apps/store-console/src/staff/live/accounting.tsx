@@ -25,7 +25,7 @@ const postable = (account: StoreLedgerAccount) => Boolean(Number(account.active)
 const asRecord = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 const asText = (value: unknown) => typeof value === 'string' ? value : ''
 
-export function LiveAccounting({ api, access }: { api: StoreApi; access: StoreAccess }) {
+export function LiveAccounting({ api, access, initialJournalId = null }: { api: StoreApi; access: StoreAccess; initialJournalId?: string | null }) {
   const { t } = useI18n()
   const [workspace, setWorkspace] = useState<StoreLedgerWorkspace | null>(null)
   const [error, setError] = useState<MessageKey | null>(null)
@@ -40,14 +40,14 @@ export function LiveAccounting({ api, access }: { api: StoreApi; access: StoreAc
     <PageHeading eyebrow="staffWorkspace" title="accountingBook" subtitle={can(access, 'accounting', 'write') ? 'accountingEntryHint' : 'accountingReadOnly'} />
     {error && <p role="alert">{t(error)}</p>}
     {!workspace && !error && <p role="status">{t('loadingRecords')}</p>}
-    {workspace && <StoreBook api={api} access={access} workspace={workspace} />}
+    {workspace && <StoreBook api={api} access={access} workspace={workspace} initialJournalId={initialJournalId} />}
   </>
 }
 
-function StoreBook({ api, access, workspace }: { api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace }) {
+function StoreBook({ api, access, workspace, initialJournalId }: { api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace; initialJournalId: string | null }) {
   const { t } = useI18n()
   const { book } = workspace
-  const [selected, setSelected] = useState<{ id: string; detail?: StoreLedgerJournalDetail; error?: MessageKey } | null>(null)
+  const [selected, setSelected] = useState<{ id: string; detail?: StoreLedgerJournalDetail; error?: MessageKey } | null>(() => initialJournalId ? { id: initialJournalId } : null)
   const { detail, error } = selected ?? {}
   const load = useCallback((page: number) => readStoreJournals(api, page), [api])
   const state = usePage(load)

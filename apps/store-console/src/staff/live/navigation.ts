@@ -1,18 +1,17 @@
 import { can, type StoreAccess } from '../adapters/live'
 
-export type WorkspacePage = 'products' | 'tables' | 'orders' | 'reports' | 'daily-report' | 'cost-analysis' | 'accounting' | 'mine'
+export type WorkspacePage = 'products' | 'tables' | 'orders' | 'reports' | 'daily-report' | 'cost-analysis' | 'mine'
 
-// Temporarily hide the entry without removing the cost-analysis implementation.
-export const COST_ANALYSIS_ENTRY_ENABLED = false
+export const COST_ANALYSIS_ENTRY_ENABLED = true
 
 export function canViewReports(access: StoreAccess): boolean {
-  return can(access, 'order', 'read') || can(access, 'counter_session', 'read')
+  return can(access, 'counter_order', 'read')
 }
 
 export function canViewCostAnalysis(access: StoreAccess): boolean {
   return access.membership.status === 'active'
     && ['owner', 'manager'].includes(access.membership.role)
-    && (can(access, 'order', 'read') || can(access, 'counter_session', 'read'))
+    && can(access, 'accounting', 'read')
 }
 
 export function workspacePages(access: StoreAccess): WorkspacePage[] {
@@ -22,7 +21,6 @@ export function workspacePages(access: StoreAccess): WorkspacePage[] {
   if (can(access, 'counter_order', 'read')) pages.push('orders')
   if (canViewReports(access)) pages.push('reports')
   if (COST_ANALYSIS_ENTRY_ENABLED && canViewCostAnalysis(access)) pages.push('cost-analysis')
-  if (can(access, 'accounting', 'read')) pages.push('accounting')
   return [...pages, 'mine']
 }
 

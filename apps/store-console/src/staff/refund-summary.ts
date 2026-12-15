@@ -21,13 +21,20 @@ export interface RefundBreakdown {
  */
 export async function loadRefundBreakdown(api: StoreApi, orders: readonly ReportingOrder[]): Promise<RefundBreakdown> {
   const unique = [...new Map(orders.map((order) => [order.tradeOrderUuid ?? order.uuid, order])).values()]
-  let next = 0
   const byOrder = new Map<string, number>()
+  const missing: ReportingOrder[] = []
+  for (const order of unique) {
+    const key = order.tradeOrderUuid ?? order.uuid
+    const amount = order.refundedAmount
+    if (typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0) byOrder.set(key, amount)
+    else missing.push(order)
+  }
+  let next = 0
   let failed = 0
 
   async function worker() {
-    while (next < unique.length) {
-      const order = unique[next++]!
+    while (next < missing.length) {
+      const order = missing[next++]!
       try {
         const preview = await api.refundPreview(order.tradeOrderUuid ?? order.uuid)
         byOrder.set(order.tradeOrderUuid ?? order.uuid, preview.refundedAmount)
@@ -37,7 +44,7 @@ export async function loadRefundBreakdown(api: StoreApi, orders: readonly Report
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(4, unique.length) }, () => worker()))
+  await Promise.all(Array.from({ length: Math.min(4, missing.length) }, () => worker()))
   return {
     byOrder,
     amount: [...byOrder.values()].reduce((total, amount) => total + amount, 0),

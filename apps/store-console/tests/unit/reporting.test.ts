@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  calculatePaymentFee,
   dailyReportCalendarMarker,
   isValidReportDateTimeRange,
+  mergeReportingOrders,
   ordersForRefundReporting,
   readReportTimePreference,
   reportDateTimeKey,
@@ -85,6 +87,86 @@ describe('reporting date-time ranges', () => {
     ], 'custom', 1, now, timeZone, custom)
 
     expect(result.map((item) => item.uuid)).toEqual(['refunded'])
+  })
+
+  it('summarizes gross order amount, discounts and the payment fee base before refunds', () => {
+    const result = summarizeReport([
+      { ...order('paid', '2026-12-04T10:00:00+08:00'), totalAmount: 1590, originalAmount: 1680, discountAmount: 90 },
+      { ...order('pending', '2026-12-04T11:00:00+08:00', 'confirmed', 'pending'), totalAmount: 900, originalAmount: 1000, discountAmount: 100 },
+    ], 'custom', 1, now, timeZone, range('2026-12-04', '00:00:00', '2026-12-04', '23:59:59'))
+
+    expect(result.orderAmount).toBe(2680)
+    expect(result.discountAmount).toBe(190)
+    expect(result.settledBatchCount).toBe(1)
+    expect(result.pendingTableCount).toBe(1)
+    expect(result.settledAmount).toBe(1590)
+    const feeBase = result.orderAmount - result.discountAmount
+    expect(feeBase).toBe(2490)
+    expect(calculatePaymentFee(feeBase)).toBe(9)
+    expect(feeBase - 500 - calculatePaymentFee(feeBase)).toBe(1981)
+  })
+
+  it('keeps fully refunded orders in financial amounts without counting them as settled', () => {
+    const result = summarizeReport([
+      { ...order('refunded', '2026-12-04T10:00:00+08:00', 'refunded', 'refunded'), totalAmount: 1590, originalAmount: 1680, discountAmount: 90 },
+    ], 'custom', 1, now, timeZone, range('2026-12-04', '00:00:00', '2026-12-04', '23:59:59'))
+
+    expect(result.orderAmount).toBe(1680)
+    expect(result.discountAmount).toBe(90)
+    expect(result.settledBatchCount).toBe(0)
+    expect(result.pendingTableCount).toBe(0)
+    expect(calculatePaymentFee(result.orderAmount - result.discountAmount)).toBe(6)
+  })
+
+  it('rounds the default 0.38 percent payment fee to the nearest cent', () => {
+    expect(calculatePaymentFee(100)).toBe(0)
+    expect(calculatePaymentFee(1590)).toBe(6)
+    expect(calculatePaymentFee(2500)).toBe(10)
+    expect(calculatePaymentFee(0)).toBe(0)
+  })
+
+  it('counts settled orders by table and batch but unsettled orders by table', () => {
+    const result = summarizeReport([
+      { ...order('batch-a', '2026-12-04T10:00:00+08:00'), counterUuid: 'table-a' },
+      { ...order('batch-a', '2026-12-04T10:00:00+08:00'), counterUuid: 'table-a' },
+      { ...order('batch-b', '2026-12-04T11:00:00+08:00'), counterUuid: 'table-a' },
+      { ...order('batch-c', '2026-12-04T12:00:00+08:00', 'confirmed', 'pending'), counterUuid: 'table-b' },
+      { ...order('batch-d', '2026-12-04T12:30:00+08:00', 'confirmed', 'pending'), counterUuid: 'table-b' },
+    ], 'custom', 1, now, timeZone, range('2026-12-04', '00:00:00', '2026-12-04', '23:59:59'))
+
+    expect(result.settledBatchCount).toBe(2)
+    expect(result.pendingTableCount).toBe(1)
+  })
+
+  it('combines Store history with live session orders without double-counting shared orders', () => {
+    const history: ReportingOrder[] = [
+      { ...order('history-only', '2026-12-04T09:00:00+08:00'), tradeOrderUuid: 'trade-history-only', totalAmount: 2000 },
+      { ...order('shared-history', '2026-12-04T10:00:00+08:00'), tradeOrderUuid: 'trade-shared', totalAmount: 1590, paymentMethod: 'wechat' },
+    ]
+    const sessions: ReportingOrder[] = [
+      { ...order('shared-session', '2026-12-04T10:00:00+08:00'), tradeOrderUuid: 'trade-shared', totalAmount: 1590 },
+      { ...order('session-only', '2026-12-04T11:00:00+08:00', 'confirmed', 'pending'), tradeOrderUuid: 'trade-session-only', totalAmount: 1000 },
+    ]
+
+    const merged = mergeReportingOrders(history, sessions)
+    const summary = summarizeReport(merged, 'custom', 1, now, timeZone, range('2026-12-04', '00:00:00', '2026-12-04', '23:59:59'))
+
+    expect(merged).toHaveLength(3)
+    expect(new Set(merged.map((item) => item.tradeOrderUuid))).toEqual(new Set(['trade-history-only', 'trade-shared', 'trade-session-only']))
+    expect(summary.totalAmount).toBe(4590)
+    expect(summary.settledAmount).toBe(3590)
+    expect(summary.pendingAmount).toBe(1000)
+    expect(merged.find((item) => item.tradeOrderUuid === 'trade-shared')?.paymentMethod).toBe('wechat')
+  })
+
+  it('uses the recorded session batch instead of the order UUID when the history API provides one', () => {
+    const result = summarizeReport([
+      { ...order('first-trade-order', '2026-12-04T10:00:00+08:00'), counterUuid: 'table-a', counterSessionUuid: 'session-a', batchNumber: '01' },
+      { ...order('same-batch', '2026-12-04T10:01:00+08:00'), counterUuid: 'table-a', counterSessionUuid: 'session-a', batchNumber: '01' },
+      { ...order('next-session', '2026-12-04T11:00:00+08:00'), counterUuid: 'table-a', counterSessionUuid: 'session-b', batchNumber: '01' },
+    ], 'custom', 1, now, timeZone, range('2026-12-04', '00:00:00', '2026-12-04', '23:59:59'))
+
+    expect(result.settledBatchCount).toBe(2)
   })
 
   it('rejects invalid dates and a start later than the end', () => {

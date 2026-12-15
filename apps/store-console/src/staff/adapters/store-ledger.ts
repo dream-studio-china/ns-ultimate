@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ApiError } from './api-client'
 import type { StoreApi } from './live'
 
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -15,10 +16,13 @@ export const accountSchema = z.object({
 
 export const workspaceSchema = z.object({
   book: z.object({
+    id: z.number().int().positive(),
     entity: z.string(),
+    store_uuid: z.string().uuid().nullable().optional(),
     currency: z.string(),
     scale: z.number().int().min(0).max(6),
     opening_date: isoDate,
+    opening_state: z.string().optional(),
     timezone: z.string(),
   }),
   accounts: z.array(accountSchema),
@@ -39,7 +43,13 @@ export const storeMetadataSchema = z.object({
   data: z.record(z.string(), z.unknown()),
 })
 
-export const journalDetailSchema = journalSchema.extend({
+export const journalRegisterSchema = journalSchema.extend({
+  origin: z.enum(['manual', 'opening', 'reversal']),
+  reversal_of: z.string().uuid().nullable(),
+  store_uuid: z.string().uuid().nullable(),
+})
+
+export const journalDetailSchema = journalRegisterSchema.extend({
   lines: z.array(z.object({
     position: z.number(),
     account_code: z.string(),
@@ -47,11 +57,13 @@ export const journalDetailSchema = journalSchema.extend({
     amount: minor,
   })),
   metadata: storeMetadataSchema.optional(),
+  reversed_by: z.string().uuid().nullable().optional(),
 })
 
 export type StoreLedgerAccount = z.infer<typeof accountSchema>
 export type StoreLedgerWorkspace = z.infer<typeof workspaceSchema>
 export type StoreLedgerJournal = z.infer<typeof journalSchema>
+export type StoreLedgerJournalRegister = z.infer<typeof journalRegisterSchema>
 export type StoreLedgerJournalDetail = z.infer<typeof journalDetailSchema>
 export type StoreJournalMetadata = z.infer<typeof storeMetadataSchema>
 
@@ -78,6 +90,26 @@ export function readLedgerWorkspace(api: StoreApi) {
 
 export function readStoreJournals(api: StoreApi, page: number) {
   return api.client.list(`${base(api)}/journals`, journalSchema, page)
+}
+
+const journalRegisterPageSchema = z.object({
+  data: z.array(journalRegisterSchema),
+  paginator: z.object({ page: z.number().int().positive(), has_next: z.boolean() }),
+})
+
+export async function readStoreJournalRegisterPage(
+  api: StoreApi,
+  input: { from?: string; to?: string; page: number; limit?: number },
+) {
+  const query = new URLSearchParams()
+  if (input.from) query.set('from', input.from)
+  if (input.to) query.set('to', input.to)
+  query.set('page', String(input.page))
+  query.set('limit', String(input.limit ?? 100))
+  const response = await api.client.request(`${base(api)}/journals?${query}`)
+  const parsed = journalRegisterPageSchema.safeParse(response)
+  if (!parsed.success || parsed.data.paginator.page !== input.page) throw new ApiError('invalid')
+  return parsed.data
 }
 
 export function readStoreJournal(api: StoreApi, id: string) {

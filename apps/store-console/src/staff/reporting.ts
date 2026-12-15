@@ -1,3 +1,5 @@
+import type { TradeOrderRow } from './adapters/live'
+
 export type ReportRange = 'today' | 'week' | 'month' | 'custom'
 export type ReportPaymentMethod = 'wechat' | 'alipay' | 'cash' | 'other' | 'unrecorded'
 
@@ -31,6 +33,13 @@ export interface DailyReportSummary {
   averageDayCount: number
 }
 
+export const DEFAULT_PAYMENT_FEE_RATE = 0.0038
+
+export function calculatePaymentFee(paymentBaseAmount: number, rate = DEFAULT_PAYMENT_FEE_RATE): number {
+  if (!Number.isFinite(paymentBaseAmount) || !Number.isFinite(rate) || paymentBaseAmount <= 0 || rate <= 0) return 0
+  return Math.round(paymentBaseAmount * rate)
+}
+
 export type DailyReportCalendarMarkerName = 'newYear' | 'springFestival' | 'qingming' | 'laborDay' | 'dragonBoat' | 'midAutumn' | 'nationalDay' | 'weekend'
 
 export interface DailyReportCalendarMarker {
@@ -41,6 +50,11 @@ export interface DailyReportCalendarMarker {
 export interface ReportingOrder {
   uuid: string
   tradeOrderUuid?: string
+  counterUuid?: string
+  counterCode?: string
+  counterName?: string
+  counterSessionUuid?: string | null
+  batchNumber?: string | null
   status: string
   paymentStatus?: string | null
   paymentMethod?: string | null
@@ -48,6 +62,7 @@ export interface ReportingOrder {
   totalAmount: number
   originalAmount?: number | null
   discountAmount?: number | null
+  refundedAmount?: number | null
   currency: string
   createdAt: string
   orderSnapshot?: unknown
@@ -55,6 +70,7 @@ export interface ReportingOrder {
 
 interface ReportingCounterOrder {
   uuid: string
+  tradeOrderUuid?: string
   status: string
   paymentStatus?: string | null
   paymentMethod?: string | null
@@ -69,11 +85,12 @@ interface ReportingCounterOrder {
 
 export interface ReportingCounterSession {
   ordersVisible: boolean
+  counter?: { uuid: string; code?: string; name?: string }
   orders?: readonly ReportingCounterOrder[]
 }
 
 export interface ReportingOrderSource {
-  allCounterSessions(): Promise<readonly ReportingCounterSession[]>
+  allTradeOrders(): Promise<{ items: readonly TradeOrderRow[]; total: number }>
 }
 
 export function reportingOrdersFromCounterSessions(tables: readonly ReportingCounterSession[]): ReportingOrder[] {
@@ -81,10 +98,16 @@ export function reportingOrdersFromCounterSessions(tables: readonly ReportingCou
   for (const table of tables) {
     if (!table.ordersVisible) continue
     for (const order of table.orders ?? []) {
-      if (orders.has(order.uuid)) continue
-      orders.set(order.uuid, {
+      const counterUuid = table.counter?.uuid
+      const key = `${counterUuid ?? ''}:${order.uuid}`
+      if (orders.has(key)) continue
+      const tradeOrderUuid = order.tradeOrderUuid ?? order.uuid
+      orders.set(key, {
         uuid: order.uuid,
-        tradeOrderUuid: order.uuid,
+        tradeOrderUuid,
+        ...(counterUuid ? { counterUuid } : {}),
+        ...(table.counter?.code ? { counterCode: table.counter.code } : {}),
+        ...(table.counter?.name ? { counterName: table.counter.name } : {}),
         status: order.status,
         paymentStatus: order.paymentStatus ?? null,
         paymentMethod: order.paymentMethod ?? null,
@@ -101,9 +124,86 @@ export function reportingOrdersFromCounterSessions(tables: readonly ReportingCou
   return [...orders.values()]
 }
 
-/** Reporting reads Trade Orders from the deployed counter-order query, never StoreOrder projections. */
+/** A settled report row is one batch in one counter session, even when read twice. */
+export function reportingBatchKey(order: Pick<ReportingOrder, 'counterUuid' | 'counterSessionUuid' | 'batchNumber' | 'tradeOrderUuid' | 'uuid'>): string {
+  if (order.batchNumber) return `${order.counterUuid ?? ''}:${order.counterSessionUuid ?? ''}:${order.batchNumber}`
+  return `${order.counterUuid ?? ''}:${order.tradeOrderUuid ?? order.uuid}`
+}
+
+/** Unsettled orders are summarized by table, regardless of how many open batches it has. */
+export function reportingTableKey(order: Pick<ReportingOrder, 'counterUuid' | 'tradeOrderUuid' | 'uuid'>): string {
+  return order.counterUuid ?? order.tradeOrderUuid ?? order.uuid
+}
+
+/** Store-wide Trade order history remains readable after a counter session is closed. */
+export function reportingOrdersFromTradeOrders(rows: readonly TradeOrderRow[]): ReportingOrder[] {
+  const orders = new Map<string, ReportingOrder>()
+  for (const row of rows) {
+    if (orders.has(row.tradeOrderUuid)) continue
+    orders.set(row.tradeOrderUuid, {
+      uuid: row.storeOrderUuid ?? row.tradeOrderUuid,
+      tradeOrderUuid: row.tradeOrderUuid,
+      ...(row.counter ? {
+        counterUuid: row.counter.uuid,
+        counterCode: row.counter.code,
+        counterName: row.counter.name,
+      } : {}),
+      ...(row.counterSessionUuid ? { counterSessionUuid: row.counterSessionUuid } : {}),
+      ...(row.batchNumber ? { batchNumber: row.batchNumber } : {}),
+      status: row.status,
+      paymentStatus: row.paymentStatus,
+      paymentMethod: row.paymentMethod,
+      paidAt: row.paidAt,
+      totalAmount: row.totalAmount,
+      originalAmount: row.originalAmount,
+      discountAmount: row.discountAmount,
+      refundedAmount: row.refundedAmount,
+      currency: row.currency,
+      createdAt: row.createdAt,
+    })
+  }
+  return [...orders.values()]
+}
+
+/** Combine daily Store history with live counter rows without double-counting shared orders. */
+export function mergeReportingOrders(
+  history: readonly ReportingOrder[],
+  sessions: readonly ReportingOrder[],
+): ReportingOrder[] {
+  const orders = new Map<string, ReportingOrder>()
+  for (const order of history) {
+    const key = order.tradeOrderUuid ?? order.uuid
+    if (!orders.has(key)) orders.set(key, order)
+  }
+  for (const order of sessions) {
+    const key = order.tradeOrderUuid ?? order.uuid
+    const existing = orders.get(key)
+    if (!existing) {
+      orders.set(key, order)
+      continue
+    }
+    // Counter rows keep the live payment state while Store history retains
+    // session/batch metadata that the counter list does not expose.
+    orders.set(key, {
+      ...existing,
+      status: order.status,
+      paymentStatus: order.paymentStatus ?? existing.paymentStatus,
+      paymentMethod: order.paymentMethod ?? existing.paymentMethod,
+      paidAt: order.paidAt ?? existing.paidAt,
+      totalAmount: order.totalAmount,
+      originalAmount: order.originalAmount ?? existing.originalAmount,
+      discountAmount: order.discountAmount ?? existing.discountAmount,
+      counterUuid: order.counterUuid ?? existing.counterUuid,
+      counterCode: order.counterCode ?? existing.counterCode,
+      counterName: order.counterName ?? existing.counterName,
+      orderSnapshot: existing.orderSnapshot ?? order.orderSnapshot,
+    })
+  }
+  return [...orders.values()]
+}
+
 export async function loadTradeReportingOrders(api: ReportingOrderSource): Promise<ReportingOrder[]> {
-  return reportingOrdersFromCounterSessions(await api.allCounterSessions())
+  return reportingOrdersFromTradeOrders((await api.allTradeOrders()).items)
 }
 
 export interface ReportingWindow {
@@ -123,6 +223,10 @@ export interface ReportSummary {
   orders: ReportingOrder[]
   settledOrders: ReportingOrder[]
   pendingOrders: ReportingOrder[]
+  orderAmount: number
+  discountAmount: number
+  settledBatchCount: number
+  pendingTableCount: number
   totalAmount: number
   settledAmount: number
   pendingAmount: number
@@ -385,6 +489,30 @@ function snapshotProducts(order: ReportingOrder): { name: string; quantity: numb
   })
 }
 
+function reportingOrderAmount(order: ReportingOrder): number {
+  const original = order.originalAmount
+  if (original !== null && original !== undefined && Number.isFinite(original) && original >= 0) return original
+  const recordedDiscount = order.discountAmount
+  if (recordedDiscount !== null && recordedDiscount !== undefined && Number.isFinite(recordedDiscount) && recordedDiscount >= 0) return order.totalAmount + recordedDiscount
+  return order.totalAmount
+}
+
+function reportingDiscountAmount(order: ReportingOrder): number {
+  const recordedDiscount = order.discountAmount
+  if (recordedDiscount !== null && recordedDiscount !== undefined && Number.isFinite(recordedDiscount) && recordedDiscount >= 0) return recordedDiscount
+  const original = order.originalAmount
+  return original !== null && original !== undefined && Number.isFinite(original) && original >= 0
+    ? Math.max(0, original - order.totalAmount)
+    : 0
+}
+
+function orderHasPaymentRecord(order: ReportingOrder): boolean {
+  if (orderPaymentState(order).settled) return true
+  const { snapshot } = paymentSnapshot(order)
+  const states = [order.status, order.paymentStatus ?? '', stringValue(snapshot.status) ?? '', stringValue(snapshot.paymentStatus) ?? ''].map((value) => value.toLowerCase())
+  return states.some((state) => paidStatuses.has(state) || refundedStatuses.has(state))
+}
+
 export function summarizeReport(orders: ReportingOrder[], range: ReportRange, reportingDay: number, now: Date, timeZone: string, customRange?: ReportDateTimeRange): ReportSummary {
   const today = reportDateKey(now, timeZone)
   const window = reportWindow(range, reportingDay, now, timeZone, customRange)
@@ -394,6 +522,10 @@ export function summarizeReport(orders: ReportingOrder[], range: ReportRange, re
   })
   const settled = included.filter((order) => orderPaymentState(order).settled)
   const pending = included.filter((order) => !orderPaymentState(order).settled)
+  // Refunded orders are loaded separately because their current status no longer
+  // proves settlement. Include them in the gross/discount totals so the refund
+  // row can be deducted without losing the original order amount.
+  const financialOrders = [...new Map([...included, ...ordersForRefundReporting(orders, range, reportingDay, now, timeZone, customRange)].map((order) => [reportingBatchKey(order), order])).values()]
   const products = new Map<string, ReportProduct>()
   for (const order of included) for (const item of snapshotProducts(order)) {
     const previous = products.get(item.name)
@@ -404,12 +536,21 @@ export function summarizeReport(orders: ReportingOrder[], range: ReportRange, re
     const method = orderPaymentState(order).method
     paymentTotals.set(method, (paymentTotals.get(method) ?? 0) + order.totalAmount)
   }
+  const orderAmount = financialOrders.reduce((total, order) => total + reportingOrderAmount(order), 0)
+  const discountAmount = financialOrders.reduce((total, order) => total + reportingDiscountAmount(order), 0)
+  const financialPendingOrders = financialOrders.filter((order) => !orderHasPaymentRecord(order))
   const totalAmount = included.reduce((total, order) => total + order.totalAmount, 0)
   const settledAmount = settled.reduce((total, order) => total + order.totalAmount, 0)
   return {
     orders: included,
     settledOrders: settled,
     pendingOrders: pending,
+    orderAmount,
+    discountAmount,
+    // Refunded orders stay in the financial amount rows, but they are no longer
+    // counted as settled batches in the order summary.
+    settledBatchCount: new Set(settled.map(reportingBatchKey)).size,
+    pendingTableCount: new Set(financialPendingOrders.map(reportingTableKey)).size,
     totalAmount,
     settledAmount,
     pendingAmount: totalAmount - settledAmount,
