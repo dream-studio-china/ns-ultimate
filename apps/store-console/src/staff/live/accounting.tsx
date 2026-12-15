@@ -47,19 +47,23 @@ export function LiveAccounting({ api, access }: { api: StoreApi; access: StoreAc
 function StoreBook({ api, access, workspace }: { api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace }) {
   const { t } = useI18n()
   const { book } = workspace
-  const [selected, setSelected] = useState('')
-  const [detail, setDetail] = useState<StoreLedgerJournalDetail | null>(null)
-  const [error, setError] = useState<MessageKey | null>(null)
+  const [selected, setSelected] = useState<{ id: string; detail?: StoreLedgerJournalDetail; error?: MessageKey } | null>(null)
+  const { detail, error } = selected ?? {}
   const load = useCallback((page: number) => readStoreJournals(api, page), [api])
   const state = usePage(load)
-  const loadDetail = useCallback((id: string) => {
-    setDetail(null); setError(null)
-    void readStoreJournal(api, id).then(result => setDetail(result)).catch(cause => setError(errorKey(cause)))
-  }, [api])
-  const refresh = useCallback((id?: string) => {
+  useEffect(() => {
+    if (!selected || selected.detail || selected.error) return
+    // Each selection is a distinct request, even when reopening the same journal.
+    void readStoreJournal(api, selected.id).then(result => {
+      setSelected(current => current === selected ? { ...selected, detail: result } : current)
+    }).catch(cause => {
+      setSelected(current => current === selected ? { ...selected, error: errorKey(cause) } : current)
+    })
+  }, [api, selected])
+  function refresh(id: string) {
     state.reload()
-    if (id) setSelected(id), loadDetail(id)
-  }, [loadDetail, state])
+    setSelected(current => current === selected ? { id } : current)
+  }
 
   return <>
     <h2>{book.entity}</h2>
@@ -68,17 +72,16 @@ function StoreBook({ api, access, workspace }: { api: StoreApi; access: StoreAcc
     {error && <p role="alert">{t(error)}</p>}
     <ListFeedback state={state} empty="accountingNoJournals" hint="accountingReadOnly" icon={ReceiptText} />
     <ul>{state.items.map(row => <li key={row.id}><button type="button" onClick={() => {
-      if (selected === row.id) return
-      setSelected(row.id); loadDetail(row.id)
+      if (selected?.id !== row.id || error) setSelected({ id: row.id })
     }}>{row.accounting_date} · {row.number ?? '—'} · {row.summary} · {t(states[row.state])}</button></li>)}</ul>
     <PageControls state={state} />
     {selected && !detail && !error && <p role="status">{t('loadingRecords')}</p>}
-    {detail && <JournalDetail api={api} access={access} workspace={workspace} detail={detail} onUpdated={refresh} onClose={() => { setSelected(''); setDetail(null) }} />}
+    {detail && detail.id === selected?.id && <JournalDetail api={api} access={access} workspace={workspace} detail={detail} onUpdated={refresh} onClose={() => setSelected(null)} />}
     <TrialBalance api={api} workspace={workspace} />
   </>
 }
 
-function QuickEntry({ api, access, workspace, saved }: { api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace; saved: (id?: string) => void }) {
+function QuickEntry({ api, access, workspace, saved }: { api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace; saved: (id: string) => void }) {
   const { t } = useI18n()
   const { book } = workspace
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: book.timezone }).format(new Date())
@@ -209,7 +212,7 @@ function QuickEntry({ api, access, workspace, saved }: { api: StoreApi; access: 
 }
 
 function JournalDetail({ api, access, workspace, detail, onUpdated, onClose }: {
-  api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace; detail: StoreLedgerJournalDetail; onUpdated: (id?: string) => void; onClose: () => void
+  api: StoreApi; access: StoreAccess; workspace: StoreLedgerWorkspace; detail: StoreLedgerJournalDetail; onUpdated: (id: string) => void; onClose: () => void
 }) {
   const { t } = useI18n()
   const [reason, setReason] = useState('')
