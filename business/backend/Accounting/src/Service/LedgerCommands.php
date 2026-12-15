@@ -130,7 +130,7 @@ final class LedgerCommands
         $result = match ($action) {
             'unbind-store' => $this->unbindStore($book, $data['id']),
             'save-account', 'create-account', 'update-account' => $this->saveAccount($book, $action, $data),
-            'add-period', 'lock-period', 'reopen-period' => $this->period($book, $action, $data),
+            'lock-period', 'reopen-period' => $this->period($book, $action, $data),
             'approve-zero-opening' => $this->approveZero($book),
             'create-draft', 'update-draft' => $this->saveDraft($book, $data),
             'void-draft' => $this->voidDraft($book, $data),
@@ -200,14 +200,14 @@ final class LedgerCommands
             throw new LedgerError('date_before_opening', 409);
         }
         $period = $this->storage->period($book, $month);
-        if ($action === 'add-period') {
-            if ($period !== null) {
-                throw new LedgerError('period_already_exists', 409);
+        if ($action === 'lock-period') {
+            if ($period === null) {
+                $period = new AccountingPeriod($book, $month);
+                $this->storage->add($period);
             }
-            $this->storage->add(new AccountingPeriod($book, $month));
+            $period->lock();
         } else {
-            $period ??= throw new LedgerError('period_state_conflict', 409);
-            $action === 'lock-period' ? $period->lock() : $period->reopen();
+            ($period ?? throw new LedgerError('period_state_conflict', 409))->reopen();
         }
 
         return ['id' => $month];
@@ -359,7 +359,8 @@ final class LedgerCommands
         if ($date < $opening || ($journal->isOpening() && $date !== $opening)) {
             throw new LedgerError('invalid_accounting_date', 409);
         }
-        if (!$this->storage->period($book, substr($date, 0, 7))?->isOpen()) {
+        $period = $this->storage->period($book, substr($date, 0, 7));
+        if ($period !== null && !$period->isOpen()) {
             throw new LedgerError('period_not_open', 409);
         }
     }
@@ -412,7 +413,6 @@ final class LedgerCommands
         $fields = match ($action) {
             'initialize' => ['entity', 'currency', 'scale', 'timezone', 'opening_date'],
             'save-account', 'create-account', 'update-account' => ['code', 'name', 'classification', 'normal_side', 'active', 'postable'],
-            'add-period' => ['month'],
             'lock-period', 'reopen-period' => ['month', 'reason', 'command_id'],
             'approve-zero-opening' => ['reason', 'command_id'],
             'bind-store' => ['store_uuid'],

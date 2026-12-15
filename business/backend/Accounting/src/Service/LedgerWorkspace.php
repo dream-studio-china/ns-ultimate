@@ -102,7 +102,7 @@ final class LedgerWorkspace
     /** @return list<array{month: string, state: string}> */
     public function periods(int $bookId = AccountingBook::ID): array
     {
-        $periods = $this->em->getRepository(AccountingPeriod::class)->findBy(['book' => $bookId], ['month' => 'DESC']);
+        $periods = $this->em->getRepository(AccountingPeriod::class)->findBy(['book' => $bookId, 'state' => 'locked'], ['month' => 'DESC']);
 
         return array_map(static fn (AccountingPeriod $period) => ['month' => $period->getMonth(), 'state' => $period->getState()], $periods);
     }
@@ -110,8 +110,12 @@ final class LedgerWorkspace
     /** @return array{month: string, state: string}|null */
     public function period(string $month, int $bookId = AccountingBook::ID): ?array
     {
+        $book = $this->em->find(AccountingBook::class, $bookId);
+        if ($book === null || $month < $book->getOpeningDate()->format('Y-m')) {
+            return null;
+        }
         $period = $this->em->find(AccountingPeriod::class, ['book' => $bookId, 'month' => $month]);
 
-        return $period === null ? null : ['month' => $period->getMonth(), 'state' => $period->getState()];
+        return ['month' => $month, 'state' => $period?->getState() ?? 'open'];
     }
 }

@@ -88,7 +88,6 @@ final class StoreLedgerApiTest extends KernelTestCase
                     'code' => $code, 'name' => $code, 'classification' => $class, 'normal_side' => $side, 'active' => true, 'postable' => true,
                 ]));
             }
-            $this->data($this->call($path.'/accounting-periods', $headToken, ['month' => '2026-01']));
             $this->data($this->call($path.'/commands/approve-zero-opening', $headToken, ['reason' => 'Fixture', 'command_id' => UUID::v4()]));
             $amount = (string) ($i + 1);
             $journal = $this->data($this->call($path.'/journals', $headToken, [

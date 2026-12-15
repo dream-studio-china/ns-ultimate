@@ -35,7 +35,7 @@ final class LedgerController extends RestController
     use LedgerControllerSupport;
 
     private const COMMANDS = [
-        'initialize' => 'configure', 'save-account' => 'configure', 'add-period' => 'configure', 'bind-store' => 'configure', 'unbind-store' => 'configure',
+        'initialize' => 'configure', 'save-account' => 'configure', 'bind-store' => 'configure', 'unbind-store' => 'configure',
         'lock-period' => 'lock', 'reopen-period' => 'reopen', 'approve-zero-opening' => 'post',
         'create-draft' => 'draft', 'update-draft' => 'draft', 'void-draft' => 'draft',
         'post' => 'post', 'reverse' => 'reverse',
@@ -192,16 +192,6 @@ final class LedgerController extends RestController
             $period = $this->workspaceService->period($month, $this->headquartersBookId()) ?? throw new LedgerError('period_not_found', 404);
 
             return ['id' => $month] + $period;
-        });
-    }
-
-    #[Route('/accounting-periods', name: 'periods_create', methods: ['POST'])]
-    public function createPeriod(Request $request): Response
-    {
-        return $this->respond('configure', function (User $user) use ($request): Response {
-            $result = $this->execute($user, 'add-period', $request);
-
-            return $this->success((object) ['id' => $result['id'], 'month' => $result['id'], 'state' => 'open'], status: 201);
         });
     }
 

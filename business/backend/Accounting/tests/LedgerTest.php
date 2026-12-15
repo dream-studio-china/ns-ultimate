@@ -46,8 +46,6 @@ final class LedgerTest extends TestCase
         $this->account('CASH', 'asset', 'debit');
         $this->account('EXPENSE', 'expense', 'debit');
         $this->account('EQUITY', 'equity', 'credit');
-        $this->runCommand('add-period', ['month' => '2026-01']);
-        $this->runCommand('add-period', ['month' => '2026-02']);
     }
 
     public function testCashRetirementPreviewLeavesLegacySchemaAndDataIntact(): void
@@ -92,8 +90,11 @@ final class LedgerTest extends TestCase
         self::assertSame(['10000', '8000'], array_column($cash['rows'], 'balance'));
         self::assertSame($before, $this->queries->report('trial', $parameters + ['cutoff' => $before['cutoff']]));
         $backdated = $this->draft('1', '2026-01-03', 'EXPENSE', 'CASH');
+        self::assertSame(0, (int) $this->db->fetchOne('SELECT COUNT(*) FROM ns_accounting_period'));
         $this->runCommand('lock-period', ['month' => '2026-01', 'reason' => 'Month end', 'command_id' => UUID::v4()]);
+        self::assertSame('locked', $this->db->fetchOne("SELECT state FROM ns_accounting_period WHERE month = '2026-01'"));
         $this->assertError('period_not_open', fn () => $this->post($backdated));
+        $this->assertError('period_state_conflict', fn () => $this->runCommand('lock-period', ['month' => '2026-01', 'reason' => 'Duplicate', 'command_id' => UUID::v4()]));
         $this->account('EXPENSE', 'expense', 'debit', false);
         $reverseInput = ['id' => $expense['id'], 'accounting_date' => '2026-02-01', 'reason' => 'Incorrect expense', 'command_id' => UUID::v4()];
         $reversed = $this->runCommand('reverse', $reverseInput);
@@ -108,6 +109,21 @@ final class LedgerTest extends TestCase
         $this->runCommand('reopen-period', ['month' => '2026-01', 'reason' => 'Approved reopen', 'command_id' => UUID::v4()]);
         $this->assertError('account_not_postable', fn () => $this->post($backdated));
         self::assertSame('draft', $this->queries->journal($backdated['id'], false)['state']);
+    }
+
+    public function testMonthsOpenByDefaultAndInvalidPeriodCommandsFail(): void
+    {
+        $this->assertError('period_state_conflict', fn () => $this->runCommand('reopen-period', [
+            'month' => '2026-01', 'reason' => 'Never locked', 'command_id' => UUID::v4(),
+        ]));
+        $this->assertError('date_before_opening', fn () => $this->runCommand('lock-period', [
+            'month' => '2025-12', 'reason' => 'Before opening', 'command_id' => UUID::v4(),
+        ]));
+        $this->assertError('unknown_command', fn () => $this->runCommand('add-period', ['month' => '2026-01']));
+
+        $this->runCommand('approve-zero-opening', ['reason' => 'No opening position', 'command_id' => UUID::v4()]);
+        $this->post($this->draft('10', '2026-03-15', 'EXPENSE', 'CASH'));
+        self::assertSame('10', $this->queries->report('trial', ['from' => '2026-03-01', 'to' => '2026-03-31'])['totals']['closing_debit']);
     }
 
     public function testExactMoneyValidationAndZeroOpening(): void
