@@ -1,0 +1,458 @@
+import { MAX_INT64, addChecked, byteLength, isIsoDate, lineAmountMinor, parseDecimalToMinor, parseQuantity, type QuantityUnit } from './money'
+import { MAX_ATTACHMENTS, MAX_ATTACHMENT_URL_BYTES, resolveAttachmentUrl } from './files'
+
+export type Classification = 'asset' | 'liability' | 'equity' | 'revenue' | 'expense'
+export type NormalSide = 'debit' | 'credit'
+export type JournalState = 'draft' | 'posted' | 'voided'
+
+export interface LedgerAccount {
+  code: string
+  name: string
+  classification: Classification
+  normal_side: NormalSide
+  active: boolean
+  postable: boolean
+}
+
+export interface AccountingBook {
+  id: number
+  entity: string
+  currency: string
+  scale: number
+  timezone: string
+  opening_date: string
+  opening_state: string
+  store_uuid?: string | null
+}
+
+export interface AccountingPeriod {
+  month: string
+  state: string
+}
+
+export interface BoundStore {
+  uuid: string
+  code?: string
+  name?: string
+  currency?: string
+}
+
+export interface FinanceWorkspace {
+  book: AccountingBook | null
+  accounts: LedgerAccount[]
+  periods: AccountingPeriod[]
+  capabilities: string[]
+  store_uuids: string[]
+  stores?: BoundStore[]
+}
+
+export interface JournalRow {
+  id: string
+  accounting_date: string
+  summary: string
+  origin: string
+  state: JournalState
+  revision: number
+  number: string | null
+  reversal_of: string | null
+  store_uuid?: string | null
+}
+
+export interface JournalLine {
+  account_code: string
+  side: 'debit' | 'credit'
+  amount: string
+  description?: string
+  position?: number
+}
+
+export interface JournalDetail extends JournalRow {
+  store_uuid?: string | null
+  attachments?: string[]
+  metadata?: Record<string, unknown> | null
+  lines: JournalLine[]
+  evidence?: string
+  reversed_by?: string | null
+  posted_at?: string | null
+  posted_by?: string | null
+}
+
+export interface AccountMapping {
+  purchaseDebit: string
+  payableCredit: string
+  settlementDebit: string
+  settlementCredit: string
+}
+
+export type MappingField = keyof AccountMapping
+export const MAPPING_FIELDS: MappingField[] = ['purchaseDebit', 'payableCredit', 'settlementDebit', 'settlementCredit']
+
+export function mappingError(accounts: LedgerAccount[], field: MappingField, code: string): string | null {
+  if (!code) return 'missing'
+  const account = accounts.find((entry) => entry.code === code)
+  if (!account) return 'missing'
+  if (!account.active || !account.postable) return 'not_postable'
+  if (field === 'purchaseDebit') return (account.classification === 'asset' || account.classification === 'expense') && account.normal_side === 'debit' ? null : 'wrong_class'
+  if (field === 'payableCredit') return account.classification === 'liability' && account.normal_side === 'credit' ? null : 'wrong_class'
+  return account.classification === 'asset' && account.normal_side === 'debit' ? null : 'wrong_class'
+}
+
+export function mappingErrors(accounts: LedgerAccount[], mapping: Partial<AccountMapping>, fields: MappingField[] = MAPPING_FIELDS): Partial<Record<MappingField, string>> {
+  const errors: Partial<Record<MappingField, string>> = {}
+  for (const field of fields) {
+    const error = mappingError(accounts, field, mapping[field] ?? '')
+    if (error) errors[field] = error
+  }
+  return errors
+}
+
+export function mappingIsValid(accounts: LedgerAccount[], mapping: Partial<AccountMapping> | null | undefined): mapping is AccountMapping {
+  return Boolean(mapping) && MAPPING_FIELDS.every((field) => mappingError(accounts, field, mapping?.[field] ?? '') === null)
+}
+
+export function purchaseMappingValid(accounts: LedgerAccount[], mapping: Partial<AccountMapping> | null | undefined): mapping is Pick<AccountMapping, 'purchaseDebit' | 'payableCredit'> & Partial<AccountMapping> {
+  return Boolean(mapping) && Object.keys(mappingErrors(accounts, mapping ?? {}, ['purchaseDebit', 'payableCredit'])).length === 0
+}
+
+export function settlementMappingValid(accounts: LedgerAccount[], mapping: Partial<AccountMapping> | null | undefined): mapping is Pick<AccountMapping, 'settlementDebit' | 'settlementCredit'> & Partial<AccountMapping> {
+  return Boolean(mapping) && Object.keys(mappingErrors(accounts, mapping ?? {}, ['settlementDebit', 'settlementCredit'])).length === 0
+}
+
+export interface PurchaseItemInput {
+  key: string
+  name: string
+  unit: QuantityUnit | ''
+  quantity: string
+  price: string
+  originalPrice: string
+  difference: string
+}
+
+export interface PurchaseFormInput {
+  pricingMode: 'store' | 'purchase'
+  deliveryNo: string
+  deliveryDate: string
+  accountingDate: string
+  supplier: string
+  freight: string
+  originalTotal: string
+  items: PurchaseItemInput[]
+}
+
+export interface JournalCreatePayload {
+  origin: 'manual'
+  accounting_date: string
+  summary: string
+  lines: JournalLine[]
+  evidence: ''
+  attachments: string[]
+  metadata: { schema: 1; data: Record<string, unknown> }
+  store_uuid: string
+  command_id: string
+}
+
+export interface DeliveryMetadataItem {
+  name: string
+  quantity: string
+  unit: QuantityUnit
+  grams?: string
+  storePriceMinorPerKg?: string
+  storePriceMinorPerPiece?: string
+  lineMinor: string
+}
+
+export interface DeliveryMetadata {
+  schema: 1
+  data: {
+    template: 'delivery_cost'
+    deliveryNo: string
+    deliveryDate: string
+    supplier?: string
+    items: DeliveryMetadataItem[]
+    freightMinor: string
+    totalMinor: string
+  }
+}
+
+export type PurchaseBuildResult =
+  | { ok: true; payload: JournalCreatePayload; metadata: DeliveryMetadata; storeTotalMinor: bigint; originalTotalMinor: bigint | null }
+  | { ok: false; errors: string[] }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+export const isUuid = (value: string) => UUID.test(value)
+
+function httpUrl(value: string): boolean {
+  if (byteLength(value) > MAX_ATTACHMENT_URL_BYTES || /[\u0000-\u001f\u007f]/.test(value)) return false
+  try {
+    const url = new URL(value)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+  } catch {
+    return false
+  }
+}
+
+export function validateAttachmentList(attachments: string[]): string | null {
+  if (!Array.isArray(attachments) || attachments.length === 0) return 'attachments_required'
+  if (attachments.length > MAX_ATTACHMENTS) return 'attachments_too_many'
+  for (const url of attachments) {
+    if (typeof url !== 'string' || !httpUrl(url)) return 'attachment_invalid'
+  }
+  return null
+}
+
+export function compactMetadataBytes(metadata: unknown): number {
+  return byteLength(JSON.stringify(metadata))
+}
+
+export function buildPurchaseDraft(input: {
+  form: PurchaseFormInput
+  book: AccountingBook
+  storeUuid: string
+  accounts: LedgerAccount[]
+  mapping: Partial<AccountMapping> | null | undefined
+  attachments: string[]
+  commandId: string
+}): PurchaseBuildResult {
+  const errors: string[] = []
+  const { form, book, storeUuid, accounts, mapping, attachments, commandId } = input
+  if (!isUuid(storeUuid)) errors.push('store_required')
+  const deliveryNo = form.deliveryNo.trim()
+  if (!deliveryNo) errors.push('delivery_no_required')
+  else if (byteLength(deliveryNo) > 120) errors.push('delivery_no_too_long')
+  if (!isIsoDate(form.deliveryDate)) errors.push('delivery_date_invalid')
+  if (!isIsoDate(form.accountingDate)) errors.push('accounting_date_invalid')
+  const supplier = form.supplier.trim()
+  if (supplier && byteLength(supplier) > 160) errors.push('supplier_too_long')
+
+  const mapErrors = mappingErrors(accounts, mapping ?? {}, ['purchaseDebit', 'payableCredit'])
+  if (Object.keys(mapErrors).length) errors.push('mapping_invalid')
+
+  const freight = parseDecimalToMinor(form.freight, book.scale, { allowZero: true })
+  if (!freight.ok) errors.push('freight_invalid')
+
+  const attachmentError = validateAttachmentList(attachments)
+  if (attachmentError) errors.push(attachmentError)
+
+  if (!Array.isArray(form.items) || form.items.length === 0) errors.push('items_required')
+  if (form.items.length > 100) errors.push('items_too_many')
+  if (form.pricingMode === 'purchase' && form.items.some((item) => item.unit === 'piece')) errors.push('purchase_mode_weight_only')
+
+  const items: DeliveryMetadataItem[] = []
+  let storeLinesSum = 0n
+  let originalLinesSum = 0n
+  let itemInvalid = false
+  let totalInvalid = false
+  for (const item of form.items) {
+    const name = item.name.trim()
+    if (!name) { errors.push('item_name_required'); itemInvalid = true; continue }
+    if (byteLength(name) > 160) { errors.push('item_name_too_long'); itemInvalid = true; continue }
+    if (!item.unit) { errors.push('item_unit_required'); itemInvalid = true; continue }
+    const parsed = parseQuantity(item.quantity, item.unit)
+    if (!parsed.ok) { errors.push('item_quantity_invalid'); itemInvalid = true; continue }
+    let storePriceMinor: bigint
+    let originalLine = 0n
+    if (form.pricingMode === 'purchase') {
+      if (item.unit === 'piece') { errors.push('purchase_mode_weight_only'); itemInvalid = true; continue }
+      const original = parseDecimalToMinor(item.originalPrice, book.scale, { allowZero: false })
+      const difference = parseDecimalToMinor(item.difference, book.scale, { allowZero: true })
+      if (!original.ok || !difference.ok) { errors.push('item_price_invalid'); itemInvalid = true; continue }
+      storePriceMinor = original.value + difference.value
+      if (storePriceMinor <= 0n || storePriceMinor > MAX_INT64) { errors.push('item_price_invalid'); itemInvalid = true; continue }
+      originalLine = lineAmountMinor(original.value, parsed.value)
+      if (originalLine <= 0n || originalLine > MAX_INT64) { errors.push('item_line_zero'); itemInvalid = true; continue }
+      const nextOriginal = addChecked(originalLinesSum, originalLine)
+      if (nextOriginal === null) { errors.push('total_overflow'); totalInvalid = true; itemInvalid = true; continue }
+      originalLinesSum = nextOriginal
+    } else {
+      const price = parseDecimalToMinor(item.price, book.scale, { allowZero: false })
+      if (!price.ok) { errors.push('item_price_invalid'); itemInvalid = true; continue }
+      storePriceMinor = price.value
+    }
+    const storeLine = lineAmountMinor(storePriceMinor, parsed.value)
+    if (storeLine <= 0n || storeLine > MAX_INT64) { errors.push('item_line_zero'); itemInvalid = true; continue }
+    const nextStore = addChecked(storeLinesSum, storeLine)
+    if (nextStore === null) { errors.push('total_overflow'); totalInvalid = true; itemInvalid = true; continue }
+    storeLinesSum = nextStore
+    if (item.unit === 'piece') {
+      items.push({
+        name,
+        quantity: parsed.value.quantity,
+        unit: 'piece',
+        storePriceMinorPerPiece: storePriceMinor.toString(),
+        lineMinor: storeLine.toString(),
+      })
+    } else {
+      items.push({
+        name,
+        quantity: parsed.value.quantity,
+        unit: item.unit,
+        grams: parsed.value.grams!.toString(),
+        storePriceMinorPerKg: storePriceMinor.toString(),
+        lineMinor: storeLine.toString(),
+      })
+    }
+  }
+  if (itemInvalid || totalInvalid) return { ok: false, errors: [...new Set(errors)] }
+  if (!freight.ok) return { ok: false, errors: [...new Set(errors)] }
+
+  let originalTotal: bigint | null = null
+  if (form.pricingMode === 'purchase') {
+    const expected = addChecked(originalLinesSum, freight.value)
+    if (expected === null) return { ok: false, errors: [...new Set([...errors, 'total_overflow'])] }
+    const given = parseDecimalToMinor(form.originalTotal, book.scale, { allowZero: false })
+    if (!given.ok) return { ok: false, errors: [...new Set([...errors, 'original_total_invalid'])] }
+    if (given.value !== expected) return { ok: false, errors: [...new Set([...errors, 'original_total_mismatch'])] }
+    originalTotal = expected
+  }
+  const storeTotal = addChecked(storeLinesSum, freight.value)
+  if (storeTotal === null || storeTotal > MAX_INT64) return { ok: false, errors: [...new Set([...errors, 'total_overflow'])] }
+  if (storeTotal <= 0n) return { ok: false, errors: [...new Set([...errors, 'total_zero'])] }
+  if (errors.length) return { ok: false, errors: [...new Set(errors)] }
+
+  const metadata: DeliveryMetadata = {
+    schema: 1,
+    data: {
+      template: 'delivery_cost',
+      deliveryNo,
+      deliveryDate: form.deliveryDate,
+      ...(supplier ? { supplier } : {}),
+      items,
+      freightMinor: freight.value.toString(),
+      totalMinor: storeTotal.toString(),
+    },
+  }
+  if (compactMetadataBytes(metadata) > 8192) return { ok: false, errors: ['metadata_too_large'] }
+  const summary = `Store purchase ${deliveryNo} ${form.deliveryDate}`
+  if (byteLength(summary) > 240) return { ok: false, errors: ['summary_too_long'] }
+  const validMapping = mapping as AccountMapping
+  const payload: JournalCreatePayload = {
+    origin: 'manual',
+    accounting_date: form.accountingDate,
+    summary,
+    lines: [
+      { account_code: validMapping.purchaseDebit, side: 'debit', amount: storeTotal.toString(), description: `Purchase ${deliveryNo}` },
+      { account_code: validMapping.payableCredit, side: 'credit', amount: storeTotal.toString(), description: `Payable ${deliveryNo}` },
+    ],
+    evidence: '',
+    attachments,
+    metadata: metadata as unknown as { schema: 1; data: Record<string, unknown> },
+    store_uuid: storeUuid,
+    command_id: commandId,
+  }
+  if (!isUuid(commandId)) return { ok: false, errors: ['command_invalid'] }
+  return { ok: true, payload, metadata, storeTotalMinor: storeTotal, originalTotalMinor: originalTotal }
+}
+
+export type ParsedDelivery =
+  | { ok: true; doc: DeliveryMetadata; totalMinor: bigint; freightMinor: bigint }
+  | { ok: false; reason: string }
+
+/** Strictly re-validate the store-visible delivery snapshot; never trust stored strings. */
+export function parseDeliveryMetadata(metadata: Record<string, unknown> | null | undefined): ParsedDelivery {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return { ok: false, reason: 'metadata_missing' }
+  if (metadata.schema !== 1 || !metadata.data || typeof metadata.data !== 'object' || Array.isArray(metadata.data)) return { ok: false, reason: 'metadata_envelope' }
+  const data = metadata.data as Record<string, unknown>
+  if (data.template !== 'delivery_cost') return { ok: false, reason: 'template_mismatch' }
+  if (typeof data.deliveryNo !== 'string' || !data.deliveryNo.trim() || byteLength(data.deliveryNo) > 120) return { ok: false, reason: 'delivery_no' }
+  if (typeof data.deliveryDate !== 'string' || !isIsoDate(data.deliveryDate)) return { ok: false, reason: 'delivery_date' }
+  if (data.supplier !== undefined && (typeof data.supplier !== 'string' || byteLength(data.supplier) > 160)) return { ok: false, reason: 'supplier' }
+  if (!Array.isArray(data.items) || data.items.length === 0 || data.items.length > 100) return { ok: false, reason: 'items' }
+  const items: DeliveryMetadataItem[] = []
+  let sum = 0n
+  for (const raw of data.items) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, reason: 'item_shape' }
+    const item = raw as Record<string, unknown>
+    if (typeof item.name !== 'string' || !item.name.trim() || byteLength(item.name) > 160) return { ok: false, reason: 'item_name' }
+    if (!['kg', 'g', 'piece'].includes(String(item.unit))) return { ok: false, reason: 'item_unit' }
+    const unit = item.unit as QuantityUnit
+    if (typeof item.quantity !== 'string') return { ok: false, reason: 'item_quantity' }
+    const quantity = parseQuantity(item.quantity, unit)
+    if (!quantity.ok) return { ok: false, reason: 'item_quantity' }
+    let priceText: unknown
+    if (unit === 'piece') {
+      if (item.grams !== undefined || item.storePriceMinorPerKg !== undefined) return { ok: false, reason: 'item_mixed_units' }
+      priceText = item.storePriceMinorPerPiece
+    } else {
+      if (typeof item.grams !== 'string' || !/^\d+$/.test(item.grams) || BigInt(item.grams) !== quantity.value.grams) return { ok: false, reason: 'item_grams' }
+      if (item.storePriceMinorPerPiece !== undefined) return { ok: false, reason: 'item_mixed_units' }
+      priceText = item.storePriceMinorPerKg
+    }
+    if (typeof priceText !== 'string' || !/^[1-9]\d{0,18}$/.test(priceText)) return { ok: false, reason: 'item_price' }
+    const price = BigInt(priceText)
+    if (price > MAX_INT64) return { ok: false, reason: 'item_price' }
+    const expectedLine = lineAmountMinor(price, quantity.value)
+    if (expectedLine <= 0n || expectedLine > MAX_INT64) return { ok: false, reason: 'item_line_zero' }
+    if (typeof item.lineMinor !== 'string' || !/^[1-9]\d{0,18}$/.test(item.lineMinor) || BigInt(item.lineMinor) !== expectedLine) return { ok: false, reason: 'item_line_mismatch' }
+    const nextSum = addChecked(sum, expectedLine)
+    if (nextSum === null) return { ok: false, reason: 'total_overflow' }
+    sum = nextSum
+    items.push({
+      name: item.name.trim(),
+      quantity: quantity.value.quantity,
+      unit,
+      ...(unit === 'piece' ? { storePriceMinorPerPiece: priceText } : { grams: quantity.value.grams!.toString(), storePriceMinorPerKg: priceText }),
+      lineMinor: item.lineMinor,
+    })
+  }
+  if (typeof data.freightMinor !== 'string' || !/^(0|[1-9]\d{0,18})$/.test(data.freightMinor) || BigInt(data.freightMinor) > MAX_INT64) return { ok: false, reason: 'freight' }
+  if (typeof data.totalMinor !== 'string' || !/^[1-9]\d{0,18}$/.test(data.totalMinor) || BigInt(data.totalMinor) > MAX_INT64) return { ok: false, reason: 'total' }
+  const freight = BigInt(data.freightMinor)
+  const total = BigInt(data.totalMinor)
+  const expected = addChecked(sum, freight)
+  if (expected === null || expected !== total || total <= 0n) return { ok: false, reason: 'total_mismatch' }
+  return {
+    ok: true,
+    doc: {
+      schema: 1,
+      data: {
+        template: 'delivery_cost',
+        deliveryNo: data.deliveryNo.trim(),
+        deliveryDate: data.deliveryDate,
+        ...(typeof data.supplier === 'string' && data.supplier.trim() ? { supplier: data.supplier.trim() } : {}),
+        items,
+        freightMinor: data.freightMinor,
+        totalMinor: data.totalMinor,
+      },
+    },
+    totalMinor: total,
+    freightMinor: freight,
+  }
+}
+
+export function validateDeliveryJournal(detail: JournalDetail, trustedOrigins: string[], baseOrigin: string): { ok: true; metadata: DeliveryMetadata; totalMinor: bigint; attachments: string[] } | { ok: false; reason: string } {
+  if (detail.state !== 'posted' && detail.state !== 'draft') return { ok: false, reason: 'state' }
+  const parsed = parseDeliveryMetadata(detail.metadata)
+  if (!parsed.ok) return { ok: false, reason: parsed.reason }
+  if (!Array.isArray(detail.attachments) || detail.attachments.length === 0) return { ok: false, reason: 'attachments_missing' }
+  const attachments: string[] = []
+  for (const raw of detail.attachments) {
+    if (typeof raw !== 'string') return { ok: false, reason: 'attachment_invalid' }
+    const safe = resolveAttachmentUrl(raw, baseOrigin, trustedOrigins)
+    if (!safe) return { ok: false, reason: 'attachment_untrusted' }
+    attachments.push(safe)
+  }
+  if (attachments.length > MAX_ATTACHMENTS) return { ok: false, reason: 'attachments_too_many' }
+  if (!Array.isArray(detail.lines) || detail.lines.length === 0 || detail.lines.length > 100) return { ok: false, reason: 'lines_missing' }
+  let debit = 0n
+  let credit = 0n
+  for (const line of detail.lines) {
+    if (!line || (line.side !== 'debit' && line.side !== 'credit')) return { ok: false, reason: 'line_invalid' }
+    if (typeof line.amount !== 'string' || !/^[1-9]\d{0,18}$/.test(line.amount) || BigInt(line.amount) > MAX_INT64) return { ok: false, reason: 'line_invalid' }
+    if (!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(line.account_code)) return { ok: false, reason: 'line_invalid' }
+    if (line.side === 'debit') {
+      const next = addChecked(debit, BigInt(line.amount))
+      if (next === null) return { ok: false, reason: 'line_overflow' }
+      debit = next
+    } else {
+      const next = addChecked(credit, BigInt(line.amount))
+      if (next === null) return { ok: false, reason: 'line_overflow' }
+      credit = next
+    }
+  }
+  if (debit <= 0n || debit !== credit || debit !== parsed.totalMinor) return { ok: false, reason: 'lines_mismatch' }
+  return { ok: true, metadata: parsed.doc, totalMinor: parsed.totalMinor, attachments }
+}
+
+export function formItemBlank(key: string): PurchaseItemInput {
+  return { key, name: '', unit: 'kg', quantity: '', price: '', originalPrice: '', difference: '' }
+}
