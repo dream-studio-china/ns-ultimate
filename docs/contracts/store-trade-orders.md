@@ -2,7 +2,7 @@
 
 ## Status and ownership
 
-Implemented in `business/backend/Counter/` by `Controller/Store/TradeOrdersController.php`, `Service/StoreTradeOrders.php`, and the shared `Service/CounterOrderCancelEligibility.php`. The route is a Store-staff API even though Counter owns the query because counter bindings, sessions, merge links, and cancellation eligibility are Counter concepts. Store refund and payment-close routes are unchanged, and Store Console continues to use the separate counter-session APIs until its client is migrated.
+Implemented in `business/backend/Counter/` by `Controller/Store/TradeOrdersController.php`, `Service/StoreTradeOrders.php`, and the shared `Service/CounterOrderCancelEligibility.php`. The route is a Store-staff API even though Counter owns the query because counter bindings, sessions, merge links, and cancellation eligibility are Counter concepts. Store refund and payment-close routes are unchanged. Store Console reads its trade order list and detail from these routes; counter-session APIs remain for session boards and order commands such as cancellation.
 
 ## Routes and authorization
 

@@ -617,7 +617,7 @@ test('catalog operators always see restore all beside add product', async ({ pag
   await expect(restoreAll).toBeVisible()
   await expect(restoreAll).toBeDisabled()
   await expect(addProduct).toBeVisible()
-  expect((await restoreAll.boundingBox())!.x).toBeLessThan((await addProduct.boundingBox())!.x)
+  expect((await addProduct.boundingBox())!.x).toBeLessThan((await restoreAll.boundingBox())!.x)
 })
 
 test('kitchen product card toggles availability directly and shows every specification price', async ({ page }) => {
@@ -632,7 +632,7 @@ test('kitchen product card toggles availability directly and shows every specifi
   const restoreAll = page.getByRole('button', { name: '全部恢复', exact: true })
   await expect(addProduct).toBeVisible()
   await expect(restoreAll).toBeVisible()
-  expect((await restoreAll.boundingBox())!.x).toBeLessThan((await addProduct.boundingBox())!.x)
+  expect((await addProduct.boundingBox())!.x).toBeLessThan((await restoreAll.boundingBox())!.x)
   await expect(restoreAll).toBeDisabled()
   await expect(card.getByRole('button', { name: '编辑', exact: true })).toBeVisible()
   await expect(card.getByRole('button', { name: '删除', exact: true })).toHaveCount(0)
@@ -687,12 +687,49 @@ test('unlisted kitchen products show a top-right stamp, sort last, and filter fr
   const restoreAll = page.getByRole('button', { name: '全部恢复', exact: true })
   await expect(unlistedFilter).toContainText('已下架')
   await expect(unlistedFilter.locator('.catalog-unlisted-count')).toHaveText('1')
-  expect((await unlistedFilter.boundingBox())!.x).toBeLessThan((await restoreAll.boundingBox())!.x)
+  expect((await restoreAll.boundingBox())!.x).toBeLessThan((await unlistedFilter.boundingBox())!.x)
   await unlistedFilter.click()
   await expect(unlistedFilter).toHaveClass(/is-active/)
   await expect(cards).toHaveCount(1)
   await expect(cards.locator('.catalog-product-info h2')).toHaveText(['Unlisted first by sort'])
   await unlistedFilter.click()
+  await expect(cards).toHaveCount(3)
+})
+
+test('kitchen sold-out count sits beside the unlisted filter and filters the list on click', async ({ page }) => {
+  await mockApi(page)
+  await page.route('**/api/v1/store/**/products?**', (route) => operationalList(route, [
+    { uuid: productId, name: 'Available dish', category: null, status: 'active', isSoldout: false },
+    { uuid: '00000000-0000-4000-8000-000000000012', name: 'Sold out dish', category: null, status: 'active', isSoldout: true },
+    { uuid: '00000000-0000-4000-8000-000000000013', name: 'Unlisted dish', category: null, status: 'inactive', isSoldout: false },
+  ]))
+  await login(page, '/?view=kitchen')
+  const cards = page.locator('.catalog-product-card')
+  const unlistedFilter = page.locator('.catalog-unlisted-filter')
+  const soldoutFilter = page.locator('.catalog-soldout-filter')
+  await expect(cards).toHaveCount(3)
+  await expect(soldoutFilter).toContainText('已售罄')
+  await expect(soldoutFilter.locator('.catalog-soldout-count')).toHaveText('1')
+  expect((await soldoutFilter.boundingBox())!.x).toBeLessThan((await unlistedFilter.boundingBox())!.x)
+  await expect.poll(() => page.locator('.catalog-toolbar').evaluate((element) => getComputedStyle(element).flexWrap)).toBe('nowrap')
+
+  await soldoutFilter.click()
+  await expect(soldoutFilter).toHaveClass(/is-active/)
+  await expect(cards).toHaveCount(1)
+  await expect(cards.locator('.catalog-product-info h2')).toHaveText(['Sold out dish'])
+  await expect(page.locator('.catalog-category-filters')).toHaveCount(0)
+
+  await unlistedFilter.click()
+  await expect(unlistedFilter).toHaveClass(/is-active/)
+  await expect(soldoutFilter).not.toHaveClass(/is-active/)
+  await expect(cards).toHaveCount(1)
+  await expect(cards.locator('.catalog-product-info h2')).toHaveText(['Unlisted dish'])
+
+  await soldoutFilter.click()
+  await expect(unlistedFilter).not.toHaveClass(/is-active/)
+  await expect(cards.locator('.catalog-product-info h2')).toHaveText(['Sold out dish'])
+
+  await soldoutFilter.click()
   await expect(cards).toHaveCount(3)
 })
 

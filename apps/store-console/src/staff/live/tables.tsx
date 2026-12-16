@@ -15,7 +15,7 @@ import type { ReportDateTimeRange } from '../reporting'
 import { counterQrFileNames, customerOrderingUrl } from '../table-qr'
 import { diningOrderCanCancel } from '../dining-table-state'
 import { AccessNotice, EditorAdvanced, EditorSection, EditorSheet, EditorToggle, ListFeedback, Notice, PageControls, StatusPill, errorKey, useCommand, usePage, LiveSheet as Sheet } from './ui'
-import { LiveDining } from './dining'
+import { LiveDining, summarizeDining, useDiningSessions } from './dining'
 import { canManuallyPrintOrderStatus, ManualPrintSheet } from './ManualPrintSheet'
 
 function CounterForm({ api, counter, done, onClose }: { api: StoreApi; counter: LiveCounter; done: () => void; onClose: () => void }) {
@@ -42,13 +42,26 @@ export function LiveTables({ api, access }: { api: StoreApi; access: StoreAccess
   const [configuration, setConfiguration] = useState(!cashier && configurationAccess)
   const [editing, setEditing] = useState<LiveCounter | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  // The occupancy counts and the dining board share one session read, so switching between
+  // the board and table configuration keeps both the counts and the board data current.
+  const sessions = useDiningSessions(api, access, refreshKey, cashier)
+  const occupancy = cashier ? summarizeDining(sessions.allItems) : null
+  const occupancyReady = !sessions.loading && !sessions.error
+  const occupancyText = occupancy
+    ? t('tableOccupancy')
+      .replace('{dining}', occupancyReady ? String(occupancy.dining) : '—')
+      .replace('{idle}', occupancyReady ? String(occupancy.idle) : '—')
+    : null
   return <>
-    {cashier && configurationAccess && <div className="workspace-filters cashier-view-tabs">{[false, true].map((value) => <button type="button" key={String(value)} aria-pressed={configuration === value} className={configuration === value ? 'active' : ''} onClick={() => setConfiguration(value)}>{t(value ? 'tableConfiguration' : 'diningBoard')}</button>)}</div>}
-    {configuration ? <CounterConfiguration api={api} access={access} /> : <LiveDining api={api} access={access} onEdit={setEditing} refreshKey={refreshKey} />}
+    {((cashier && configurationAccess) || occupancyText) && <div className="cashier-view-header">
+      {cashier && configurationAccess && <div className="workspace-filters cashier-view-tabs">{[false, true].map((value) => <button type="button" key={String(value)} aria-pressed={configuration === value} className={configuration === value ? 'active' : ''} onClick={() => setConfiguration(value)}>{t(value ? 'tableConfiguration' : 'diningBoard')}</button>)}</div>}
+      {occupancyText && <p className="table-occupancy" role="status" aria-label={t('tableOccupancyLabel')}>{occupancyText}</p>}
+    </div>}
+    {configuration ? <CounterConfiguration api={api} access={access} onChanged={sessions.reload} /> : <LiveDining api={api} access={access} sessions={sessions} onEdit={setEditing} />}
     {editing && <CounterForm api={api} counter={editing} onClose={() => setEditing(null)} done={() => { setEditing(null); setRefreshKey((value) => value + 1) }} />}
   </>
 }
-function CounterConfiguration({ api, access }: { api: StoreApi; access: StoreAccess }) {
+function CounterConfiguration({ api, access, onChanged }: { api: StoreApi; access: StoreAccess; onChanged?: () => void }) {
   const { t } = useI18n()
   const load = useCallback(() => api.allCounters(), [api])
   const list = usePage(load, can(access, 'counter', 'read'))
@@ -98,7 +111,7 @@ function CounterConfiguration({ api, access }: { api: StoreApi; access: StoreAcc
       </article>)}</div><PageControls state={list} detail />
       <div className="table-qr-export-stage" aria-hidden="true">{visible.map((counter) => <QRCodeCanvas key={counter.uuid} ref={(canvas) => { if (canvas) qrCanvases.current.set(counter.uuid, canvas); else qrCanvases.current.delete(counter.uuid) }} data-table-export-qr={counter.uuid} value={customerOrderingUrl(counter.uuid, access.store.uuid)} size={320} level="M" marginSize={2} bgColor="#ffffff" fgColor="#201813" />)}</div>
     </>}
-    {editing && <CounterForm api={api} counter={editing} onClose={() => setEditing(null)} done={() => { setEditing(null); list.reload() }} />}
+    {editing && <CounterForm api={api} counter={editing} onClose={() => setEditing(null)} done={() => { setEditing(null); list.reload(); onChanged?.() }} />}
     {selectedQr && <Sheet open title={t('tableQrTitle')} onClose={() => { setSelectedQr(null); setQrFeedback(null) }} className="table-qr-sheet">
       <div className="table-qr-dialog"><header><span>{t('tableNumber')}</span><h2>{selectedQr.name}</h2><small>{selectedQr.code}</small></header><div className="table-qr-code"><QRCodeCanvas data-table-qr={selectedQr.uuid} value={customerOrderingUrl(selectedQr.uuid, access.store.uuid)} size={220} level="M" marginSize={2} bgColor="#ffffff" fgColor="#201813" title={`${selectedQr.name || selectedQr.code} ${t('tableQrTitle')}`} /></div><p className="table-qr-hint">{t('tableQrScanHint')}</p><code className="table-qr-url" title={customerOrderingUrl(selectedQr.uuid, access.store.uuid)}>{customerOrderingUrl(selectedQr.uuid, access.store.uuid)}</code><div className="table-qr-actions"><Button block className="table-qr-download" loading={qrBusy} disabled={qrBusy} onClick={() => void downloadQrs([selectedQr], false)}><Download size={14} />{t('tableQrDownload')}</Button><Button block className="table-qr-order" disabled={qrBusy} onClick={() => { window.open(customerOrderingUrl(selectedQr.uuid, access.store.uuid), '_blank', 'noopener,noreferrer') }}><ExternalLink size={14} />{t('tableQrOrderNow')}</Button></div>{feedback}</div>
     </Sheet>}

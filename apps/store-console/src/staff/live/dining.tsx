@@ -196,12 +196,13 @@ function logAllCounterOrders(tables: CounterSessionView[]) {
   console.groupEnd()
 }
 
-function useDiningSessions(api: StoreApi, access: StoreAccess, refreshKey: number) {
+export function useDiningSessions(api: StoreApi, access: StoreAccess, refreshKey: number, enabled = true) {
   const [page, setPage] = useState(1)
-  const [state, setState] = useState({ allItems: [] as CounterSessionView[], loading: true, error: null as MessageKey | null })
+  const [state, setState] = useState({ allItems: [] as CounterSessionView[], loading: enabled, error: null as MessageKey | null })
   const request = useRef(0)
   const legacy = hasLegacyCounterRead(access)
   const refresh = useCallback(async () => {
+    if (!enabled) return
     const requestId = ++request.current
     setState((current) => ({ ...current, loading: true, error: null }))
     try {
@@ -214,7 +215,7 @@ function useDiningSessions(api: StoreApi, access: StoreAccess, refreshKey: numbe
     } catch (error) {
       if (requestId === request.current) setState({ allItems: [], loading: false, error: errorKey(error) })
     }
-  }, [access, api, legacy])
+  }, [access, api, legacy, enabled])
   useEffect(() => { void refresh() }, [refresh, refreshKey])
   useEffect(() => () => { request.current += 1 }, [])
   usePageRefresh(refresh)
@@ -229,8 +230,9 @@ function useDiningSessions(api: StoreApi, access: StoreAccess, refreshKey: numbe
     legacy,
   }
 }
+export type DiningSessionList = ReturnType<typeof useDiningSessions>
 
-function summarizeDining(tables: CounterSessionView[]) {
+export function summarizeDining(tables: CounterSessionView[]) {
   let dining = 0
   let idle = 0
   let orderedAmount = 0
@@ -325,9 +327,10 @@ function DailyTransactionSummary({ api, access, tables, loading, error, locale }
   </section>
 }
 
-export function LiveDining({ api, access, onEdit, refreshKey = 0 }: { api: StoreApi; access: StoreAccess; onEdit?: (counter: LiveCounter) => void; refreshKey?: number }) {
+export function LiveDining({ api, access, onEdit, refreshKey = 0, sessions }: { api: StoreApi; access: StoreAccess; onEdit?: (counter: LiveCounter) => void; refreshKey?: number; sessions?: DiningSessionList }) {
   const { t, locale } = useI18n()
-  const list = useDiningSessions(api, access, refreshKey)
+  const ownSessions = useDiningSessions(api, access, refreshKey, !sessions)
+  const list = sessions ?? ownSessions
   const [selected, setSelected] = useState<string | null>(null)
   const [ordering, setOrdering] = useState<{ table: CounterSessionView; mode: 'new' | 'add' } | null>(null)
   const [returnTo, setReturnTo] = useState<string | null>(null)

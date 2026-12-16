@@ -164,6 +164,7 @@ function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t } = useI18n()
   const [category, setCategory] = useState('')
   const [showUnlisted, setShowUnlisted] = useState(false)
+  const [showSoldout, setShowSoldout] = useState(false)
   const loadProducts = useCallback(() => api.allProducts(), [api])
   const loadCategories = useCallback(() => api.allCategories(), [api])
   const list = usePage(loadProducts, can(access, 'product', 'read'))
@@ -207,11 +208,25 @@ function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
   }, [category, firstCategory])
   if (!can(access, 'product', 'read')) return <AccessNotice />
   const unlistedProducts = list.items.filter((product) => product.status === 'inactive')
+  const soldoutList = list.items.filter((product) => product.isSoldout)
+  const soldoutProducts = soldoutList.filter((product) => product.extensionEditable)
+  const filterGroups = (predicate: (product: LiveProduct) => boolean) => categoryGroups
+    .map((group) => ({ ...group, products: group.products.filter(predicate) }))
+    .filter((group) => group.products.length > 0)
   const visibleGroups = showUnlisted
-    ? categoryGroups.map((group) => ({ ...group, products: group.products.filter((product) => product.status === 'inactive') })).filter((group) => group.products.length > 0)
-    : selectedCategory === 'all' ? categoryGroups : categoryGroups.filter((group) => (group.uuid ?? 'uncategorized') === selectedCategory)
+    ? filterGroups((product) => product.status === 'inactive')
+    : showSoldout
+      ? filterGroups((product) => product.isSoldout)
+      : selectedCategory === 'all' ? categoryGroups : categoryGroups.filter((group) => (group.uuid ?? 'uncategorized') === selectedCategory)
   const visible = visibleGroups.flatMap((group) => group.products)
-  const soldoutProducts = list.items.filter((product) => product.isSoldout && product.extensionEditable)
+  const toggleUnlisted = () => {
+    setShowUnlisted(!showUnlisted)
+    if (!showUnlisted) setShowSoldout(false)
+  }
+  const toggleSoldout = () => {
+    setShowSoldout(!showSoldout)
+    if (!showSoldout) setShowUnlisted(false)
+  }
   const updateRecommendation = async (product: LiveProduct, recommendationLevel: number) => {
     if (!canUpdateProducts || !product.extensionEditable || recommendationLock.current.has(product.uuid)
       || restoreAllLock.current || sortLock.current || availabilityLock.current.has(product.uuid)) return
@@ -286,11 +301,11 @@ function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
   return <>
     {sortError && <p className="workspace-sort-status error" role="alert">{t(sortError)}</p>}
     {sorting && <p className="workspace-sort-status" role="status">{t('sortingRecords')}</p>}
-    <div className="workspace-toolbar catalog-toolbar"><Button className={`catalog-unlisted-filter ${showUnlisted ? 'is-active' : ''}`} aria-label={`${t('listingInactive')} ${unlistedProducts.length}`} aria-pressed={showUnlisted} disabled={!unlistedProducts.length && !showUnlisted} onClick={() => setShowUnlisted((current) => !current)}><Archive size={15} />{t('listingInactive')}<span className="catalog-unlisted-count">{unlistedProducts.length}</span></Button><Button className="catalog-restore-button" aria-label={t('restoreAll')} disabled={restoringAll || availabilityBusy.size > 0 || recommendationBusy.size > 0 || sorting || !soldoutProducts.length} aria-busy={restoringAll} onClick={() => void restoreAll()}><RotateCcw size={15} className={restoringAll ? 'is-spinning' : ''} />{t('restoreAll')}</Button>{can(access, 'product', 'create') && <Button className="workspace-primary" color="primary" disabled={restoringAll} onClick={() => setEditing(null)}><Plus size={17} />{t('addProduct')}</Button>}</div>
-    {categoryGroups.length > 0 && !showUnlisted && <div className="workspace-filters catalog-category-filters" aria-label={t('diningCategoryFilter')}><button className={selectedCategory === 'all' ? 'active' : ''} aria-pressed={selectedCategory === 'all'} onClick={() => setCategory('all')}>{t('all')}</button>{categoryGroups.map((group) => <button key={group.uuid ?? 'uncategorized'} className={selectedCategory === (group.uuid ?? 'uncategorized') ? 'active' : ''} aria-pressed={selectedCategory === (group.uuid ?? 'uncategorized')} onClick={() => setCategory(group.uuid ?? 'uncategorized')}>{group.name}</button>)}</div>}
+    <div className="workspace-toolbar catalog-toolbar">{can(access, 'product', 'create') && <Button className="workspace-primary" color="primary" disabled={restoringAll} onClick={() => setEditing(null)}><Plus size={17} />{t('addProduct')}</Button>}<Button className={`catalog-soldout-filter ${showSoldout ? 'is-active' : ''}`} aria-label={`${t('soldOut')} ${soldoutList.length}`} aria-pressed={showSoldout} disabled={!soldoutList.length && !showSoldout} onClick={toggleSoldout}><Ban size={15} />{t('soldOut')}<span className="catalog-soldout-count">{soldoutList.length}</span></Button><Button className="catalog-restore-button" aria-label={t('restoreAll')} disabled={restoringAll || availabilityBusy.size > 0 || recommendationBusy.size > 0 || sorting || !soldoutProducts.length} aria-busy={restoringAll} onClick={() => void restoreAll()}><RotateCcw size={15} className={restoringAll ? 'is-spinning' : ''} />{t('restoreAll')}</Button><Button className={`catalog-unlisted-filter ${showUnlisted ? 'is-active' : ''}`} aria-label={`${t('listingInactive')} ${unlistedProducts.length}`} aria-pressed={showUnlisted} disabled={!unlistedProducts.length && !showUnlisted} onClick={toggleUnlisted}><Archive size={15} />{t('listingInactive')}<span className="catalog-unlisted-count">{unlistedProducts.length}</span></Button></div>
+    {categoryGroups.length > 0 && !showUnlisted && !showSoldout && <div className="workspace-filters catalog-category-filters" aria-label={t('diningCategoryFilter')}><button className={selectedCategory === 'all' ? 'active' : ''} aria-pressed={selectedCategory === 'all'} onClick={() => setCategory('all')}>{t('all')}</button>{categoryGroups.map((group) => <button key={group.uuid ?? 'uncategorized'} className={selectedCategory === (group.uuid ?? 'uncategorized') ? 'active' : ''} aria-pressed={selectedCategory === (group.uuid ?? 'uncategorized')} onClick={() => setCategory(group.uuid ?? 'uncategorized')}>{group.name}</button>)}</div>}
     {availabilityError && <div className="workspace-error" role="alert"><p>{t(availabilityError)}</p></div>}
     {recommendationError && <div className="workspace-error" role="alert"><p>{t(recommendationError)}</p></div>}
-    <ListFeedback state={{ ...list, items: visible }} empty={showUnlisted || selectedCategory && selectedCategory !== 'all' ? 'noSearchResults' : 'firstProduct'} hint={showUnlisted || selectedCategory && selectedCategory !== 'all' ? 'adjustSearch' : 'firstProductHint'} icon={CookingPot} />
+    <ListFeedback state={{ ...list, items: visible }} empty={showUnlisted || showSoldout || selectedCategory && selectedCategory !== 'all' ? 'noSearchResults' : 'firstProduct'} hint={showUnlisted || showSoldout || selectedCategory && selectedCategory !== 'all' ? 'adjustSearch' : 'firstProductHint'} icon={CookingPot} />
     <div className="catalog-category-sections">{visibleGroups.map((group) => <section className="catalog-category-section" key={group.uuid ?? 'uncategorized'}>
       <div className="catalog-category-heading"><h2>{group.name}</h2><span>{group.products.length}</span></div>
       <div className="catalog-product-grid">{group.products.map((product, index) => <article className={`catalog-product-card ${product.status === 'inactive' ? 'is-unlisted' : ''}`} key={product.uuid}>
