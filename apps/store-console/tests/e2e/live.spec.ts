@@ -518,6 +518,40 @@ test('unsettled report batches open the cashier board', async ({ page }) => {
   await expect(page.getByRole('navigation').getByRole('button', { name: '收银', exact: true })).toHaveAttribute('aria-current', 'page')
 })
 
+test('pending amount metric toggles the dining board between occupied and all tables', async ({ page }) => {
+  await mockApi(page, { grants: ['store:counter_session:read', 'store:counter_session:update', 'store:counter_order:read', 'store:order:read'] })
+  const idleCounterId = '00000000-0000-4000-8000-000000000098'
+  const diningOrder = {
+    uuid: orderId, tradeOrderUuid: tradeOrderId, status: 'confirmed', paymentStatus: null, hasInvoice: false,
+    currency: 'CNY', totalAmount: 1590, originalAmount: 1590, discountAmount: 0, discounts: [],
+    notes: null, createdAt: reportingCreatedAt, items: [], canReplace: true, canCancel: true,
+  }
+  const tableView = (id: string, name: string, orders: Record<string, unknown>[]) => ({
+    counter: { uuid: id, name, code: name, capacity: 4, enabled: true },
+    session: orders.length ? { uuid: storeId, participantCount: 2, notes: null, startedAt: reportingCreatedAt, revision: 1 } : null,
+    ordersVisible: true, orders,
+    openAmount: orders.length ? 1590 : 0, orderedAmount: orders.length ? 1590 : 0, openOrderCount: 0,
+    currency: 'CNY', canEnd: true, version,
+  })
+  await page.route('**/counter-operations/counters?**', (route) => route.fulfill({
+    json: { code: 0, data: { items: [tableView(counterId, 'Dining A01', [diningOrder]), tableView(idleCounterId, 'Idle B02', [])], total: 2, page: 1, hasNext: false } },
+  }))
+  await login(page, '/', 'tables')
+  const cards = page.locator('.dining-card')
+  const pendingMetric = page.locator('.dining-daily-summary').getByRole('button', { name: /待收金额/ })
+  await expect(cards).toHaveCount(2)
+  await expect(pendingMetric).toHaveAttribute('aria-pressed', 'false')
+
+  await pendingMetric.click()
+  await expect(pendingMetric).toHaveAttribute('aria-pressed', 'true')
+  await expect(cards).toHaveCount(1)
+  await expect(cards.first().locator('.dining-card-title')).toHaveText('Dining A01')
+
+  await pendingMetric.click()
+  await expect(pendingMetric).toHaveAttribute('aria-pressed', 'false')
+  await expect(cards).toHaveCount(2)
+})
+
 test('daily report shows net collection by day with month and custom date navigation', async ({ page }) => {
   await mockApi(page, { partialRefund: true, grants: ['store:counter:read', 'store:counter_session:read', 'store:counter_order:read', 'store:order:read'] })
   await login(page, '/', 'tables')

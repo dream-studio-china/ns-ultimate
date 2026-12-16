@@ -280,7 +280,7 @@ export function DiningSummary({ tables, loading, currency, locale, available = t
   </section>
 }
 
-function DailyTransactionSummary({ api, access, tables, loading, error, locale }: { api: StoreApi; access: StoreAccess; tables: CounterSessionView[]; loading: boolean; error: MessageKey | null; locale: string }) {
+function DailyTransactionSummary({ api, access, tables, loading, error, locale, pendingActive = false, onPendingToggle }: { api: StoreApi; access: StoreAccess; tables: CounterSessionView[]; loading: boolean; error: MessageKey | null; locale: string; pendingActive?: boolean; onPendingToggle?: () => void }) {
   const { t } = useI18n()
   const timezone = access.store.timezone
   const currency = access.store.currency
@@ -323,7 +323,9 @@ function DailyTransactionSummary({ api, access, tables, loading, error, locale }
   ]
   return <section className="dining-daily-summary" aria-label={t('diningDailyAmounts')}>
     <p>{t('diningDailyAmounts')}</p>
-    <div>{metrics.map(({ key, value }) => <article key={key}><span>{t(key)}</span><strong>{money(value)}</strong></article>)}</div>
+    <div>{metrics.map(({ key, value }) => key === 'diningSummaryPending' && onPendingToggle
+      ? <article key={key} className={`dining-daily-metric-card ${pendingActive ? 'is-active' : ''}`}><button type="button" className="dining-daily-metric" aria-pressed={pendingActive} onClick={onPendingToggle}><span>{t(key)}</span><strong>{money(value)}</strong></button></article>
+      : <article key={key}><span>{t(key)}</span><strong>{money(value)}</strong></article>)}</div>
   </section>
 }
 
@@ -336,6 +338,19 @@ export function LiveDining({ api, access, onEdit, refreshKey = 0, sessions }: { 
   const [returnTo, setReturnTo] = useState<string | null>(null)
   const [settling, setSettling] = useState<CounterSessionView | null>(null)
   const [actionError, setActionError] = useState<MessageKey | null>(null)
+  // The pending-amount metric toggles the board between every table and occupied tables only.
+  const [diningOnly, setDiningOnly] = useState(false)
+  const diningTables = useMemo(() => list.allItems.filter(isDining), [list.allItems])
+  const visibleTables = diningOnly
+    ? diningTables.slice((list.page - 1) * counterPageSize, list.page * counterPageSize)
+    : list.items
+  const boardList = diningOnly
+    ? { ...list, items: visibleTables, hasNext: list.page * counterPageSize < diningTables.length }
+    : list
+  const toggleDiningOnly = () => {
+    setDiningOnly(!diningOnly)
+    list.setPage(1)
+  }
   const amount = (value: number, currency: string) => new Intl.NumberFormat(locale, { style: 'currency', currency }).format(value / 100)
   const orderable = list.legacy ? can(access, 'counter', 'read') : permitted(access, 'create')
   const startCheckout = async (table: CounterSessionView) => {
@@ -361,9 +376,9 @@ export function LiveDining({ api, access, onEdit, refreshKey = 0, sessions }: { 
     }
     setOrdering({ table, mode: effectiveDiningOrders(table).length === 0 ? 'new' : 'add' })
   }
-  return <><DailyTransactionSummary api={api} access={access} tables={list.allItems} loading={list.loading} error={list.error} locale={locale} /><ListFeedback state={list} empty="firstTable" hint="existingTablesHint" icon={LayoutGrid} />
+  return <><DailyTransactionSummary api={api} access={access} tables={list.allItems} loading={list.loading} error={list.error} locale={locale} pendingActive={diningOnly} onPendingToggle={toggleDiningOnly} /><ListFeedback state={boardList} empty={diningOnly ? 'noSearchResults' : 'firstTable'} hint={diningOnly ? 'adjustSearch' : 'existingTablesHint'} icon={LayoutGrid} />
     {actionError && <Notice>{t(actionError)}</Notice>}
-    <div className="dining-board">{list.items.map((table) => {
+    <div className="dining-board">{visibleTables.map((table) => {
       const orders = effectiveDiningOrders(table)
       const hasOrders = orders.length > 0
       const hasPendingOrders = orders.some((order) => order.status === 'pending')
@@ -376,7 +391,7 @@ export function LiveDining({ api, access, onEdit, refreshKey = 0, sessions }: { 
         {showTableDiningMode && <p className="dining-card-mode"><span>{t('diningMode')}</span><strong>{tableDiningModeName ?? t('diningModeNotRecorded')}</strong></p>}
         {hasOrders ? <><div className="dining-card-total"><span>{t('diningOpenAmount')}</span><strong>{amount(effectiveDiningAmount(table), table.currency)}</strong></div><p className="dining-card-caption">{orders.length} {t('diningBatches')}{hasPendingOrders ? ` · ${t('diningPendingConfirmation').replace('{count}', String(orders.filter((order) => order.status === 'pending').length))}` : ''}</p></> : table.ordersVisible ? <p className="dining-card-idle">{t(table.counter.enabled ? 'readyToOpen' : 'tableDisabled')}</p> : <p className="dining-card-caption">{t('sessionOrdersRestricted')}</p>}
       </article>
-    })}</div><PageControls state={list} />
+    })}</div><PageControls state={boardList} />
     {selected && <LiveSheet open title={t('viewDining')} className="dining-detail-sheet" onClose={() => setSelected(null)}><DiningDetail api={api} access={access} legacy={list.legacy} orderable={orderable} id={selected} changed={list.reload} onClose={() => setSelected(null)} onOrder={(table) => { setSelected(null); if (effectiveDiningOrders(table).length === 0) setReturnTo(table.counter.uuid); startOrder(table) }} onCheckout={(table) => void startCheckout(table)} /></LiveSheet>}
     {ordering && <LegacyDiningEditor api={api} access={access} table={ordering.table} mode={ordering.mode} onClose={() => { setOrdering(null); setReturnTo(null) }} done={() => { setOrdering(null); list.reload(); setSelected(returnTo); setReturnTo(null) }} />}
     {settling && <CheckoutFlow api={api} access={access} table={settling} onClose={() => { setSettling(null); list.reload() }} />}
