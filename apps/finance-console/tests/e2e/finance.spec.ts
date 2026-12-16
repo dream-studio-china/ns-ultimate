@@ -69,6 +69,15 @@ test('defaults to Chinese, persists language choice, separates HQ and store attr
   await page.goto('/')
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
   await expect(page.getByRole('heading', { name: '登录财务工作台' })).toBeVisible()
+  const loginInputs = page.locator('.input-with-icon input')
+  await expect(loginInputs).toHaveCount(2)
+  for (const input of await loginInputs.all()) {
+    const padding = await input.evaluate((element) => Number.parseFloat(getComputedStyle(element).paddingLeft))
+    const iconRight = await input.locator('xpath=preceding-sibling::*[1]').evaluate((element) => element.getBoundingClientRect().right)
+    const inputRect = await input.boundingBox()
+    expect(inputRect).not.toBeNull()
+    expect(iconRight).toBeLessThanOrEqual(inputRect!.x + padding)
+  }
   await page.locator('.language-toggle').getByRole('button', { name: 'English' }).click()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await expect(page.getByRole('heading', { name: 'Sign in to Finance Console' })).toBeVisible()
