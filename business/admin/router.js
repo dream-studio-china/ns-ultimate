@@ -75,6 +75,29 @@ export default {
       ]
     },
     {
+      path: '/ai-analysis',
+      name: 'AiAnalysisManage',
+      component: Layout,
+      redirect: '/ai-analysis/overview',
+      meta: {
+        title: t('AI business analysis'),
+        icon: 'el-icon-notebook',
+        roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN']
+      },
+      children: [
+        {
+          path: 'overview',
+          name: 'AiAnalysis',
+          component: () => import('./config/features/ai-analysis/AiAnalysis.vue'),
+          meta: {
+            title: t('AI business analysis'),
+            icon: 'el-icon-notebook',
+            roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN']
+          }
+        }
+      ]
+    },
+    {
       path: '/settings/appearance',
       hidden: true,
       redirect: '/system-option/appearance'
