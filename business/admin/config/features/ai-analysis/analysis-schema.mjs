@@ -6,6 +6,7 @@ const CONFIDENCE = new Set(['low', 'medium', 'high'])
 const FINDING_KINDS = new Set(['observation', 'hypothesis', 'recommendation'])
 const EVIDENCE_TYPES = new Set(['metric', 'order', 'invoice'])
 const LIMITS = {
+  conclusion: 240,
   headline: 400,
   statement: 600,
   disclaimer: 400,
@@ -119,6 +120,8 @@ export function validateAnalysisReport(value, moduleId, allowed) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new AnalysisSchemaError('invalid_response')
   if (value.schema_version !== 1) throw new AnalysisSchemaError('invalid_schema_version')
   if (value.analysis_id !== moduleId) throw new AnalysisSchemaError('analysis_id_mismatch')
+  const conclusion = cleanText(value.conclusion, LIMITS.conclusion)
+  if (!conclusion) throw new AnalysisSchemaError('missing_conclusion')
   const headline = cleanText(value.headline, LIMITS.headline)
   if (!headline) throw new AnalysisSchemaError('missing_headline')
   const disclaimer = cleanText(value.disclaimer, LIMITS.disclaimer)
@@ -141,6 +144,7 @@ export function validateAnalysisReport(value, moduleId, allowed) {
     report: {
       schema_version: 1,
       analysis_id: moduleId,
+      conclusion,
       headline,
       key_findings: keyFindings,
       risks,

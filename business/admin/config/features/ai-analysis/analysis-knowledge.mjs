@@ -14,7 +14,17 @@ const COMMON = Object.freeze({
   currencies: 'Keep currencies separate; do not add or convert currencies without an explicit exchange rate (none is supplied).',
   time: 'Timestamps are ISO-8601 strings returned by the API. Selected date filtering and daily grouping use the displayed analysis timezone (local browser timezone). Missing timestamps are unknown, not midnight.',
   evidence: 'Only cite metric keys that exist in local_metrics and order/invoice ids present in the packet. Never invent ids, URLs, tables or metrics.',
-  sample: 'Local metrics are computed from the bounded fetched sample; records and anomalies in this packet may be trimmed further by count/size caps. Coverage/truncation/recordsOmitted describe gaps. Findings are sample-based indicators, not full-population accounting facts.'
+  sample: 'Local metrics are computed from the bounded fetched sample; records and anomalies in this packet may be trimmed further by count/size caps. Coverage/truncation/recordsOmitted describe gaps. Findings are sample-based indicators, not full-population accounting facts.',
+  coverageSources: 'coverage.sources.*.total is the endpoint paginator total for the whole source before the selected date range and store filter; coverage.ordersInScope/invoicesInScope and coverage.recordsOmitted describe this analysis packet. truncated=true means the page cap was hit; a small in-scope count with truncated=false is date/store filtering, not truncation.',
+  metricSemantics: {
+    'orders.with_linked_invoice': 'orders in the sample with at least one linked payment invoice found in the sample (by order.invoiceId or invoice sourceType=trade_order + sourceId=order.uuid)',
+    'orders.without_linked_invoice': 'orders with no linked invoice found in the sample; the invoice may be outside the sample/range or may not exist',
+    'orders.multiple_open_invoices': 'orders with more than one linked pending/paying invoice in the sample; review possible retries or duplicate payment attempts',
+    'customers.unique': 'number of distinct pseudonymized customer references among orders that have a user reference; orders without a user reference are excluded from this metric',
+    'customers.repeat': 'customers with more than one order among orders that have a pseudonymized user reference; excludes orders without a user reference',
+    'customers.repeat_orders': 'orders belonging to repeat customers among orders that have a pseudonymized user reference; not the total order count',
+    customerRule: 'Never say all sampled orders have a customer identifier unless every order includes a customer reference; report how many orders lack it if relevant.'
+  }
 })
 
 const ENDPOINTS = Object.freeze({
@@ -36,7 +46,7 @@ const ENDPOINTS = Object.freeze({
       paymentStatus: 'order payment status hint when present',
       store: 'store attribution snapshot from order metadata (_store): ref uuid, name, code; missing store is unknown, not HQ or another store',
       promotion: 'recorded quote promotion snapshot (metadata._promotion): recorded=true means snapshot present, applied lists campaign name/type/phase; recorded=false means no snapshot (not proof no promotion was used); per-campaign discount amounts are not itemized',
-      linkedInvoiceId: 'linked system payment-invoice id matched locally by order.invoiceId or invoice sourceType=trade_order + sourceId=order.uuid; null means not linked or not in fetched sample',
+      linkedInvoiceId: 'linked system payment-invoice id matched locally by order.invoiceId or invoice sourceType=trade_order + sourceId=order.uuid; non-null means at least one linked invoice is present in the packet, and an order may link to multiple invoices (check every invoices[].linkedOrderId); null means no linked invoice was found in the fetched sample, not necessarily that no invoice exists',
       itemsLoaded: 'whether the bounded item-detail sample was successfully loaded for this order'
     },
     statusSemantics: {
@@ -51,6 +61,8 @@ const ENDPOINTS = Object.freeze({
       unknown: 'use the observed value conservatively; do not assume an unlisted value is impossible'
     },
     notes: [
+      'order.status and paymentStatus are separate fields; for example a confirmed order may have paymentStatus=pending. Always report the exact order.status value shown in the packet and never conflate it with paymentStatus.',
+      'Multiple invoices can share the same linkedOrderId (for example repeated payment attempts); count linked invoices from the packet invoices list before saying an order has no linked invoice.',
       'Order status is not accounting revenue recognition and order paidAt/paymentStatus are not proof of bank settlement.',
       'System Invoice records are payment invoices (sourceType=trade_order, sourceId=order.uuid, scene=order); they are not supplier invoices.',
       'Order metadata other than the allowlisted _store and _promotion summaries is intentionally not sent.'
@@ -157,6 +169,7 @@ const DETERMINISTIC_CHECKS = Object.freeze({
     item_line_amount_mismatch: 'unitPrice × quantity differs from line price (promotions/discounts may explain)',
     item_price_consistency_check: 'same item/specification/currency appears with multiple unit prices in the sample (promotions/stores/time may explain)',
     duplicate_order_candidate: 'multiple orders share store/currency/total within a 10-minute bucket; only a candidate for review',
+    order_multiple_open_invoices: 'one order has more than one linked pending/paying payment invoice in the sample; possible retried or duplicate payment attempts requiring reconciliation',
     order_no_items: 'order item detail is empty'
   },
   dataQuality: 'data_quality codes describe failed sources, truncated pages, limited item coverage, missing store/cost/promotion/invoice fields, mixed/unknown currencies or invalid amounts. Treat listed gaps as limits on conclusions.'
