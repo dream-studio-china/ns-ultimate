@@ -827,6 +827,8 @@ export default {
   'The bound Mini Program application has the wrong type': '紐付けられたミニプログラムの種別が正しくありません。',
   'The bound Official Account application does not exist': '紐付けられた公式アカウントが存在しません。',
   'The bound Official Account application has the wrong type': '紐付けられた公式アカウントの種別が正しくありません。',
+  'Only stores without draft or posted journals can be removed': 'この帳簿に下書きまたは記帳済みの伝票がない店舗のみ解除できます。取消済み伝票は解除を妨げません。',
+  store_has_journals: 'この店舗にはこの帳簿に下書きまたは記帳済みの伝票が残っているため解除できません。',
   'The bound WeChat merchant does not exist': '紐付けられた WeChat 加盟店が存在しません。',
   'Huifu JSAPI requires a bound WeChat application': 'Huifu JSAPI 決済には店舗 WeChat アプリの紐付けが必要です。',
   'Verify WeChat login and complete a JSAPI test payment when enabled': 'WeChat ログインを確認し、JSAPI が有効な場合はテスト決済を完了してください。'

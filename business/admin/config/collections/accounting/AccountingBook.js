@@ -24,7 +24,7 @@ const bindStore = ledger.ledgerCommand({
 const unbindStore = ledger.ledgerCommand({
   action: 'unbind-store', label: 'Unbind store from book', capability: 'configure',
   when: record => Number(record?.id) === Number(ledger.finance.book?.id) && ledger.finance.workspace?.stores?.length > 0,
-  notice: 'Only stores without journals can be removed',
+  notice: 'Only stores without draft or posted journals can be removed',
   fields: [
     input('id', 'Store', {
       type: 'select', rules: required, type_options: {
