@@ -166,11 +166,14 @@ describe('Accounting resources render from collection configs', () => {
     const { wrapper } = await open('/finance/accounting/ledger')
     rowButton('Unbind store from book').click()
     await settle()
-    Object.assign(formAdmin(wrapper).vm.form, { id: api.store.uuid, reason: 'Wrong book' })
+    expect(Array.from(document.body.querySelectorAll('.el-form-item__label')).some(node => node.textContent.trim() === 'Store')).toBe(true)
+    Object.assign(formAdmin(wrapper).vm.form, { store_uuid: api.store.uuid, reason: 'Wrong book' })
     await settle()
     bodyButton('Confirm').click()
     await settle()
-    expect(calls('POST', '/api/v1/finance/accounting/commands/unbind-store')[0].body).toMatchObject({ id: api.store.uuid, reason: 'Wrong book' })
+    const body = calls('POST', '/api/v1/finance/accounting/commands/unbind-store')[0].body
+    expect(body).toMatchObject({ id: api.store.uuid, reason: 'Wrong book' })
+    expect(body).not.toHaveProperty('store_uuid')
     wrapper.unmount()
   })
 

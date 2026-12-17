@@ -26,7 +26,10 @@ const unbindStore = ledger.ledgerCommand({
   when: record => Number(record?.id) === Number(ledger.finance.book?.id) && ledger.finance.workspace?.stores?.length > 0,
   notice: 'Only stores without draft or posted journals can be removed',
   fields: [
-    input('id', 'Store', {
+    // FormAdmin reserves `id` for record identity and does not render it, so
+    // collect the selected store under another property and map it to the
+    // command's `id` field in the payload.
+    input('store_uuid', 'Store', {
       type: 'select', rules: required, type_options: {
         filterable: true,
         get options() {
@@ -35,7 +38,8 @@ const unbindStore = ledger.ledgerCommand({
       }
     }),
     input('reason', 'Reason', { type: 'textarea', rules: required, type_options: { maxlength: 1000 } })
-  ]
+  ],
+  payload: ({ store_uuid, reason }) => ({ id: store_uuid, reason })
 })
 const display = [
   column('entity', 'Accounting entity'),
