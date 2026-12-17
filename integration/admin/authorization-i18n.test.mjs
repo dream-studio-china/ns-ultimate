@@ -24,6 +24,26 @@ for (const action of ['read', 'create']) {
   seededPermissions.add(`store:huifu_payment:${action}`)
 }
 seededPermissions.add(`store:huifu_pos_receipt:read`)
+// Accounting composes `accounting:ledger:<action>` from LedgerAccess::ROLES.
+for (const action of ['read', 'audit', 'draft', 'post', 'reverse', 'configure', 'lock', 'reopen']) {
+  seededPermissions.add(`accounting:ledger:${action}`)
+}
+for (const code of [
+  'store:accounting:read',
+  'store:accounting:write',
+  'store:accounting:post',
+  // Retained historical Huifu refund permissions present in existing installations.
+  'store:huifu_refund:read',
+  'store:huifu_refund:create',
+]) {
+  seededPermissions.add(code)
+}
+
+const ledgerAccessSource = readFileSync(
+  new URL('../../business/backend/Accounting/src/Service/LedgerAccess.php', import.meta.url),
+  'utf8',
+)
+const accountingRoleCodes = [...ledgerAccessSource.matchAll(/'(accounting_[a-z_]+)'\s*=>/g)].map(match => match[1])
 
 const seededRoles = [
   'store_content_editor',
@@ -45,6 +65,10 @@ const seededRoles = [
   'store_counter_order_merger',
   'store_wechat_manager',
   'store_huifu_manager',
+  ...accountingRoleCodes,
+  'store_accounting_reader',
+  'store_accounting_writer',
+  'store_accounting_manager',
 ]
 
 test('translates seeded permission and role names by stable code', () => {
