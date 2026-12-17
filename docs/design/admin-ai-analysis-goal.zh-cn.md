@@ -248,12 +248,14 @@
 - 订单明细接口：历史快照语义、单位不统一、单价×数量与行额可能因优惠不同、`cost`/`profit` 是存储字段可能为 0/缺失而非正式成本核算、明细只覆盖有限订单。
 - 支付发票接口：状态枚举、`amount` / `refundedAmount` 含义、退款超额与异步状态滞后、不包含付款人/流水号/原始 extraData、不证明银行到账。
 - 门店接口：安全字段与门店归属缺失语义。
-- 应用确定性规则代码的简要解释和 severity 含义（规则优先级，不是欺诈/损失结论）。
+- 应用确定性规则代码的简要解释和 severity 含义（规则优先级，不是欺诈/损失结论）；明确 `order.status` 与 `paymentStatus` 分开、`linkedInvoiceId`/`invoices[].linkedOrderId` 可多对一、`customers.*` 只覆盖带用户引用的订单，以及 `coverage.sources.*.total` 为整表总数而非本次日期范围样本。
 - 供应商单据审阅附件的支持格式、admin-agent 限制、供应商单据与系统支付发票的区别。
 
 该知识对象只作为字段和口径解释文档，不被当作数据证据引用；业务记录本身仍按不可信数据处理。界面发送确认面板将“接口先验知识”列为发送字段类别之一。
 
-### 6.3 建议输出契约
+#确定性规则还包括：同一订单存在多张 `pending`/`paying` 关联支付发票时发出 `order_multiple_open_invoices` 中风险提示；本地指标提供 `orders.with_linked_invoice`、`orders.without_linked_invoice`、`orders.multiple_open_invoices`，供模型引用。
+
+## 6.3 建议输出契约
 
 每个分析项目要求模型输出一个 JSON 对象（具体字段可随项目微调，但必须有等价严格校验）：
 
@@ -268,6 +270,7 @@
     "timezone": "Asia/Shanghai",
     "coverage": { "orders": 120, "invoices": 98, "items_orders": 45, "truncated": false, "missing_sources": [] }
   },
+  "conclusion": "简短结论：1–2 句直接判断与最优先下一步。",
   "headline": "样本中……",
   "key_findings": [
     {
@@ -292,6 +295,7 @@
 
 - 必须是单个 JSON 对象，可先剥离模型常见的 Markdown 代码围栏；禁止渲染未校验的 HTML。
 - 固定必填字段、有限枚举、数组/字符串长度上限；未知字段可忽略但必须持久化只保留白名单字段。禁止超长报告，超过限制明确报错而不是截断关键结论。
+- 每个分析项目必须包含必填的 `conclusion`（简明结论，最多 240 字符，1–2 句直接判断和最优先下一步，不能只复述覆盖范围）；`headline` 为较长的摘要。界面和 Markdown 报告必须在最前展示各项目结论摘要，再展示详细发现、风险、建议和本地指标；CSV 输出 `ai_conclusion` 行，JSON 保留 `conclusion`。旧版已保存报告缺少 `conclusion` 时回退使用 `headline`。
 - `evidence` 中的 `order`/`invoice` ID 必须存在于本次发送的记录集合，`metric` key 必须存在于本地指标集合；不存在的引用剔除/降级并显示警告。模型自由文本中的数字不得被程序当成权威指标；界面上的本地指标始终来自程序数据。
 - 每个结论区分 `observation`（引用本地事实/来源）、`hypothesis`/`recommendation`（模型推断/建议）；展示时用不同标识，不混为一谈。
 - 解析失败保留原始模型输出为可复制的纯文本/可下载原始响应（标记未校验），不渲染为 HTML；本地结果不受影响。
@@ -302,7 +306,7 @@
 - 会话临时状态：`sessionStorage` 键建议 `ns-ultimate-admin.ai-analysis.session.v1:{accountScope}`，仅保存当前选择、脱敏本地摘要和最近结果状态；页面刷新/重开可按情况恢复，退出登录时不保留敏感内容。
 - 显式本机保存：`localStorage` 键 `ns-ultimate-admin.ai-analysis.reports.v1:{accountScope}`，最多保存 20 份、单份 256 KiB、总量约 1.5 MiB 的软上限（超出明确提示并让用户删除旧报告，不静默破坏已有报告）。只保存报告、范围/覆盖元数据、项目 ID、provider/model 显示名、模型输出校验结果和引用；不保存 API Key、原始订单/发票响应、完整数据包、附件原文。账户分区参考现有 `integration/admin/agent-chat-scope.mjs` 的只做本地分区思路，不持久化 JWT。
 - 说明浏览器本地存储不加密，同源脚本和同一浏览器配置的其他使用者可能读取；提供单份删除和全部清空。
-- 下载由浏览器本地生成：Markdown（可读报告）、JSON（结构化报告含 schema/coverage/citations）、CSV（本地指标/异常/引用表）。文件名含分析日期和范围摘要，不包含个人数据；CSV 对所有单元格做公式注入防护（以 `= + - @` 开头的文本前加安全前缀或强制文本），并正确转义逗号、引号、换行。所有导出包含生成时间、范围、覆盖/截断、模型/provider、免责声明和本地指标与 AI 解释的区分。
+- 下载由浏览器本地生成：Markdown（顶部先列“分析结论”，再列详细分析、覆盖与数据质量、本地指标和高/中风险异常，低风险分组汇总，避免把大量低风险逐条淹没结论）、JSON（结构化报告含 schema/coverage/citations/conclusion）、CSV（本地指标/异常/引用/结论表）。文件名含分析日期和范围摘要，不包含个人数据；CSV 对所有单元格做公式注入防护（以 `= + - @` 开头的文本前加安全前缀或强制文本），并正确转义逗号、引号、换行。所有导出包含生成时间、范围、覆盖/截断、模型/provider、免责声明和本地指标与 AI 解释的区分。
 
 ## 7. 分阶段执行与验收
 

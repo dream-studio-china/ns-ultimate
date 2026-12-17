@@ -288,6 +288,7 @@ const labels = {
   'aiAnomaly.item_line_amount_mismatch': ['Unit price × quantity differs from line amount', '单价×数量与行金额不一致', '單價×數量與列金額不一致', '単価×数量と明細金額が不一致'],
   'aiAnomaly.item_price_consistency_check': ['Same item/spec has different unit prices', '同商品/规格存在不同单价', '同商品/規格存在不同單價', '同一商品・仕様で単価が異なる'],
   'aiAnomaly.duplicate_order_candidate': ['Possible duplicate-like order cluster', '疑似重复订单线索', '疑似重複訂單線索', '重複注文の可能性'],
+  'aiAnomaly.order_multiple_open_invoices': ['Multiple pending/paying invoices on one order', '同一订单存在多张待支付/处理中发票', '同一訂單存在多張待支付/處理中發票', '同一注文に複数の未決済・処理中請求'],
 
   // AI / validation error codes
   'aiError.ai_not_configured': ['Configure the existing AI assistant first.', '请先配置现有 AI 助手。', '請先設定現有 AI 助手。', '既存の AI アシスタントを設定してください。'],
@@ -312,6 +313,7 @@ const labels = {
   'aiError.invalid_schema': ['The model response failed schema validation.', '模型响应未通过结构校验。', '模型回應未通過結構檢查。', 'モデル応答がスキーマ検証に失敗しました。'],
   'aiError.invalid_schema_version': ['Unsupported response schema version.', '响应结构版本不受支持。', '回應結構版本不受支援。', '応答スキーマのバージョンが未対応です。'],
   'aiError.analysis_id_mismatch': ['The response belongs to a different analysis project.', '响应所属分析项目不匹配。', '回應所屬分析項目不符。', '応答の分析プロジェクトが一致しません。'],
+  'aiError.missing_conclusion': ['The response is missing a concise conclusion.', '响应缺少简短结论。', '回應缺少簡短結論。', '応答に短い結論がありません。'],
   'aiError.missing_headline': ['The response is missing a headline.', '响应缺少标题结论。', '回應缺少標題結論。', '応答に見出しがありません。'],
   'aiError.missing_disclaimer': ['The response is missing a disclaimer.', '响应缺少免责声明。', '回應缺少免責聲明。', '応答に免責事項がありません。'],
   'aiError.invalid_confidence': ['The response contains an invalid confidence value.', '响应包含无效的置信度。', '回應包含無效的信心度。', '応答に無効な確信度があります。'],
@@ -368,6 +370,10 @@ const labels = {
   'No item detail sample': ['No item detail sample', '暂无订单明细样本', '暫無訂單明細樣本', '注文明細サンプルなし'],
   'Currency details': ['Currency details', '按币种明细', '依幣別明細', '通貨別詳細'],
   'AI output is advisory, based on the sample': ['AI output is advisory, based on the sample', 'AI 输出仅基于本次样本提供解释建议', 'AI 輸出僅基於本次樣本提供解釋建議', 'AI 出力はこのサンプルに基づく助言です'],
+  'Analysis conclusions': ['Analysis conclusions', '分析结论', '分析結論', '分析結論'],
+  'Detailed analysis': ['Detailed analysis', '详细分析', '詳細分析', '詳細分析'],
+  Conclusion: ['Conclusion', '结论', '結論', '結論'],
+  Summary: ['Summary', '摘要', '摘要', '概要'],
   'Key findings': ['Key findings', '关键发现', '關鍵發現', '主な所見'],
   'Risk signals': ['Risk signals', '风险信号', '風險訊號', 'リスク信号'],
   Done: ['Done', '已完成', '已完成', '完了'],

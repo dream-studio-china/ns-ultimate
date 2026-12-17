@@ -174,6 +174,25 @@
     </section>
 
     <template v-if="currentReport && summary">
+      <section v-if="orderedReportModules.length" class="ai-analysis__panel ai-analysis__conclusions">
+        <header class="ai-analysis__section-head">
+          <div>
+            <h2>{{ $t('Analysis conclusions') }}</h2>
+            <p class="ai-analysis__sub">{{ $t('AI output is advisory, based on the sample') }}</p>
+          </div>
+          <span class="ai-analysis__badge ai-analysis__badge--ai">{{ $t('AI interpretation') }}</span>
+        </header>
+        <div class="ai-analysis__conclusion-grid">
+          <article v-for="module in orderedReportModules" :key="'conclusion-' + module.id" class="ai-analysis__conclusion-card" :data-level="moduleRiskLevel(module.id)">
+            <header>
+              <strong>{{ $t(module.label) }}</strong>
+              <span v-if="moduleRiskCount(module.id)" class="ai-analysis__badge" :data-severity="moduleRiskLevel(module.id)">{{ $t('Risk signals') }} {{ moduleRiskCount(module.id) }}</span>
+            </header>
+            <p>{{ conclusionText(currentReport.aiReports[module.id]) }}</p>
+          </article>
+        </div>
+      </section>
+
       <section class="ai-analysis__risk-panel" :data-tone="riskTone">
         <div class="ai-analysis__risk-head">
           <div>
@@ -397,7 +416,7 @@
             <span class="ai-analysis__report-marker" :data-severity="moduleRiskLevel(module.id)" aria-hidden="true" />
             <div class="ai-analysis__report-title">
               <h3>{{ $t(module.label) }} <small>{{ module.id }}</small></h3>
-              <p class="ai-analysis__headline">{{ currentReport.aiReports[module.id].headline }}</p>
+              <p class="ai-analysis__headline">{{ conclusionText(currentReport.aiReports[module.id]) }}</p>
             </div>
             <div class="ai-analysis__report-badges">
               <span v-if="moduleRiskCount(module.id)" class="ai-analysis__badge" :data-severity="moduleRiskLevel(module.id)">{{ $t('Risk signals') }} {{ moduleRiskCount(module.id) }}</span>
@@ -407,6 +426,7 @@
             </div>
           </button>
           <div v-if="expandedReports[module.id]" class="ai-analysis__report-body">
+            <p v-if="summaryText(module.id)" class="ai-analysis__report-summary"><strong>{{ $t('Summary') }}:</strong> {{ summaryText(module.id) }}</p>
             <p v-if="aiWarnings[module.id]?.length" class="ai-analysis__hint">{{ warningLabel(aiWarnings[module.id]) }}</p>
             <h4>{{ $t('Key findings') }} <span class="ai-analysis__count">{{ (currentReport.aiReports[module.id].key_findings || []).length }}</span></h4>
             <ul class="ai-analysis__findings">
@@ -861,6 +881,16 @@ function errorLabel(code) {
 function warningLabel(warnings) {
   if (warnings?.includes('unknown_evidence_removed')) return t('Some evidence references were removed because they were not in the sent packet.')
   return ''
+}
+
+function conclusionText(report) {
+  return report?.conclusion || report?.headline || ''
+}
+
+function summaryText(id) {
+  const report = currentReport.value?.aiReports?.[id]
+  if (!report?.headline || report.headline === conclusionText(report)) return ''
+  return report.headline
 }
 
 function severityLabel(value) {

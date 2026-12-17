@@ -145,6 +145,9 @@ export function buildLocalAnalysis(dataset, options = {}) {
   let paidWithoutInvoice = 0
   let stalePendingInvoices = 0
   let stalePayingInvoices = 0
+  let ordersWithLinkedInvoice = 0
+  let ordersWithoutLinkedInvoice = 0
+  let multipleOpenInvoicesOrders = 0
   let invalidInvoiceAmounts = 0
   let overRefundedInvoices = 0
   let costMissingItems = 0
@@ -159,12 +162,13 @@ export function buildLocalAnalysis(dataset, options = {}) {
   let emptyItemOrders = 0
 
   const invoiceByUuid = new Map()
-  const invoiceByOrderUuid = new Map()
+  const invoicesByOrderUuid = new Map()
   const orderUuids = new Set(orders.map(order => order.uuid).filter(Boolean))
   for (const invoice of invoices) {
     if (invoice.uuid) invoiceByUuid.set(invoice.uuid, invoice)
     if (invoice.sourceType === 'trade_order' && invoice.sourceId && orderUuids.has(invoice.sourceId)) {
-      invoiceByOrderUuid.set(invoice.sourceId, invoice)
+      if (!invoicesByOrderUuid.has(invoice.sourceId)) invoicesByOrderUuid.set(invoice.sourceId, [])
+      invoicesByOrderUuid.get(invoice.sourceId).push(invoice)
     }
   }
 
@@ -227,9 +231,29 @@ export function buildLocalAnalysis(dataset, options = {}) {
       promotionMissingSnapshotOrders += 1
     }
 
-    const linkedInvoice = (order.invoiceId && invoiceByUuid.get(order.invoiceId))
-      || (order.uuid && invoiceByOrderUuid.get(order.uuid))
-      || null
+    const linkedInvoices = []
+    const seenLinkedInvoiceIds = new Set()
+    const addLinkedInvoice = invoice => {
+      if (!invoice) return
+      const key = invoice.uuid || invoice.id
+      if (key && seenLinkedInvoiceIds.has(key)) return
+      if (key) seenLinkedInvoiceIds.add(key)
+      linkedInvoices.push(invoice)
+    }
+    if (order.invoiceId) addLinkedInvoice(invoiceByUuid.get(order.invoiceId))
+    if (order.uuid) {
+      for (const invoice of invoicesByOrderUuid.get(order.uuid) || []) addLinkedInvoice(invoice)
+    }
+    const linkedInvoice = linkedInvoices[0] || null
+    if (linkedInvoices.length > 0) ordersWithLinkedInvoice += 1
+    else ordersWithoutLinkedInvoice += 1
+    const openLinkedInvoices = linkedInvoices.filter(invoice => STALE_PAYMENT_STATUSES.has(invoice.status))
+    if (openLinkedInvoices.length > 1) {
+      multipleOpenInvoicesOrders += 1
+      pushAnomaly('order_multiple_open_invoices', 'medium', { orderId: order.id || order.uuid }, {
+        metrics: { openInvoiceCount: openLinkedInvoices.length }
+      })
+    }
     const shouldHaveInvoice = Boolean(order.invoiceId) || Boolean(order.paidAt) || PAID_ORDER_STATUSES.has(order.status)
     if (order.invoiceId && !linkedInvoice) {
       linkedInvoicesMissing += 1
@@ -496,6 +520,9 @@ export function buildLocalAnalysis(dataset, options = {}) {
   currencies.sort((a, b) => a.currency.localeCompare(b.currency))
 
   setMetric('orders.count', orders.length)
+  setMetric('orders.with_linked_invoice', ordersWithLinkedInvoice)
+  setMetric('orders.without_linked_invoice', ordersWithoutLinkedInvoice)
+  setMetric('orders.multiple_open_invoices', multipleOpenInvoicesOrders)
   setMetric('orders.truncated', sources.orders?.truncated ? 1 : 0)
   setMetric('orders.missing_store', missingStoreOrders)
   setMetric('orders.stale_open', staleOpenOrders)

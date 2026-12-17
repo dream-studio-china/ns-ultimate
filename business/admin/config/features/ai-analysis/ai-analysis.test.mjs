@@ -265,6 +265,9 @@ test('local metrics, integer totals, anomalies and data quality are deterministi
   assert.equal(analysis.metrics['customers.unique'], 2)
   assert.equal(analysis.metrics['customers.repeat'], 1)
   assert.equal(analysis.metrics['promotion.applied_orders'], 1)
+  assert.equal(analysis.metrics['orders.with_linked_invoice'], 2)
+  assert.equal(analysis.metrics['orders.without_linked_invoice'], 1)
+  assert.equal(analysis.metrics['orders.multiple_open_invoices'], 0)
   const codes = new Set(analysis.anomalies.map(anomaly => anomaly.code))
   for (const code of ['order_stale_open', 'order_missing_store', 'order_invoice_not_in_sample', 'invoice_amount_mismatch', 'invoice_currency_mismatch', 'invoice_refund_exceeds_amount', 'item_cost_missing', 'item_negative_profit', 'item_line_amount_mismatch', 'item_price_consistency_check', 'order_missing_items']) {
     assert.ok(codes.has(code), code)
@@ -280,6 +283,23 @@ test('local metrics, integer totals, anomalies and data quality are deterministi
   assert.ok(analysis.daily.some(day => day.orderCount > 0))
   assert.ok(analysis.daily.some(day => day.invoiceCount > 0))
   assert.ok(analysis.pricingGroups.some(group => group.name === 'Beef' && group.min === 5000 && group.max === 5500))
+})
+
+test('multiple pending/paying invoices on one order are flagged deterministically', () => {
+  const dataset = sampleDataset()
+  const base = dataset.invoices[0]
+  dataset.invoices.push(
+    { ...base, id: '15', uuid: 'inv-1b', status: 'paying', paidAt: null },
+    { ...base, id: '16', uuid: 'inv-1c', status: 'pending', paidAt: null }
+  )
+  const analysis = buildLocalAnalysis(dataset)
+  assert.equal(analysis.metrics['orders.multiple_open_invoices'], 1)
+  assert.equal(analysis.metrics['orders.with_linked_invoice'], 2)
+  assert.equal(analysis.anomalyCounts.order_multiple_open_invoices, 1)
+  const anomaly = analysis.anomalies.find(item => item.code === 'order_multiple_open_invoices')
+  assert.equal(anomaly.severity, 'medium')
+  assert.equal(anomaly.orderId, '1')
+  assert.equal(anomaly.metrics.openInvoiceCount, 2)
 })
 
 test('duplicate-like orders and mixed currencies are only flagged as low-severity clues', () => {
@@ -365,11 +385,15 @@ test('module registry contains all required P0 and P1 projects and focused promp
     assert.ok(prompt.system.includes('no tools'))
     assert.ok(prompt.system.includes(module.id))
     assert.ok(prompt.system.includes('schema_version'))
+    assert.ok(prompt.system.includes('concise conclusion'))
+    assert.ok(prompt.user.includes('"analysis_id"'))
     assert.ok(prompt.system.includes('Simplified Chinese'))
     assert.ok(prompt.system.includes('MONEY UNIT RULE'))
     assert.ok(prompt.user.includes('"local_metrics"'))
     assert.ok(prompt.user.includes('"local_metrics_display"'))
     assert.ok(prompt.system.includes('interface_knowledge'))
+    assert.ok(prompt.system.includes('internal consistency'))
+    assert.ok(prompt.system.includes('linkedInvoiceId'))
     assert.ok(prompt.user.includes('"interface_knowledge"'))
     assert.ok(prompt.user.includes('GET /api/v1/manage/orders'))
     assert.ok(prompt.user.includes('"amountMinor"'))
@@ -385,6 +409,11 @@ test('module registry contains all required P0 and P1 projects and focused promp
   assert.equal(knowledge.version, INTERFACE_KNOWLEDGE_VERSION)
   assert.equal(knowledge.endpoints.invoices.purpose.includes('not supplier cost invoices'), true)
   assert.equal(knowledge.endpoints.orderItems.notes.some(note => note.includes('not verified accounting COGS')), true)
+  assert.ok(knowledge.common.coverageSources.includes('before the selected date range'))
+  assert.ok(knowledge.common.metricSemantics['customers.unique'].includes('without a user reference are excluded'))
+  assert.ok(knowledge.endpoints.orders.notes.some(note => note.toLowerCase().includes('multiple invoices can share the same linkedorderid')))
+  assert.ok(knowledge.endpoints.orders.fields.linkedInvoiceId.includes('non-null means at least one linked invoice'))
+  assert.ok(knowledge.deterministic_checks.codes.order_multiple_open_invoices.includes('more than one linked'))
   assert.equal(Boolean(knowledge.supplier_documents), true)
 })
 
@@ -396,6 +425,7 @@ test('response validator accepts valid reports, validates citations and rejects 
   const valid = {
     schema_version: 1,
     analysis_id: 'executive_brief',
+    conclusion: 'There are three sampled orders; verify the stale order first.',
     headline: 'Sample summary',
     key_findings: [{ statement: 'Three orders in sample', evidence: [{ type: 'metric', key: 'orders.count' }, { type: 'order', id: '1' }], confidence: 'high', kind: 'observation' }],
     risks: [{ statement: 'One open order is stale', evidence: [{ type: 'metric', key: 'orders.stale_open' }, { type: 'order', id: 'invented' }], confidence: 'medium' }],
@@ -406,12 +436,16 @@ test('response validator accepts valid reports, validates citations and rejects 
   }
   const parsed = parseAnalysisResponse('```json\n' + JSON.stringify(valid) + '\n```', 'executive_brief', allowed)
   assert.equal(parsed.ok, true)
+  assert.equal(parsed.report.conclusion, 'There are three sampled orders; verify the stale order first.')
   assert.equal(parsed.report.key_findings[0].evidence.length, 2)
   assert.equal(parsed.report.risks[0].evidence.length, 1)
   assert.equal(parsed.unknownEvidenceRemoved, 1)
   assert.ok(parsed.warnings.includes('unknown_evidence_removed'))
   assert.equal(parseAnalysisResponse('not json', 'executive_brief', allowed).code, 'invalid_json')
   assert.equal(parseAnalysisResponse('{}', 'executive_brief', allowed).code, 'invalid_schema_version')
+  const missingConclusion = { ...valid }
+  delete missingConclusion.conclusion
+  assert.equal(parseAnalysisResponse(JSON.stringify(missingConclusion), 'executive_brief', allowed).code, 'missing_conclusion')
   assert.equal(parseAnalysisResponse(JSON.stringify({ ...valid, analysis_id: 'order_structure' }), 'executive_brief', allowed).code, 'analysis_id_mismatch')
   assert.equal(parseAnalysisResponse(JSON.stringify({ ...valid, key_findings: 'x' }), 'executive_brief', allowed).code, 'invalid_list')
   assert.equal(parseAnalysisResponse('x'.repeat(30000), 'executive_brief', allowed).code, 'response_too_long')
@@ -479,7 +513,7 @@ test('saved report storage is account scoped, bounded, privacy checked and suppo
   const analysis = buildLocalAnalysis(dataset)
   const allowed = buildAllowedEvidence(buildAnalysisPacket(dataset, analysis).packet)
   const parsed = parseAnalysisResponse(JSON.stringify({
-    schema_version: 1, analysis_id: 'executive_brief', headline: 'Headline',
+    schema_version: 1, analysis_id: 'executive_brief', conclusion: 'Concise conclusion.', headline: 'Headline',
     key_findings: [{ statement: 'Finding', evidence: [{ type: 'metric', key: 'orders.count' }], confidence: 'medium', kind: 'observation' }],
     risks: [], hypotheses: [], recommended_checks: ['Check'], data_gaps: ['Gap'], disclaimer: 'Advisory.'
   }), 'executive_brief', allowed)
@@ -526,7 +560,7 @@ test('markdown, JSON and CSV exports include coverage/disclaimer and guard CSV f
     moduleIds: ['executive_brief'],
     aiReports: {
       executive_brief: {
-        analysis_id: 'executive_brief', headline: 'Sample <script>alert(1)</script>',
+        analysis_id: 'executive_brief', conclusion: 'Conclusion <script>alert(1)</script>', headline: 'Sample <script>alert(1)</script>',
         key_findings: [{ statement: '=SUM(A1:A2) <b>finding</b>', evidence: [{ type: 'metric', key: 'orders.count' }], confidence: 'high', kind: 'observation' }],
         risks: [], hypotheses: [], recommended_checks: [], data_gaps: ['Gap'], disclaimer: 'Advisory <text>.', citations: [], validation: { unknown_evidence_removed: 0, warnings: [] }
       }
@@ -537,6 +571,9 @@ test('markdown, JSON and CSV exports include coverage/disclaimer and guard CSV f
   const t = key => key
   const md = buildMarkdownReport(report, { t, locale: 'en' })
   assert.ok(md.includes('# Report title'))
+  assert.ok(md.includes('Analysis conclusions'))
+  assert.ok(md.includes('Conclusion:** Conclusion &lt;script&gt;'))
+  assert.ok(md.indexOf('## Analysis conclusions') < md.indexOf('## Coverage and data quality'))
   assert.ok(md.includes('AI analysis disclaimer'))
   assert.ok(md.includes('&lt;script&gt;'))
   assert.equal(md.includes('<script>'), false)
@@ -549,11 +586,13 @@ test('markdown, JSON and CSV exports include coverage/disclaimer and guard CSV f
   assert.equal(json.local_summary.metrics['orders.count'], 3)
   assert.equal(json.local_summary.metricDisplay['orders.total_by_currency.CNY'], '200.00 CNY')
   assert.equal(json.ai_reports[0].headline.startsWith('Sample'), true)
+  assert.equal(json.ai_reports[0].conclusion.startsWith('Conclusion'), true)
   const csv = buildCsvReport(report, { t })
   assert.ok(csv.includes('section,analysis_id'))
   assert.ok(csv.includes("'=SUM(A1:A2)"))
   assert.ok(csv.includes('local_metric'))
   assert.ok(csv.includes('200.00 CNY'))
+  assert.ok(csv.includes('ai_conclusion'))
   assert.equal(csvCell('=1+1'), "'=1+1")
   assert.equal(csvCell('a,b"c'), '"a,b""c"')
   assert.equal(csvCell('@cmd'), "'@cmd")
@@ -585,7 +624,7 @@ test('i18n feature messages cover every locale and static page/module/code keys'
       assert.equal(typeof messages[module.label], 'string', `${locale} module label ${module.label}`)
       assert.equal(typeof messages[module.description], 'string', `${locale} module desc ${module.description}`)
     }
-    for (const code of ['order_stale_open', 'invoice_amount_mismatch', 'item_cost_missing', 'duplicate_order_candidate']) {
+    for (const code of ['order_stale_open', 'invoice_amount_mismatch', 'item_cost_missing', 'duplicate_order_candidate', 'order_multiple_open_invoices']) {
       assert.equal(typeof messages[`aiAnomaly.${code}`], 'string')
     }
     for (const code of ['orders_truncated', 'items_cost_missing', 'currency_mixed']) {

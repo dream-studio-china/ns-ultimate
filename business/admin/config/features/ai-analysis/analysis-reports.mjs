@@ -1,6 +1,8 @@
 // Browser-local report storage and local Markdown/JSON/CSV export helpers.
 // Reports never contain API keys, raw auth tokens, raw API payloads or attachments.
 
+import { getAnalysisModule } from './analysis-prompts.mjs'
+
 export const SESSION_KEY_PREFIX = 'ns-ultimate-admin.ai-analysis.session.v1:'
 export const REPORTS_KEY_PREFIX = 'ns-ultimate-admin.ai-analysis.reports.v1:'
 export const MAX_SAVED_REPORTS = 20
@@ -110,6 +112,7 @@ function sanitizeAiReports(aiReports) {
     result[moduleId] = {
       schema_version: 1,
       analysis_id: report.analysis_id || moduleId,
+      conclusion: String(report.conclusion || report.headline || '').slice(0, 240),
       headline: String(report.headline || '').slice(0, 400),
       key_findings: (Array.isArray(report.key_findings) ? report.key_findings : []).slice(0, 8),
       risks: (Array.isArray(report.risks) ? report.risks : []).slice(0, 6),
@@ -326,44 +329,34 @@ export function buildMarkdownReport(report, options = {}) {
   lines.push('')
   const summary = report.localSummary || {}
   const coverage = summary.coverage || {}
-  lines.push(`## ${t('Coverage and data quality')}`)
-  lines.push('')
-  lines.push(`- ${t('Orders in sample')}: ${coverage.orders?.loaded ?? 0}${coverage.orders?.truncated ? ` (${t('truncated')})` : ''}`)
-  lines.push(`- ${t('Invoices in sample')}: ${coverage.invoices?.loaded ?? 0}${coverage.invoices?.truncated ? ` (${t('truncated')})` : ''}`)
-  lines.push(`- ${t('Item detail orders loaded')}: ${coverage.items?.loadedOrders ?? 0} / ${coverage.items?.requestedOrders ?? 0}`)
-  if (summary.dataQuality?.length) {
-    for (const entry of summary.dataQuality) {
-      lines.push(`- [${entry.severity}] ${localizedCode(t, 'aiQuality', entry.code)}: ${entry.count}`)
-    }
-  }
-  lines.push('')
-  lines.push(`## ${t('Local deterministic metrics')}`)
-  lines.push('')
-  for (const row of summary.metricList || []) {
-    lines.push(`- \`${escapeMarkdown(row.key)}\`: ${row.display ? escapeMarkdown(row.display) : typeof row.value === 'number' ? row.value : escapeMarkdown(row.value)}`)
-  }
-  lines.push('')
-  if (summary.anomalies?.length) {
-    lines.push(`## ${t('Local anomaly checks')}`)
-    lines.push('')
-    for (const anomaly of summary.anomalies) {
-      const refs = [anomaly.orderId ? `order:${anomaly.orderId}` : '', anomaly.invoiceId ? `invoice:${anomaly.invoiceId}` : '', anomaly.label ? escapeMarkdown(anomaly.label) : ''].filter(Boolean).join(' · ')
-      lines.push(`- [${anomaly.severity}] ${localizedCode(t, 'aiAnomaly', anomaly.code)}${refs ? ` (${refs})` : ''}`)
-    }
-    lines.push('')
-  }
   const aiReports = Object.values(report.aiReports || {})
+  const moduleLabel = ai => {
+    const module = getAnalysisModule(ai.analysis_id)
+    return module ? t(module.label) : ai.analysis_id
+  }
+  const conclusionOf = ai => ai.conclusion || ai.headline || ''
+
   if (aiReports.length) {
-    lines.push(`## ${t('AI analysis reports')}`)
+    lines.push(`## ${t('Analysis conclusions')}`)
     lines.push('')
     for (const ai of aiReports) {
-      lines.push(`### ${escapeMarkdown(ai.analysis_id)}`)
+      lines.push(`- **${escapeMarkdown(moduleLabel(ai))}**: ${escapeMarkdown(conclusionOf(ai))}`)
+    }
+    lines.push('')
+    lines.push(`## ${t('Detailed analysis')}`)
+    lines.push('')
+    for (const ai of aiReports) {
+      lines.push(`### ${escapeMarkdown(moduleLabel(ai))} (${escapeMarkdown(ai.analysis_id)})`)
       lines.push('')
-      lines.push(`**${escapeMarkdown(ai.headline)}**`)
+      lines.push(`**${t('Conclusion')}:** ${escapeMarkdown(conclusionOf(ai))}`)
       lines.push('')
+      if (ai.headline && ai.headline !== conclusionOf(ai)) {
+        lines.push(`**${t('Summary')}:** ${escapeMarkdown(ai.headline)}`)
+        lines.push('')
+      }
       for (const finding of ai.key_findings || []) {
         const ev = evidenceText(finding.evidence)
-        lines.push(`- [${finding.kind || 'observation'} · ${finding.confidence || 'low'}] ${escapeMarkdown(finding.statement)}${ev ? ` — ${ev}` : ''}`)
+        lines.push(`- [${kindLabelForReport(t, finding.kind)} · ${confidenceLabelForReport(t, finding.confidence)}] ${escapeMarkdown(finding.statement)}${ev ? ` — ${ev}` : ''}`)
       }
       for (const section of [['risks', 'Risks'], ['hypotheses', 'Hypotheses'], ['recommended_checks', 'Recommended checks']]) {
         const items = ai[section[0]] || []
@@ -384,7 +377,60 @@ export function buildMarkdownReport(report, options = {}) {
       lines.push('')
     }
   }
+
+  lines.push(`## ${t('Coverage and data quality')}`)
+  lines.push('')
+  lines.push(`- ${t('Orders in sample')}: ${coverage.orders?.loaded ?? 0}${coverage.orders?.truncated ? ` (${t('truncated')})` : ''}`)
+  lines.push(`- ${t('Invoices in sample')}: ${coverage.invoices?.loaded ?? 0}${coverage.invoices?.truncated ? ` (${t('truncated')})` : ''}`)
+  lines.push(`- ${t('Item detail orders loaded')}: ${coverage.items?.loadedOrders ?? 0} / ${coverage.items?.requestedOrders ?? 0}`)
+  if (summary.dataQuality?.length) {
+    for (const entry of summary.dataQuality) {
+      lines.push(`- [${entry.severity}] ${localizedCode(t, 'aiQuality', entry.code)}: ${entry.count}`)
+    }
+  }
+  lines.push('')
+  lines.push(`## ${t('Local deterministic metrics')}`)
+  lines.push('')
+  for (const row of summary.metricList || []) {
+    lines.push(`- \`${escapeMarkdown(row.key)}\`: ${row.display ? escapeMarkdown(row.display) : typeof row.value === 'number' ? row.value : escapeMarkdown(row.value)}`)
+  }
+  lines.push('')
+  const anomalyList = summary.anomalies || []
+  const severityCounts = summary.severityCounts || {}
+  const highMedium = anomalyList.filter(anomaly => anomaly.severity === 'high' || anomaly.severity === 'medium')
+  const lowTotal = Number(severityCounts.low) || anomalyList.filter(anomaly => anomaly.severity === 'low').length
+  lines.push(`## ${t('Local anomaly checks')}`)
+  lines.push('')
+  if (!anomalyList.length && !lowTotal) {
+    lines.push(`- ${t('No local anomalies in the sample.')}`)
+  } else {
+    for (const anomaly of highMedium) {
+      const refs = [anomaly.orderId ? `order:${anomaly.orderId}` : '', anomaly.invoiceId ? `invoice:${anomaly.invoiceId}` : '', anomaly.label ? escapeMarkdown(anomaly.label) : ''].filter(Boolean).join(' · ')
+      lines.push(`- [${t(`aiSeverity.${anomaly.severity}`) || anomaly.severity}] ${localizedCode(t, 'aiAnomaly', anomaly.code)}${refs ? ` (${refs})` : ''}`)
+    }
+    if (lowTotal > 0) {
+      const highMediumCodes = new Set(highMedium.map(anomaly => anomaly.code))
+      const grouped = Object.entries(summary.anomalyCounts || {})
+        .filter(([code]) => !highMediumCodes.has(code))
+        .sort((a, b) => Number(b[1]) - Number(a[1]))
+        .slice(0, 12)
+      lines.push(`- [${t('aiSeverity.low') || 'low'}] ${t('Local anomaly checks')}: ${lowTotal}${grouped.length ? ` — ${grouped.map(([code, count]) => `${localizedCode(t, 'aiAnomaly', code)} (${count})`).join('; ')}` : ''}`)
+    }
+  }
+  lines.push('')
   return lines.join('\n')
+}
+
+function kindLabelForReport(t, kind) {
+  const key = `aiKind.${kind || 'observation'}`
+  const label = t(key)
+  return label && label !== key ? label : (kind || 'observation')
+}
+
+function confidenceLabelForReport(t, confidence) {
+  const key = `aiConfidence.${confidence || 'low'}`
+  const label = t(key)
+  return label && label !== key ? label : (confidence || 'low')
 }
 
 export function buildJsonReport(report, options = {}) {
@@ -426,6 +472,7 @@ export function buildCsvReport(report, options = {}) {
     rows.push(['data_quality', '', quality.code, localizedCode(t, 'aiQuality', quality.code), quality.severity, String(quality.count)])
   }
   for (const ai of Object.values(report.aiReports || {})) {
+    rows.push(['ai_conclusion', ai.analysis_id, '', ai.conclusion || ai.headline || '', '', ''])
     for (const finding of ai.key_findings || []) {
       rows.push(['ai_finding', ai.analysis_id, finding.kind || 'observation', finding.statement, finding.confidence || 'low', evidenceText(finding.evidence)])
     }
