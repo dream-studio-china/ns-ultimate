@@ -219,7 +219,7 @@ const activeLoading = ref(false)
 const activeError = ref('')
 const historyOpen = ref(true)
 const history = ref([])
-const groupBySession = ref(false)
+const groupBySession = ref(true)
 const historyGroups = computed(() => groupHistory(history.value, groupBySession.value))
 const openFolders = ref(new Set())
 watch(groupBySession, grouped => {
