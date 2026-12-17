@@ -16,6 +16,8 @@ import {
 } from './analysis-data.mjs'
 import { buildLocalAnalysis } from './analysis-metrics.mjs'
 import { buildAnalysisPacket, buildDisclosure, assertPacketPrivacy, AnalysisPacketError } from './analysis-packet.mjs'
+import { MONEY_UNIT_NOTE, formatMinorUnits, metricDisplayValue } from './analysis-units.mjs'
+import { INTERFACE_KNOWLEDGE_VERSION, buildInterfaceKnowledge } from './analysis-knowledge.mjs'
 import {
   ANALYSIS_MODULES,
   P0_MODULE_IDS,
@@ -315,6 +317,14 @@ test('packet contains only allowlisted fields, fits limits and reports disclosur
   assert.equal(built.packet.invoices.length, 3)
   assert.equal(built.packet.scope.rangeStart, '2026-12-10')
   assert.equal(built.packet.meta.packetVersion, 1)
+  assert.equal(built.packet.orders[0].totalAmountMinor, 15000)
+  assert.equal(built.packet.orders[0].totalAmountDisplay, '150.00 CNY')
+  assert.equal(built.packet.local_metrics_display['orders.total_by_currency.CNY'], '200.00 CNY')
+  assert.equal(built.packet.units.money, MONEY_UNIT_NOTE)
+  assert.equal(formatMinorUnits(15000, 'CNY'), '150.00 CNY')
+  assert.equal(formatMinorUnits(-500, 'CNY'), '-5.00 CNY')
+  assert.equal(metricDisplayValue('orders.total_by_currency.CNY', 20000), '200.00 CNY')
+  assert.equal(metricDisplayValue('orders.count', 3), null)
   const serialized = built.serialized
   for (const forbidden of ['customerRef', '_userId', 'username', 'payer', 'transactionId', 'outTradeNo', 'extraData', 'shippingAddress', 'apiKey']) {
     assert.equal(serialized.includes(forbidden), false, forbidden)
@@ -323,6 +333,7 @@ test('packet contains only allowlisted fields, fits limits and reports disclosur
   const disclosure = buildDisclosure(built.packet, 'OpenCode Go', 'deepseek-v4.1-flash', ['executive_brief'])
   assert.equal(disclosure.counts.orders, 3)
   assert.ok(disclosure.fieldCategories.includes('local_metrics'))
+  assert.ok(disclosure.fieldCategories.includes('interface_prior_knowledge'))
   const small = buildAnalysisPacket(dataset, analysis, { maxBytes: 1200, hardBytes: 12000 })
   assert.ok(small.bytes <= 12000)
   assert.equal(small.packet.meta.packetTrimmed || Object.values(small.packet.coverage.recordsOmitted).some(value => value > 0), true)
@@ -355,12 +366,26 @@ test('module registry contains all required P0 and P1 projects and focused promp
     assert.ok(prompt.system.includes(module.id))
     assert.ok(prompt.system.includes('schema_version'))
     assert.ok(prompt.system.includes('Simplified Chinese'))
+    assert.ok(prompt.system.includes('MONEY UNIT RULE'))
     assert.ok(prompt.user.includes('"local_metrics"'))
+    assert.ok(prompt.user.includes('"local_metrics_display"'))
+    assert.ok(prompt.system.includes('interface_knowledge'))
+    assert.ok(prompt.user.includes('"interface_knowledge"'))
+    assert.ok(prompt.user.includes('GET /api/v1/manage/orders'))
+    assert.ok(prompt.user.includes('"amountMinor"'))
+    assert.ok(prompt.user.includes('15000 CNY minor units = 150.00 CNY'))
+    if (module.id === 'supplier_invoice_review') assert.ok(prompt.user.includes('"supplier_documents"'))
+    else assert.equal(prompt.user.includes('"supplier_documents"'), false)
     if (module.id === 'qa') assert.ok(prompt.user.includes('哪些订单有异常？'))
     assert.equal(prompt.user.includes('apiKey'), false)
   }
   const system = systemPromptFor(ANALYSIS_MODULES[0], 'English')
   assert.ok(system.includes('Do not infer causality'))
+  const knowledge = buildInterfaceKnowledge({ includeDocuments: true })
+  assert.equal(knowledge.version, INTERFACE_KNOWLEDGE_VERSION)
+  assert.equal(knowledge.endpoints.invoices.purpose.includes('not supplier cost invoices'), true)
+  assert.equal(knowledge.endpoints.orderItems.notes.some(note => note.includes('not verified accounting COGS')), true)
+  assert.equal(Boolean(knowledge.supplier_documents), true)
 })
 
 test('response validator accepts valid reports, validates citations and rejects malformed JSON', () => {
@@ -516,14 +541,19 @@ test('markdown, JSON and CSV exports include coverage/disclaimer and guard CSV f
   assert.ok(md.includes('&lt;script&gt;'))
   assert.equal(md.includes('<script>'), false)
   assert.ok(md.includes('metric:orders.count'))
+  assert.ok(md.includes('200.00 CNY'))
+  assert.equal(md.includes('orders.total_by_currency.CNY`: 20000'), false)
   const json = JSON.parse(buildJsonReport(report, { disclaimer: 'D' }))
   assert.equal(json.schema_version, 1)
+  assert.equal(json.money_unit_note, MONEY_UNIT_NOTE)
   assert.equal(json.local_summary.metrics['orders.count'], 3)
+  assert.equal(json.local_summary.metricDisplay['orders.total_by_currency.CNY'], '200.00 CNY')
   assert.equal(json.ai_reports[0].headline.startsWith('Sample'), true)
   const csv = buildCsvReport(report, { t })
   assert.ok(csv.includes('section,analysis_id'))
   assert.ok(csv.includes("'=SUM(A1:A2)"))
   assert.ok(csv.includes('local_metric'))
+  assert.ok(csv.includes('200.00 CNY'))
   assert.equal(csvCell('=1+1'), "'=1+1")
   assert.equal(csvCell('a,b"c'), '"a,b""c"')
   assert.equal(csvCell('@cmd'), "'@cmd")

@@ -1,6 +1,7 @@
 // Build a bounded, allowlisted and privacy-checked packet for model analysis.
 
 import { asSafeText } from './analysis-data.mjs'
+import { MONEY_UNIT_NOTE, formatMinorUnits, metricDisplayValue } from './analysis-units.mjs'
 
 export const MAX_PACKET_BYTES = 128 * 1024
 export const MAX_PACKET_HARD_BYTES = 256 * 1024
@@ -36,11 +37,13 @@ function compactPromotion(promotion) {
 
 export function compactOrder(order, linkedInvoiceId = null) {
   const itemsLoaded = Boolean(order && order.itemsLoaded)
+  const totalAmountMinor = Number.isSafeInteger(order.totalAmount) ? order.totalAmount : null
   return {
     id: String(order.id ?? order.uuid ?? ''),
     status: order.status || 'unknown',
     currency: order.currency || 'UNKNOWN',
-    totalAmount: Number.isSafeInteger(order.totalAmount) ? order.totalAmount : null,
+    totalAmountMinor,
+    totalAmountDisplay: totalAmountMinor === null ? null : formatMinorUnits(totalAmountMinor, order.currency || 'UNKNOWN'),
     createdAt: order.createdAt || null,
     paidAt: order.paidAt || null,
     fulfilledAt: order.fulfilledAt || null,
@@ -61,12 +64,16 @@ export function compactOrder(order, linkedInvoiceId = null) {
 }
 
 export function compactInvoice(invoice, linkedOrderId = null) {
+  const amountMinor = Number.isSafeInteger(invoice.amount) ? invoice.amount : null
+  const refundedAmountMinor = Number.isSafeInteger(invoice.refundedAmount) ? invoice.refundedAmount : null
   return {
     id: String(invoice.id ?? invoice.uuid ?? ''),
     status: invoice.status || 'unknown',
     scene: invoice.scene || null,
-    amount: Number.isSafeInteger(invoice.amount) ? invoice.amount : null,
-    refundedAmount: Number.isSafeInteger(invoice.refundedAmount) ? invoice.refundedAmount : null,
+    amountMinor,
+    amountDisplay: amountMinor === null ? null : formatMinorUnits(amountMinor, invoice.currency || 'UNKNOWN'),
+    refundedAmountMinor,
+    refundedAmountDisplay: refundedAmountMinor === null ? null : formatMinorUnits(refundedAmountMinor, invoice.currency || 'UNKNOWN'),
     currency: invoice.currency || 'UNKNOWN',
     payment: invoice.payment || null,
     gateway: invoice.gateway || null,
@@ -78,16 +85,24 @@ export function compactInvoice(invoice, linkedOrderId = null) {
   }
 }
 
-export function compactItem(item) {
+export function compactItem(item, currency = '') {
+  const unitPriceMinor = Number.isSafeInteger(item.unitPrice) ? item.unitPrice : null
+  const priceMinor = Number.isSafeInteger(item.price) ? item.price : null
+  const costMinor = Number.isSafeInteger(item.cost) ? item.cost : null
+  const profitMinor = Number.isSafeInteger(item.profit) ? item.profit : null
   return {
     orderId: String(item.orderId ?? item.orderUuid ?? ''),
     name: item.name ? asSafeText(item.name, 100) : null,
     spec: item.specName || item.specificationTitle ? asSafeText(item.specName || item.specificationTitle, 120) : null,
     quantity: Number.isSafeInteger(item.quantity) ? item.quantity : null,
-    unitPrice: Number.isSafeInteger(item.unitPrice) ? item.unitPrice : null,
-    price: Number.isSafeInteger(item.price) ? item.price : null,
-    cost: Number.isSafeInteger(item.cost) ? item.cost : null,
-    profit: Number.isSafeInteger(item.profit) ? item.profit : null
+    unitPriceMinor,
+    unitPriceDisplay: unitPriceMinor === null ? null : formatMinorUnits(unitPriceMinor, currency),
+    priceMinor,
+    priceDisplay: priceMinor === null ? null : formatMinorUnits(priceMinor, currency),
+    costMinor,
+    costDisplay: costMinor === null ? null : formatMinorUnits(costMinor, currency),
+    profitMinor,
+    profitDisplay: profitMinor === null ? null : formatMinorUnits(profitMinor, currency)
   }
 }
 
@@ -109,6 +124,15 @@ function chooseById(records, limit, priorityIds = new Set()) {
     else rest.push(record)
   }
   return [...prioritized, ...rest].slice(0, limit)
+}
+
+function buildMetricDisplay(metrics) {
+  const result = {}
+  for (const [key, value] of Object.entries(metrics || {})) {
+    const display = metricDisplayValue(key, value)
+    if (display !== null) result[key] = display
+  }
+  return result
 }
 
 function forbiddenKeysIn(value, path = '', found = []) {
@@ -176,7 +200,7 @@ function assemblePacket(dataset, analysis, limits) {
     const list = Array.isArray(itemsByOrder[key]) ? itemsByOrder[key] : []
     if (!list.length) continue
     const take = Math.min(list.length, 20)
-    for (const item of list.slice(0, take)) items.push({ ...compactItem({ ...item, orderId: key }) })
+    for (const item of list.slice(0, take)) items.push({ ...compactItem({ ...item, orderId: key }, order.currency || '') })
     if (list.length > take) itemOmitted += list.length - take
     if (items.length > limits.items) {
       itemOmitted += items.length - limits.items
@@ -230,6 +254,11 @@ function assemblePacket(dataset, analysis, limits) {
       },
       coverage,
       metrics: { ...(analysis.metrics || {}) },
+      local_metrics_display: buildMetricDisplay(analysis.metrics || {}),
+      units: {
+        money: MONEY_UNIT_NOTE,
+        note: 'Fields ending in Minor or in local_metrics money keys are integer minor units; fields ending in Display and local_metrics_display are preformatted major-unit strings with currency.'
+      },
       orders: compactOrders,
       invoices: compactInvoices,
       items,
@@ -308,7 +337,7 @@ export function buildDisclosure(packet, provider, model, moduleIds) {
       stores: packet.stores.length,
       anomalies: packet.anomalies.length
     },
-    fieldCategories: ['order_summary', 'order_items_sample', 'payment_invoice_summary', 'store_names', 'local_metrics', 'local_anomalies', 'data_quality'],
+    fieldCategories: ['order_summary', 'order_items_sample', 'payment_invoice_summary', 'store_names', 'local_metrics', 'local_anomalies', 'data_quality', 'interface_prior_knowledge'],
     packetBytes: packet.meta?.packetBytes ?? null,
     truncated: Boolean(packet.meta?.packetTrimmed || Object.values(packet.coverage.recordsOmitted || {}).some(value => value > 0))
   }

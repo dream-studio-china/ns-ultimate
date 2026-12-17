@@ -32,7 +32,7 @@ test('AI analysis page and modules are GET-only and reuse the existing assistant
   assert.match(vue, /buildMarkdownReport/)
   assert.match(vue, /buildJsonReport/)
   assert.match(vue, /buildCsvReport/)
-  for (const file of ['analysis-data.mjs', 'analysis-metrics.mjs', 'analysis-packet.mjs', 'analysis-provider.mjs', 'analysis-prompts.mjs', 'analysis-schema.mjs', 'analysis-reports.mjs']) {
+  for (const file of ['analysis-data.mjs', 'analysis-metrics.mjs', 'analysis-packet.mjs', 'analysis-provider.mjs', 'analysis-prompts.mjs', 'analysis-schema.mjs', 'analysis-reports.mjs', 'analysis-units.mjs', 'analysis-knowledge.mjs']) {
     const source = read(feature(file))
     assert.doesNotMatch(source, /request\.(post|put|patch|delete)\b/, file)
     assert.doesNotMatch(source, /\.(post|put|patch|delete)\(\s*['"`]\/api\//, file)

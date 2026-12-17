@@ -1,6 +1,8 @@
 // Deterministic local metrics and explainable checks over the bounded read-only sample.
 // All monetary sums use integer minor units and are separated by currency.
 
+import { MONEY_UNIT_NOTE, metricDisplayValue } from './analysis-units.mjs'
+
 const SEVERITY_RANK = { high: 0, medium: 1, low: 2 }
 const PAID_ORDER_STATUSES = new Set(['paid', 'fulfilled', 'completed', 'refunded'])
 const OPEN_ORDER_STATUSES = new Set(['draft', 'pending', 'confirmed'])
@@ -240,7 +242,7 @@ export function buildLocalAnalysis(dataset, options = {}) {
       if (linkedInvoice.amount !== null && order.totalAmount !== null && linkedInvoice.amount !== order.totalAmount) {
         pushAnomaly('invoice_amount_mismatch', 'high', { orderId: order.id || order.uuid, invoiceId: linkedInvoice.id || linkedInvoice.uuid }, {
           subject: order.storeName || undefined,
-          metrics: { orderTotalAmount: order.totalAmount, invoiceAmount: linkedInvoice.amount }
+          metrics: { orderTotalMinor: order.totalAmount, orderCurrency: order.currency, invoiceAmountMinor: linkedInvoice.amount, invoiceCurrency: linkedInvoice.currency }
         })
       }
       if (linkedInvoice.currency && order.currency && linkedInvoice.currency !== order.currency) {
@@ -290,7 +292,7 @@ export function buildLocalAnalysis(dataset, options = {}) {
     if (invoice.amount !== null && invoice.amount !== undefined && refunded > invoice.amount) {
       overRefundedInvoices += 1
       pushAnomaly('invoice_refund_exceeds_amount', 'high', { invoiceId: invoice.id || invoice.uuid }, {
-        metrics: { invoiceAmount: invoice.amount, refundedAmount: refunded }
+        metrics: { invoiceAmountMinor: invoice.amount, refundedAmountMinor: refunded, currency: invoice.currency }
       })
     }
     const createdMs = asTimestamp(invoice.createdAt)
@@ -359,7 +361,7 @@ export function buildLocalAnalysis(dataset, options = {}) {
           negativeProfitItems += 1
           pushAnomaly('item_negative_profit', 'medium', { orderId: order.id || order.uuid, itemId: itemRef }, {
             subject: displayName,
-            metrics: { profit: item.profit, price: item.price, cost: item.cost }
+            metrics: { profitMinor: item.profit, priceMinor: item.price, costMinor: item.cost, currency }
           })
         }
       }
@@ -445,7 +447,7 @@ export function buildLocalAnalysis(dataset, options = {}) {
   for (const group of pricingGroups) {
     pushAnomaly('item_price_consistency_check', 'low', {}, {
       subject: `${group.name}${group.spec ? ` · ${group.spec}` : ''}`,
-      metrics: { minUnitPrice: group.min, maxUnitPrice: group.max, currency: group.currency }
+      metrics: { minUnitPriceMinor: group.min, maxUnitPriceMinor: group.max, currency: group.currency }
     })
     if (group.currency && Number.isFinite(group.min) && Number.isFinite(group.max)) {
       setMetric(`pricing.max_variation_by_currency.${group.currency}`, Math.max(metricMap[`pricing.max_variation_by_currency.${group.currency}`] ?? 0, group.variation))
@@ -527,7 +529,10 @@ export function buildLocalAnalysis(dataset, options = {}) {
   setMetric('anomalies.low', severityCounts.low)
 
   const sortedAnomalies = [...anomalies].sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9))
-  const metricList = Object.keys(metricMap).sort().map(key => ({ key, value: metricMap[key] }))
+  const metricList = Object.keys(metricMap).sort().map(key => {
+    const display = metricDisplayValue(key, metricMap[key])
+    return display === null ? { key, value: metricMap[key] } : { key, value: metricMap[key], display }
+  })
 
   const dataQuality = []
   function addQuality(code, count, severity = 'warn') {
@@ -622,6 +627,8 @@ export function buildLocalAnalysis(dataset, options = {}) {
     },
     metrics: metricMap,
     metricList,
+    metricDisplay: Object.fromEntries(metricList.filter(row => row.display).map(row => [row.key, row.display])),
+    moneyUnitNote: MONEY_UNIT_NOTE,
     currencies,
     orderStatusCounts: Object.fromEntries(orderStatusCounts),
     invoiceStatusCounts: Object.fromEntries(invoiceStatusCounts),
