@@ -81,6 +81,7 @@ const labels = {
   'Local metrics': ['Local metrics', '本地指标', '本機指標', 'ローカル指標'],
   'Local anomalies': ['Local anomalies', '本地异常', '本機異常', 'ローカル異常'],
   'Data quality summary': ['Data quality summary', '数据质量摘要', '資料品質摘要', 'データ品質概要'],
+  'Interface prior knowledge': ['Interface prior knowledge', '接口先验知识', '介面先驗知識', 'API 事前知識'],
   'Show packet preview': ['Show redacted packet preview', '展开脱敏数据包预览', '展開去識別化資料包預覽', '匿名化パケットのプレビューを表示'],
   'Packet preview': ['Packet preview', '数据包预览', '資料包預覽', 'パケットプレビュー'],
   'Truncated or trimmed': ['Truncated or trimmed', '已截断或裁剪', '已截斷或裁剪', '切り詰めあり'],

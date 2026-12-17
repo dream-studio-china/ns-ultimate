@@ -133,6 +133,8 @@ function boundedLocalSummary(analysis) {
     coverage: analysis.coverage || null,
     metrics: analysis.meta?.metricsBounded ? analysis.metrics : compactMetrics(analysis.metrics),
     metricList: (analysis.metricList || []).slice(0, 240),
+    metricDisplay: analysis.metricDisplay || {},
+    moneyUnitNote: analysis.moneyUnitNote || null,
     currencies: (analysis.currencies || []).slice(0, 20),
     orderStatusCounts: analysis.orderStatusCounts || {},
     invoiceStatusCounts: analysis.invoiceStatusCounts || {},
@@ -338,7 +340,7 @@ export function buildMarkdownReport(report, options = {}) {
   lines.push(`## ${t('Local deterministic metrics')}`)
   lines.push('')
   for (const row of summary.metricList || []) {
-    lines.push(`- \`${escapeMarkdown(row.key)}\`: ${typeof row.value === 'number' ? row.value : escapeMarkdown(row.value)}`)
+    lines.push(`- \`${escapeMarkdown(row.key)}\`: ${row.display ? escapeMarkdown(row.display) : typeof row.value === 'number' ? row.value : escapeMarkdown(row.value)}`)
   }
   lines.push('')
   if (summary.anomalies?.length) {
@@ -393,6 +395,7 @@ export function buildJsonReport(report, options = {}) {
     scope: report.scope,
     provider: report.provider,
     disclaimer: options.disclaimer || AI_ANALYSIS_DISCLAIMER,
+    money_unit_note: report.localSummary?.moneyUnitNote || null,
     local_summary: report.localSummary,
     ai_reports: Object.values(report.aiReports || {})
   }
@@ -413,7 +416,7 @@ export function buildCsvReport(report, options = {}) {
   const rows = [['section', 'analysis_id', 'code_or_key', 'value_or_statement', 'severity_or_confidence', 'evidence_or_refs']]
   const summary = report.localSummary || {}
   for (const row of summary.metricList || []) {
-    rows.push(['local_metric', '', row.key, row.value, '', ''])
+    rows.push(['local_metric', '', row.key, row.display ?? row.value, '', ''])
   }
   for (const anomaly of summary.anomalies || []) {
     const refs = [anomaly.orderId ? `order:${anomaly.orderId}` : '', anomaly.invoiceId ? `invoice:${anomaly.invoiceId}` : '', anomaly.itemRef || ''].filter(Boolean).join(' ')

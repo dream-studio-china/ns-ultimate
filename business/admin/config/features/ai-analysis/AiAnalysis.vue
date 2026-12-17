@@ -370,7 +370,7 @@
             <div class="ai-analysis__table-wrap ai-analysis__metrics-table">
               <table class="ai-analysis__table">
                 <thead><tr><th>{{ $t('Key') }}</th><th>{{ $t('Value') }}</th></tr></thead>
-                <tbody><tr v-for="row in summary.metricList || []" :key="row.key"><td><code>{{ row.key }}</code></td><td>{{ row.value }}</td></tr></tbody>
+                <tbody><tr v-for="row in summary.metricList || []" :key="row.key"><td><code>{{ row.key }}</code></td><td>{{ row.display ?? row.value }}</td></tr></tbody>
               </table>
             </div>
           </details>
@@ -498,6 +498,7 @@ import {
   resolveDateRange
 } from './analysis-data.mjs'
 import { buildLocalAnalysis } from './analysis-metrics.mjs'
+import { formatMinorUnits } from './analysis-units.mjs'
 import {
   ANALYSIS_MODULES,
   DEFAULT_SELECTED_MODULE_IDS,
@@ -894,8 +895,17 @@ function anomalyRefs(anomaly) {
 }
 
 function anomalyDetail(anomaly) {
-  if (!anomaly.metrics) return ''
-  return Object.entries(anomaly.metrics).map(([key, value]) => `${key}=${value}`).join(' · ')
+  const metrics = anomaly.metrics
+  if (!metrics || typeof metrics !== 'object') return ''
+  return Object.entries(metrics).map(([key, value]) => {
+    if (key === 'currency' || key.endsWith('Currency')) return ''
+    if (key.endsWith('Minor') && typeof value === 'number') {
+      const currency = key.startsWith('order') ? metrics.orderCurrency : key.startsWith('invoice') ? metrics.invoiceCurrency : metrics.currency
+      const label = key.replace(/Minor$/, '')
+      return `${label}: ${currency ? formatMoney(value, currency) : formatMinorUnits(value)}`
+    }
+    return `${key}=${value}`
+  }).filter(Boolean).join(' · ')
 }
 
 function fieldCategoryLabel(category) {
@@ -906,7 +916,8 @@ function fieldCategoryLabel(category) {
     store_names: 'Store names',
     local_metrics: 'Local metrics',
     local_anomalies: 'Local anomalies',
-    data_quality: 'Data quality summary'
+    data_quality: 'Data quality summary',
+    interface_prior_knowledge: 'Interface prior knowledge'
   }
   return t(map[category] || category)
 }
