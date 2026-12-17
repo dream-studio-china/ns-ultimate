@@ -829,6 +829,8 @@ export default {
   'The bound Mini Program application has the wrong type': 'The bound Mini Program application has the wrong type.',
   'The bound Official Account application does not exist': 'The bound Official Account application does not exist.',
   'The bound Official Account application has the wrong type': 'The bound Official Account application has the wrong type.',
+  'Only stores without draft or posted journals can be removed': 'Only stores without draft or posted journals can be removed. Voided journals do not block unbinding.',
+  store_has_journals: 'This store still has draft or posted journals in this book and cannot be unbound.',
   'The bound WeChat merchant does not exist': 'The bound WeChat merchant does not exist.',
   'Huifu JSAPI requires a bound WeChat application': 'Huifu JSAPI requires a bound WeChat application.',
   'Verify WeChat login and complete a JSAPI test payment when enabled': 'Verify WeChat login and complete a JSAPI test payment when enabled.'

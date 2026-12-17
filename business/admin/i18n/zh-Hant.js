@@ -826,6 +826,8 @@ export default {
   'The bound Mini Program application has the wrong type': '已綁定的小程式應用類型不正確。',
   'The bound Official Account application does not exist': '已綁定的公眾號應用不存在。',
   'The bound Official Account application has the wrong type': '已綁定的公眾號應用類型不正確。',
+  'Only stores without draft or posted journals can be removed': '僅當門市在該帳簿中沒有草稿或已過帳憑證時可解除綁定；已作廢憑證不阻止解綁。',
+  store_has_journals: '該門市在目前帳簿中仍有草稿或已過帳憑證，不能解除綁定；已作廢憑證不再阻止解綁。',
   'The bound WeChat merchant does not exist': '已綁定的微信商戶不存在。',
   'Huifu JSAPI requires a bound WeChat application': '匯付 JSAPI 付款需要綁定門店微信應用。',
   'Verify WeChat login and complete a JSAPI test payment when enabled': '請驗證微信登入；啟用 JSAPI 時還需完成一筆測試付款。'

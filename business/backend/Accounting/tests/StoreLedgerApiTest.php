@@ -253,6 +253,26 @@ final class StoreLedgerApiTest extends KernelTestCase
         $this->data($this->call($books[1].'/commands/bind-store', $headToken, ['store_uuid' => $temporaryUuid]));
         self::assertSame(['id' => $temporaryUuid], $this->data($this->call($shared.'/commands/unbind-store', $headToken, $unbind)));
         self::assertContains($temporaryUuid, $this->data($this->call($books[1].'/workspace', $headToken))['store_uuids']);
+
+        $voidStore = new Store('ledger-void', 'Voided journal store');
+        $em->persist($voidStore);
+        $em->flush();
+        $voidUuid = $voidStore->getUuid();
+        $this->data($this->call($shared.'/commands/bind-store', $headToken, ['store_uuid' => $voidUuid]));
+        $voidDraft = $this->data($this->call($shared.'/journals', $headToken, $draft + ['store_uuid' => $voidUuid]));
+        self::assertSame($voidUuid, $voidDraft['store_uuid']);
+        self::assertSame(409, $this->call($shared.'/commands/unbind-store', $headToken, [
+            'id' => $voidUuid, 'reason' => 'Move store to correct book', 'command_id' => UUID::v4(),
+        ])->getStatusCode());
+        $this->data($this->call($shared.'/commands/void-draft', $headToken, [
+            'id' => $voidDraft['id'], 'revision' => $voidDraft['revision'], 'reason' => 'Remove test draft', 'command_id' => UUID::v4(),
+        ]));
+        self::assertSame(['id' => $voidUuid], $this->data($this->call($shared.'/commands/unbind-store', $headToken, [
+            'id' => $voidUuid, 'reason' => 'Move store to correct book', 'command_id' => UUID::v4(),
+        ])));
+        self::assertContains($voidUuid, array_column($this->data($this->call($finance.'/available-stores?q=ledger-void', $headToken))['stores'], 'uuid'));
+        $this->data($this->call($books[1].'/commands/bind-store', $headToken, ['store_uuid' => $voidUuid]));
+        self::assertContains($voidUuid, $this->data($this->call($books[1].'/workspace', $headToken))['store_uuids']);
     }
 
     private function call(string $path, string $token, ?array $body = null, string $method = ''): Response

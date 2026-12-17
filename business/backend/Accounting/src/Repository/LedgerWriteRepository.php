@@ -70,10 +70,11 @@ final class LedgerWriteRepository
         $this->manager()->remove($binding);
     }
 
+    /** Voided drafts remain historical rows but no longer block unbinding a store. */
     public function hasStoreJournals(AccountingBook $book, string $uuid): bool
     {
         return (bool) $this->manager()->getConnection()->fetchOne(
-            'SELECT 1 FROM ns_accounting_journal WHERE book_id = ? AND store_uuid = ? LIMIT 1',
+            "SELECT 1 FROM ns_accounting_journal WHERE book_id = ? AND store_uuid = ? AND state IN ('draft', 'posted') LIMIT 1",
             [$book->getId(), $uuid],
         );
     }

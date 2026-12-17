@@ -83,7 +83,6 @@ export default {
   'Select book': '切换到账簿',
   'Add store to book': '绑定门店',
   'Unbind store from book': '解除门店绑定',
-  'Only stores without journals can be removed': '仅当门店在该账簿中没有凭证时，才可解除绑定。',
   'Only stores without a book can join': '仅可绑定尚未开账的门店',
   'Initial store': '初始门店',
   'Bound stores': '已绑定门店',
@@ -1020,6 +1019,8 @@ export default {
   'The bound Mini Program application has the wrong type': '已绑定的小程序应用类型不正确。',
   'The bound Official Account application does not exist': '已绑定的公众号应用不存在。',
   'The bound Official Account application has the wrong type': '已绑定的公众号应用类型不正确。',
+  'Only stores without draft or posted journals can be removed': '仅当门店在该账簿中没有草稿或已过账凭证时可解除绑定；已作废的凭证不阻止解绑。',
+  store_has_journals: '该门店在当前账簿中仍有草稿或已过账凭证，不能解除绑定；已作废凭证不再阻止解绑。',
   'The bound WeChat merchant does not exist': '已绑定的微信商户不存在。',
   'Huifu JSAPI requires a bound WeChat application': '汇付 JSAPI 支付需要绑定门店微信应用。',
   'Verify WeChat login and complete a JSAPI test payment when enabled': '请验证微信登录；启用 JSAPI 时还需完成一笔测试支付。'
