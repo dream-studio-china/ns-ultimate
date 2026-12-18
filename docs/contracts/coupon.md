@@ -4,13 +4,15 @@
 
 `business/backend/Coupon/` owns coupon definitions, issued user coupons, redemption records, coupon pricing and the coupon APIs. It is discovered by the existing business-module convention. No Core file, Promotion DSL, Promotion template or Promotion engine rule is changed.
 
-`CouponPricingCalculator` is a business `trade.price_calculator` at priority 70, after Core `PromotionCalculator` at priority 60. `CouponOrderService` decorates `App\Trade\Service\OrderService` without replacing routes or Core entities. The module's migration is `Version20261218090000`; apply it through the normal reviewed migration workflow.
+`CouponPricingCalculator` is a business `trade.price_calculator` at priority 70, after Core `PromotionCalculator` at priority 60. `CouponOrderService` decorates `App\Trade\Service\OrderService` without replacing routes or Core entities. The module migrations are `Version20261218090000` and `Version20261218120000`; apply them through the normal reviewed migration workflow.
 
 ## Data and display records
 
 - `coupon`: definition with UUID, name, description, type key, validated JSON config, exact store code (empty means global), enabled flag, optional `valid_days`, optional absolute `valid_until`.
 - `coupon_user_coupon`: issued instance with owner user, definition reference, UUID, snapshot of type/config/store/validity, status (`available`, `locked`, `redeemed`, `void`), validity bounds, optional locked order UUID, timestamps and non-authoritative metadata. Expired is derived from the validity window rather than stored as a separate status.
 - `coupon_redemption`: per coupon/order evidence with status (`locked`, `redeemed`, `released`, `refunded`), discount amount, currency, type/config/name snapshot and timestamps. Released history is retained.
+- `coupon_activity`: self-claim activity linked to one coupon definition with name, description, enabled flag, optional claim window (`start_time`, `end_time`) and optional positive limits (`total_limit`, `per_user_limit`, `per_ip_limit`). Limits are unlimited when null; per-user and per-IP limits cannot exceed a configured total limit.
+- `coupon_activity_claim`: durable claim evidence with activity, user, normalized IP address (maximum 45 characters, `unknown` when absent), issued user coupon UUID and claimed time. Claim history survives user-coupon deletion and is used for limit counts.
 - `trade_order.metadata._coupon`: display snapshot only (`userCouponUuid`, `couponName`, `type`, `discountAmount`, `currency`, `recordedAt`). It is not the lifecycle ledger. Creation paths replace caller-supplied `_coupon` with the fresh quote result; administrator metadata updates preserve the stored value; staff metadata rejects underscore keys.
 
 Issuance snapshots type, config, store and validity onto the user coupon so later definition edits do not change already issued coupons. Definitions with issued instances cannot be deleted through the administrator API.
@@ -49,11 +51,22 @@ Category matching includes ancestors resolved from catalog product/category data
 - Duplicate lifecycle processing is idempotent. Row locking on MySQL and the redemption uniqueness constraint protect against duplicate use; SQLite tests exercise sequential conflict and rollback rather than true parallel transactions.
 - Customer, administrator and staff order paths use the same quote snapshot and lifecycle. Staff pricing explicitly targets the supplied customer or anonymous order rather than the authenticated employee. Counter merge targets start without a copied coupon and must select one anew.
 
+## Coupon activities and self-claim
+
+`CouponActivityClaimer` checks the activity enabled flag, linked coupon enabled state, claim window, total limit, per-user limit and per-IP limit, then issues one user coupon and records a `coupon_activity_claim` in one transaction. The activity row is row-locked for MySQL claims; SQLite tests verify sequential conflict behavior rather than true parallel transactions. Claim error messages are stable codes: `coupon_activity_disabled`, `coupon_activity_not_started`, `coupon_activity_ended`, `coupon_activity_total_limit_reached`, `coupon_activity_user_limit_reached`, `coupon_activity_ip_limit_reached`, `coupon_definition_disabled` and `coupon_activity_not_found`.
+
+- Authenticated customer `GET /api/v1/app/coupon-activities` lists enabled, non-ended activities with `claimedCount`, `remaining`, `userClaimedCount`, `ipClaimedCount`, `canClaim` and a stable `reason` when unavailable.
+- Authenticated customer `POST /api/v1/app/coupon-activities/{id}/claim` (numeric ID or UUID) claims one coupon and returns the issued user coupon.
+- Administrator `/api/v1/manage/coupon-activities` supports CRUD with `couponId` (numeric ID or UUID in writes; presented as `couponId`), window and limit fields. Activities with claim records cannot be deleted; coupons referenced by activities cannot be deleted.
+- Read-only `/api/v1/manage/coupon-activity-claims` lists and details durable claim records.
+
 ## Routes and administration
 
 - `GET /api/v1/manage/coupons`, CRUD under `/api/v1/manage/coupons/{id}`, `GET /api/v1/manage/coupons/types`, `POST /api/v1/manage/coupons/{id}/issue` with `userUuids` (1-100 UUIDs) or `userUuid`.
-- Read-only `/api/v1/manage/user-coupons` list/detail and `POST /api/v1/manage/user-coupons/{id}/void` with optional `{ "reason": "..." }`.
+- Read-only `/api/v1/manage/user-coupons` list/detail, `POST /api/v1/manage/user-coupons/{id}/void` with optional `{ "reason": "..." }`, `POST /api/v1/manage/user-coupons/{id}/transfer` with `{ "userUuid": "<uuid>", "reason": "..." }`, and `DELETE /api/v1/manage/user-coupons/{id}` for unused coupons.
 - Read-only `/api/v1/manage/coupon-redemptions` list/detail.
 - Authenticated customer `GET /api/v1/app/coupons` returning only the current user's coupons with derived status.
 
-The admin UI adds a Coupon management menu, type-aware configuration fields, issue/void dialogs, user coupon and redemption lists, and order list/detail coupon display. Order metadata display is snapshot-only and separate from Promotion details.
+User-coupon deletion requires stored status `available` or `void` and zero redemption records; locked, redeemed or historically redeemed coupons fail with `user_coupon_not_deletable` (HTTP 409). Transfer requires stored status `available`, a valid (not expired/not-yet-valid) coupon and a different existing target user; ownership moves immediately and non-authoritative transfer history is appended to metadata under `transfers` (bounded to the latest 20 entries). Transfer errors include `coupon_transfer_unavailable`, `coupon_transfer_same_user`, `coupon_expired` and `coupon_not_yet_valid`.
+
+The admin UI adds Coupon activities, coupon activity claims, a top-level batch issue dialog with filterable user selection, per-coupon issue dialog with filterable user selection, user-coupon Void/Transfer/Delete actions, type-aware configuration fields, user coupon and redemption lists, and order list/detail coupon display. Order metadata display is snapshot-only and separate from Promotion details.
