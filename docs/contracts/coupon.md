@@ -1,0 +1,59 @@
+# Coupon contract
+
+## Ownership and compatibility
+
+`business/backend/Coupon/` owns coupon definitions, issued user coupons, redemption records, coupon pricing and the coupon APIs. It is discovered by the existing business-module convention. No Core file, Promotion DSL, Promotion template or Promotion engine rule is changed.
+
+`CouponPricingCalculator` is a business `trade.price_calculator` at priority 70, after Core `PromotionCalculator` at priority 60. `CouponOrderService` decorates `App\Trade\Service\OrderService` without replacing routes or Core entities. The module's migration is `Version20261218090000`; apply it through the normal reviewed migration workflow.
+
+## Data and display records
+
+- `coupon`: definition with UUID, name, description, type key, validated JSON config, exact store code (empty means global), enabled flag, optional `valid_days`, optional absolute `valid_until`.
+- `coupon_user_coupon`: issued instance with owner user, definition reference, UUID, snapshot of type/config/store/validity, status (`available`, `locked`, `redeemed`, `void`), validity bounds, optional locked order UUID, timestamps and non-authoritative metadata. Expired is derived from the validity window rather than stored as a separate status.
+- `coupon_redemption`: per coupon/order evidence with status (`locked`, `redeemed`, `released`, `refunded`), discount amount, currency, type/config/name snapshot and timestamps. Released history is retained.
+- `trade_order.metadata._coupon`: display snapshot only (`userCouponUuid`, `couponName`, `type`, `discountAmount`, `currency`, `recordedAt`). It is not the lifecycle ledger. Creation paths replace caller-supplied `_coupon` with the fresh quote result; administrator metadata updates preserve the stored value; staff metadata rejects underscore keys.
+
+Issuance snapshots type, config, store and validity onto the user coupon so later definition edits do not change already issued coupons. Definitions with issued instances cannot be deleted through the administrator API.
+
+## Pricing selection
+
+Quote and order creation accept:
+
+```json
+{
+  "meta": {
+    "coupon": { "userCouponUuid": "<uuid>" }
+  }
+}
+```
+
+Only `userCouponUuid` is accepted in the selection; client-supplied amounts or other fields fail with `coupon_invalid_selection`. Pricing verifies the current user, ownership, available state, validity bounds, exact store scope and handler scope on the server. Success writes the display result to `meta.coupon` and the order snapshot to `metadata._coupon`. Coupons are computed on the post-Promotion payable goods amount and cannot reduce the total below zero. One selected coupon per quote/order is supported.
+
+Initial handler config keys (integer amounts in minor units):
+
+| Type | Config |
+| --- | --- |
+| `fixed_reduction` | `amount`, optional `min_spend` (default 0) |
+| `free_order` | optional `max_discount` (nullable), optional `min_spend` (default 0) |
+| `second_half_price` | optional `scope` with sorted unique `product_uuids`, `specification_uuids`, `category_uuids`; empty scope matches all items |
+| `product_quantity` | required `scope` with `product_uuids` and/or `specification_uuids`, required `quantity` |
+| `category_voucher` | required `scope.category_uuids`, required `amount`, optional `min_spend` (default 0) |
+
+Category matching includes ancestors resolved from catalog product/category data at pricing time. Unknown config fields and invalid values fail before persistence or pricing. Stable client error messages include `coupon_not_found`, `coupon_not_owned`, `coupon_not_available`, `coupon_expired`, `coupon_not_yet_valid`, `coupon_store_mismatch`, `coupon_scope_not_matched`, `coupon_min_spend_not_met`, `coupon_invalid_selection`, `coupon_user_required` and `coupon_currency_mismatch`.
+
+## Lifecycle guarantees
+
+- Quotes are read-only and never lock or consume a coupon.
+- Order creation locks the coupon and creates `coupon_redemption` in the same transaction as the order write; a failed lock rolls back the order.
+- `OrderPaidEvent` redeems a locked coupon; `OrderCancelledEvent` releases it if still valid (otherwise voids it); the Counter merge completed event releases source-order locks; `OrderRefundedEvent` marks the redemption refunded and does not restore the coupon.
+- Duplicate lifecycle processing is idempotent. Row locking on MySQL and the redemption uniqueness constraint protect against duplicate use; SQLite tests exercise sequential conflict and rollback rather than true parallel transactions.
+- Customer, administrator and staff order paths use the same quote snapshot and lifecycle. Staff pricing explicitly targets the supplied customer or anonymous order rather than the authenticated employee. Counter merge targets start without a copied coupon and must select one anew.
+
+## Routes and administration
+
+- `GET /api/v1/manage/coupons`, CRUD under `/api/v1/manage/coupons/{id}`, `GET /api/v1/manage/coupons/types`, `POST /api/v1/manage/coupons/{id}/issue` with `userUuids` (1-100 UUIDs) or `userUuid`.
+- Read-only `/api/v1/manage/user-coupons` list/detail and `POST /api/v1/manage/user-coupons/{id}/void` with optional `{ "reason": "..." }`.
+- Read-only `/api/v1/manage/coupon-redemptions` list/detail.
+- Authenticated customer `GET /api/v1/app/coupons` returning only the current user's coupons with derived status.
+
+The admin UI adds a Coupon management menu, type-aware configuration fields, issue/void dialogs, user coupon and redemption lists, and order list/detail coupon display. Order metadata display is snapshot-only and separate from Promotion details.

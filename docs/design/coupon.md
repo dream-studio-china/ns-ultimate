@@ -1,6 +1,6 @@
 # Coupon design
 
-**Status: Proposed design. Not implemented yet.** This document defines the initial scope and extension boundaries for a standalone coupon capability. It does not describe current routes, tables or behavior.
+**Status: Implemented initial scope.** Backend and admin implementation and validation are in `business/backend/Coupon/` and `business/admin/`; see the [coupon contract](../contracts/coupon.md) and [module guide](../../business/backend/Coupon/README.md) for concrete routes, config keys and guarantees. Historical proposal wording below remains the rationale for the separate-module boundary.
 
 ## Scope and ownership
 
@@ -117,4 +117,4 @@ When implemented, deterministic tests should cover:
 - combined Promotion and Coupon totals and the documented post-promotion calculation order;
 - category hierarchy matching and issued-coupon snapshot behavior after definition edits.
 
-No implementation or verification has been performed for this proposal yet.
+Implementation notes: the deployed module now includes the three entities and migration, five handler classes, the post-Promotion pricing calculator, order-service locking decorator, core order-lifecycle subscriber, administrator/customer controllers, admin collections/components/translations, and deterministic unit/integration/admin tests. See the [coupon contract](../contracts/coupon.md) for the implemented API and error-code surface.
