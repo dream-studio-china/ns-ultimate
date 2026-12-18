@@ -82,6 +82,7 @@ test('stores ordering and checkout rules in the Store settings contract', () => 
   const normalized = normalizeDiningModesConfig(persisted)
   assert.deepEqual(validateDiningModesConfig(normalized), [])
   assert.equal(normalized.modes[0].rules[0].type, 'per_guest_item')
+  assert.equal(normalized.modes[0].immediateSettlement, false)
   assert.deepEqual(normalized.modes[0].checkoutRules.map(rule => rule.type), [
     'confirm_participants',
     'confirm_required_items'
@@ -89,6 +90,8 @@ test('stores ordering and checkout rules in the Store settings contract', () => 
 
   const schema = readJson('../../overrides/store/StoreSettings.json')
   const diningModeProperties = schema.properties.diningModes.properties.modes.items.properties
+  assert.equal(diningModeProperties.immediateSettlement.type, 'boolean')
+  assert.equal(diningModeProperties.immediateSettlement.default, false)
   assert.deepEqual(diningModeProperties.rules.items.properties.type.enum, [
     'fixed_item',
     'per_guest_item',
@@ -113,6 +116,10 @@ test('adds a dedicated Store list action while keeping settings editing safe', (
   const settings = config.form.fields.find(field => field.property === 'settings')
   assert.equal(settings.type, 'json_schema')
   assert.deepEqual(plain(settings.type_options.fields), [{ property: 'diningModes', hidden: true }])
+
+  const editor = readFileSync(new URL('./DiningModesEditor.vue', import.meta.url), 'utf8')
+  assert.match(editor, /v-model="entry\.mode\.immediateSettlement"/)
+  assert.match(editor, /\$t\('Immediate settlement'\)/)
 })
 
 test('copies only dining modes while preserving target store settings', () => {

@@ -3,6 +3,7 @@ import { loadRelationRecords } from '@/utils/relation'
 import StoreOrder from '../../../../../core/crud-admin/src/configs/collections/store/StoreOrder.js'
 import StoreOrderCounterNumbers from '../../components/order/StoreOrderCounterNumbers.js'
 import { createStoreOrderDiningModeField } from '../../components/order/StoreOrderDiningMode.js'
+import StoreOrderMetadata from '../../components/order/StoreOrderMetadata.vue'
 
 const config = StoreOrder.StoreOrder
 const { storeCodeSnapshot: _storeCodeSnapshot, ...baseListFilter } = config.list.list_filter || {}
@@ -14,6 +15,12 @@ const counterNumberField = {
   label: t('Counter number'),
   component: StoreOrderCounterNumbers,
   field_options: { sortable: false, minWidth: 120 }
+}
+const storeOrderMetadataField = typeof StoreOrderMetadata === 'undefined' ? null : {
+  property: 'tradeOrderMetadata',
+  label: t('Order metadata'),
+  component: StoreOrderMetadata,
+  full_width: true
 }
 
 const storeFilter = () => loadRelationRecords({ name: 'Store', valueKey: 'uuid' }).then(stores => ({
@@ -31,7 +38,12 @@ export default {
   ...config,
   detail: {
     ...config.detail,
-    detail_display: [counterNumberField, '__all__']
+    detail_display: [
+      counterNumberField,
+      ...(diningModeField ? [diningModeField] : []),
+      ...(storeOrderMetadataField ? [storeOrderMetadataField] : []),
+      '__all__'
+    ]
   },
   list: {
     ...config.list,

@@ -64,6 +64,8 @@ test('adds a read-only dining mode field to the Order list and detail', () => {
   const paymentStatusField = { property: 'paymentStatus', component: 'OrderPaymentStatus' }
   const promotionsField = { property: 'promotions', component: 'OrderPromotions' }
   const promotionsDetailField = { property: 'promotions', component: 'OrderPromotionsDetail' }
+  const replacementDetailField = { property: 'replacementDetails', component: 'OrderReplacement' }
+  const orderMetadataField = { property: 'orderMetadata', component: 'OrderMetadata' }
   const source = readFileSync(new URL('../../overrides/trade/order.js', import.meta.url), 'utf8')
     .replace(/^import .*$/gm, '').replace('export default', 'globalThis.config =')
   const context = {
@@ -73,6 +75,8 @@ test('adds a read-only dining mode field to the Order list and detail', () => {
     createOrderPromotionsField: () => promotionsField,
     createOrderPromotionsDetailField: () => promotionsDetailField,
     OrderRefundAction: {},
+    OrderReplacement: replacementDetailField,
+    OrderMetadata: orderMetadataField,
     t: key => key,
     config: null
   }
@@ -83,7 +87,10 @@ test('adds a read-only dining mode field to the Order list and detail', () => {
     'id', 'user', 'totalAmount', 'currency', 'status', promotionsField, diningModeField, 'paymentMethod', 'createdAt', paymentStatusField
   ])
   assert.deepEqual(plain(context.config.detail.detail_display), [
-    'id', 'uuid', 'user', 'totalAmount', 'currency', 'status', diningModeField, promotionsDetailField, 'paymentMethod', 'metadata', paymentStatusField,
+    'id', 'uuid', 'user', 'totalAmount', 'currency', 'status', diningModeField, promotionsDetailField,
+    { property: 'replacementDetails', label: 'Order relationship', component: replacementDetailField, full_width: true },
+    { property: 'orderMetadata', label: 'Order metadata', component: orderMetadataField, full_width: true },
+    'paymentMethod', paymentStatusField,
     { property: 'refundDetails', label: 'Refund details', component: {}, full_width: true }
   ])
   assert.equal(context.config.list.actions.at(-1).name, 'order-refund')

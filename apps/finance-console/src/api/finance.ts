@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ApiError, type ApiClient, type RequestOptions } from './client'
 import type { JournalDetail, JournalRow, FinanceWorkspace } from '../domain/ledger'
+import type { HeadquartersInvoice, HeadquartersOrder } from '../domain/headquarters'
 
 export class LedgerDataIncompleteError extends Error {
   constructor(public readonly reason: string) {
@@ -11,7 +12,9 @@ export class LedgerDataIncompleteError extends Error {
 
 const uuidSchema = z.string().uuid()
 const currencySchema = z.string().regex(/^[A-Z]{3}$/)
+const apiCurrencySchema = z.string().regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase())
 const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const minorAmountSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const flagSchema = z.preprocess((value) => {
   if (typeof value === 'boolean') return value
   if (value === 0 || value === '0') return false
@@ -111,6 +114,48 @@ export const paginatorSchema = z.object({
   has_previous: z.boolean(),
   has_next: z.boolean(),
 })
+
+const expandedOrderItemSchema = z.object({
+  quantity: minorAmountSchema.optional(),
+  unitPrice: minorAmountSchema.optional(),
+  price: minorAmountSchema.optional(),
+  specificationTitle: z.string().nullable().optional(),
+  productSnapshot: z.unknown().optional(),
+}).passthrough()
+
+export const manageOrderSchema = z.object({
+  uuid: uuidSchema,
+  status: z.string().min(1),
+  paymentStatus: z.string().nullable().optional(),
+  paymentMethod: z.string().nullable().optional(),
+  paidAt: z.string().nullable().optional(),
+  refundedAt: z.string().nullable().optional(),
+  totalAmount: minorAmountSchema,
+  currency: apiCurrencySchema,
+  createdAt: z.string().min(1),
+  metadata: z.unknown().optional(),
+  items: z.array(z.object({
+    quantity: minorAmountSchema.optional(),
+    unitPrice: minorAmountSchema.optional(),
+    price: minorAmountSchema.optional(),
+    __metadata: expandedOrderItemSchema.nullable().optional(),
+  }).passthrough()).optional(),
+  storeUuid: uuidSchema.nullable().optional(),
+  storeUuidSnapshot: uuidSchema.nullable().optional(),
+}).passthrough()
+
+export const manageInvoiceSchema = z.object({
+  uuid: uuidSchema,
+  sourceType: z.string().min(1),
+  sourceId: z.string().min(1),
+  status: z.string().min(1),
+  amount: minorAmountSchema,
+  refundedAmount: minorAmountSchema,
+  currency: apiCurrencySchema,
+  paidAt: z.string().nullable().optional(),
+  refundedAt: z.string().nullable().optional(),
+  createdAt: z.string().min(1),
+}).passthrough()
 
 function normalizeMetadata(value: unknown): Record<string, unknown> | null | undefined {
   if (value === undefined) return undefined
@@ -253,6 +298,71 @@ export async function loadAllJournalDetails(client: ApiClient, bookId: number, t
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()))
   return { details, complete: scoped.complete, unknownIds: scoped.unknownIds, tooMany: false }
+}
+
+export interface BookDraftJournalDetails {
+  details: JournalDetail[]
+  complete: boolean
+  failedIds: string[]
+  tooMany: boolean
+}
+
+/** Load lines only for drafts in the whole book, without applying store attribution. */
+export async function loadBookDraftJournalDetails(client: ApiClient, bookId: number, params: Record<string, string>, options: RequestOptions & { concurrency?: number; maxRows?: number; maxPages?: number } = {}): Promise<BookDraftJournalDetails> {
+  const path = `/api/v1/finance/accounting/book/${bookId}/journals`
+  const listed = await fetchAllPages<JournalRow>(client, path, params, journalRowSchema, (row) => row.id, options)
+  const drafts = listed.items.filter((row) => row.state === 'draft')
+  const maxRows = options.maxRows ?? 2000
+  if (drafts.length > maxRows) return { details: [], complete: false, failedIds: [], tooMany: true }
+
+  const loaded = new Map<string, JournalDetail>()
+  const failedIds: string[] = []
+  let cursor = 0
+  const concurrency = Math.max(1, Math.min(options.concurrency ?? 4, 6))
+  const worker = async () => {
+    while (cursor < drafts.length) {
+      const index = cursor++
+      const row = drafts[index]!
+      try {
+        const detail = await readJournal(client, bookId, row.id, options)
+        if (detail.state !== 'draft') failedIds.push(row.id)
+        else loaded.set(row.id, detail)
+      } catch (error) {
+        if (error instanceof ApiError && (error.kind === 'aborted' || error.kind === 'unauthorized' || error.kind === 'network')) throw error
+        failedIds.push(row.id)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, () => worker()))
+  const details = drafts.flatMap((row) => {
+    const detail = loaded.get(row.id)
+    return detail ? [detail] : []
+  })
+  return { details, complete: failedIds.length === 0, failedIds, tooMany: false }
+}
+
+export async function readAllManageOrders(client: ApiClient, options: RequestOptions & { maxPages?: number } = {}): Promise<HeadquartersOrder[]> {
+  const result = await fetchAllPages<HeadquartersOrder>(
+    client,
+    '/api/v1/manage/orders',
+    { '@order': 'entity.createdAt|DESC', '@expands': 'items' },
+    manageOrderSchema,
+    (order) => order.uuid,
+    options,
+  )
+  return result.items
+}
+
+export async function readAllManageInvoices(client: ApiClient, options: RequestOptions & { maxPages?: number } = {}): Promise<HeadquartersInvoice[]> {
+  const result = await fetchAllPages<HeadquartersInvoice>(
+    client,
+    '/api/v1/manage/invoices',
+    { '@order': 'entity.createdAt|DESC' },
+    manageInvoiceSchema,
+    (invoice) => invoice.uuid,
+    options,
+  )
+  return result.items
 }
 
 export interface CreateDraftResponse {

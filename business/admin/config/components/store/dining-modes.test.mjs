@@ -82,11 +82,13 @@ test('validation ignores disabled drafts but reports enabled incomplete modes', 
 })
 
 test('normalization creates stable defaults for persisted JSON', () => {
+  assert.equal(createDiningMode().immediateSettlement, false)
   const normalized = normalizeDiningModesConfig({
     version: 99,
     modes: [{
       uuid: 'mode-id',
       name: 'Direct products',
+      immediateSettlement: true,
       availability: { daysOfWeek: [8, 2, 2], timeWindows: [{}] },
       catalog: { productUuids: ['product-1', 'product-1'] },
       rules: [{ uuid: 'rule-id', type: 'choice_group', specificationUuids: ['spec-1', 'spec-1'] }],
@@ -98,6 +100,7 @@ test('normalization creates stable defaults for persisted JSON', () => {
   })
 
   assert.equal(normalized.version, 1)
+  assert.equal(normalized.modes[0].immediateSettlement, true)
   assert.deepEqual(normalized.modes[0].availability.daysOfWeek, [2])
   assert.deepEqual(normalized.modes[0].availability.timeWindows, [{ start: '08:00', end: '10:00' }])
   assert.deepEqual(normalized.modes[0].catalog.productUuids, ['product-1'])

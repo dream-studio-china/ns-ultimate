@@ -221,8 +221,12 @@ export function JournalDetailPage({ client, bookId, workspace, scope, storeUuid,
           <thead><tr><th>{t('itemName')}</th><th>{t('quantity')}</th><th>{t('storePrice')}</th><th>{t('lineTotal')}</th></tr></thead>
           <tbody>{parsedSnapshot.parsed.metadata.data.items.map((item, index) => <tr key={`${item.name}-${index}`}>
             <td>{item.name}</td>
-            <td>{formatQuantity(item.unit === 'piece' ? item.quantity : item.grams!, item.unit, locale)}</td>
-            <td>{item.unit === 'piece' ? formatMoney(item.storePriceMinorPerPiece!, book.currency, book.scale, locale) : `${formatMoney(item.storePriceMinorPerKg!, book.currency, book.scale, locale)} / kg`}</td>
+            <td>{formatQuantity(item.unit === 'piece' || item.unit === 'jin' ? item.quantity : item.grams!, item.unit, locale)}</td>
+            <td>{item.unit === 'piece'
+              ? formatMoney(item.storePriceMinorPerPiece!, book.currency, book.scale, locale)
+              : item.unit === 'jin'
+                ? `${formatMoney(item.storePriceMinorPerJin!, book.currency, book.scale, locale)} / ${t('unitJinShort')}`
+                : `${formatMoney(item.storePriceMinorPerKg!, book.currency, book.scale, locale)} / kg`}</td>
             <td className="num">{formatMoney(item.lineMinor, book.currency, book.scale, locale)}</td>
           </tr>)}</tbody>
         </table></div>

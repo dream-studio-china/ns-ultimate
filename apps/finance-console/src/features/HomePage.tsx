@@ -1,13 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, ChevronRight, Landmark, ReceiptText, Scale, Store, WalletCards } from 'lucide-react'
 import type { ApiClient } from '../api/client'
-import { loadAllJournalDetails, loadScopedJournals, type ScopedRows } from '../api/finance'
+import {
+  LedgerDataIncompleteError,
+  loadAllJournalDetails,
+  loadBookDraftJournalDetails,
+  loadScopedJournals,
+  readAllManageInvoices,
+  readAllManageOrders,
+  type BookDraftJournalDetails,
+  type ScopedRows,
+} from '../api/finance'
 import { trustedAttachmentOrigins } from '../api/media'
+import {
+  summarizeHeadquartersCost,
+  summarizeHeadquartersRevenue,
+  type HeadquartersCostSummary,
+  type HeadquartersRevenueSummary,
+} from '../domain/headquarters'
 import { analyzeStorePeriod, type AnalyzedPeriod } from '../domain/reconciliation'
 import { formatDisplayDate, formatMoney, isIsoDate, localToday, monthStart } from '../domain/money'
 import type { BoundStore, FinanceWorkspace, JournalDetail, JournalRow } from '../domain/ledger'
 import { useI18n, type MessageKey } from '../i18n'
-import { Button, EmptyState, ErrorNotice, LoadingState, Notice, SectionCard, StateBadge } from '../ui'
+import { Button, EmptyState, ErrorNotice, LoadingState, Notice, SectionCard, Sheet, StateBadge } from '../ui'
 import type { WorkspacePage, Scope } from './Workspace'
 
 type RangeMode = 'today' | 'month' | 'custom'
@@ -24,6 +39,38 @@ interface HomeProps {
   onOpenJournal: (id: string) => void
   onNavigate: (page: WorkspacePage) => void
   onOpenStorePicker: () => void
+}
+
+const EMPTY_SCOPED_ROWS: ScopedRows<JournalRow> = { rows: [], unknownIds: [], complete: false }
+const EMPTY_DRAFTS: BookDraftJournalDetails = { details: [], complete: false, failedIds: [], tooMany: false }
+
+function incompleteRevenue(reason: string): HeadquartersRevenueSummary {
+  return {
+    complete: false,
+    reason,
+    orderCount: 0,
+    missingItemOrderIds: [],
+    grossAmountMinor: null,
+    discountAmountMinor: null,
+    refundAmountMinor: null,
+    netAmountMinor: null,
+  }
+}
+
+function guarded<T>(promise: Promise<T>, fallback: T): Promise<{ value: T; complete: boolean }> {
+  return promise.then((value) => ({ value, complete: true })).catch((error: unknown) => {
+    if (error instanceof LedgerDataIncompleteError) return { value: fallback, complete: false }
+    throw error
+  })
+}
+
+function formatLedgerAmount(value: string, currency: string, scale: number, locale: string): string {
+  if (!/^[1-9]\d{0,18}$/.test(value)) return value
+  try {
+    return formatMoney(BigInt(value), currency, scale, locale)
+  } catch {
+    return value
+  }
 }
 
 function rangeFor(mode: RangeMode, today: string, appliedCustom: { from: string; to: string }): { from: string; to: string } {
@@ -47,6 +94,9 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
   const [reloadNonce, setReloadNonce] = useState(0)
   const [hqRows, setHqRows] = useState<JournalRow[]>([])
   const [hqIncomplete, setHqIncomplete] = useState(false)
+  const [headquartersRevenue, setHeadquartersRevenue] = useState<HeadquartersRevenueSummary | null>(null)
+  const [headquartersCost, setHeadquartersCost] = useState<HeadquartersCostSummary | null>(null)
+  const [costSheetOpen, setCostSheetOpen] = useState(false)
   const [storeDetails, setStoreDetails] = useState<JournalDetail[]>([])
   const [storeComplete, setStoreComplete] = useState(true)
   const [storeTooMany, setStoreTooMany] = useState(false)
@@ -66,10 +116,44 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
     try {
       const params = { from: range.from, to: range.to }
       if (scope === 'hq') {
-        const result: ScopedRows<JournalRow> = await loadScopedJournals(client, bookId, null, params, { signal })
+        const options = { signal }
+        const [hqLoaded, ordersLoaded, invoicesLoaded, draftsLoaded] = await Promise.all([
+          guarded(loadScopedJournals(client, bookId, null, params, options), EMPTY_SCOPED_ROWS),
+          guarded(readAllManageOrders(client, options), []),
+          guarded(readAllManageInvoices(client, options), []),
+          guarded(loadBookDraftJournalDetails(client, bookId, params, { ...options, concurrency: 4, maxRows: 2000 }), EMPTY_DRAFTS),
+        ])
         if (signal?.aborted || sequence !== requestSeq.current) return
-        setHqRows(result.rows)
-        setHqIncomplete(!result.complete)
+        const hqResult = hqLoaded.value
+        setHqRows(hqResult.rows)
+        setHqIncomplete(!hqLoaded.complete || !hqResult.complete)
+
+        const revenueWindow = {
+          from: range.from,
+          to: range.to,
+          timezone: book.timezone,
+          currency: book.currency,
+          storeUuids: workspace.store_uuids,
+        }
+        setHeadquartersRevenue(ordersLoaded.complete && invoicesLoaded.complete
+          ? summarizeHeadquartersRevenue({ orders: ordersLoaded.value, invoices: invoicesLoaded.value, window: revenueWindow })
+          : incompleteRevenue('load_incomplete'))
+
+        const drafts = draftsLoaded.value
+        const cost = summarizeHeadquartersCost({
+          details: drafts.details,
+          accounts: workspace.accounts,
+          from: range.from,
+          to: range.to,
+        })
+        setHeadquartersCost(draftsLoaded.complete
+          ? cost
+          : {
+              ...cost,
+              complete: false,
+              reason: drafts.tooMany ? 'too_many_rows' : cost.reason ?? 'journal_detail_unavailable',
+              totalCostMinor: null,
+            })
         setStoreDetails([])
         setAnalysis(null)
       } else if (storeUuid) {
@@ -79,6 +163,9 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
         setStoreComplete(result.complete)
         setStoreTooMany(result.tooMany)
         setHqRows([])
+        setHeadquartersRevenue(null)
+        setHeadquartersCost(null)
+        setCostSheetOpen(false)
         setAnalysis(result.tooMany ? null : analyzeStorePeriod(result.details, {
           from: range.from,
           to: range.to,
@@ -91,12 +178,14 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
       if (signal?.aborted || sequence !== requestSeq.current) return
       setError(cause)
       setHqRows([])
+      setHeadquartersRevenue(null)
+      setHeadquartersCost(null)
       setStoreDetails([])
       setAnalysis(null)
     } finally {
       if (!signal?.aborted && sequence === requestSeq.current) setLoading(false)
     }
-  }, [bookId, client, range.from, range.to, scope, storeUuid])
+  }, [bookId, client, range.from, range.to, scope, storeUuid, workspace.accounts, workspace.store_uuids])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -109,14 +198,22 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
   const canDraft = workspace.capabilities.includes('draft')
   const canAudit = workspace.capabilities.includes('audit')
   const storeIncomplete = scope === 'store' && (!storeComplete || storeTooMany)
+  const storeMetricsAvailable = scope === 'store' && !storeIncomplete
   const rows = scope === 'hq' ? hqRows : storeDetails
   const filteredRows = rows.filter((row) => stateFilter === 'all' ? true : row.state === stateFilter)
-  const metricsAvailable = !(scope === 'hq' && hqIncomplete) && !storeIncomplete
-  const draftCount = rows.filter((row) => row.state === 'draft').length
-  const postedCount = rows.filter((row) => row.state === 'posted').length
   const purchaseNet = analysis?.netPurchasesMinor ?? null
   const postedPurchaseCount = analysis?.purchases.length ?? 0
+  const storeDraftCount = storeDetails.filter((row) => row.state === 'draft').length
   const stateLabels: Record<StateFilter, MessageKey> = { all: 'allStates', draft: 'stateDraft', posted: 'statePosted', voided: 'stateVoided' }
+  const revenueComplete = headquartersRevenue?.complete === true
+  const costComplete = headquartersCost?.complete === true
+  const costDrafts = headquartersCost?.drafts ?? []
+  const accountsByCode = useMemo(() => new Map(workspace.accounts.map((account) => [account.code, account])), [workspace.accounts])
+  const storeNames = useMemo(() => new Map((workspace.stores ?? []).map((entry) => [entry.uuid, entry.name ? `${entry.name}${entry.code ? ` · ${entry.code}` : ''}` : entry.uuid])), [workspace.stores])
+
+  function showMoney(value: bigint | null | undefined, complete: boolean): string {
+    return complete && value !== null && value !== undefined ? formatMoney(value, book.currency, book.scale, locale) : '—'
+  }
 
   function applyCustom() {
     if (!isIsoDate(customFrom) || !isIsoDate(customTo) || customFrom > customTo) { setCustomError(true); return }
@@ -166,30 +263,61 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
     {loading && <LoadingState label={t('loadingRecords')} />}
     {!loading && Boolean(error) && <ErrorNotice error={error} onRetry={() => setReloadNonce((value) => value + 1)} />}
     {!loading && !error && <>
-      {(scope === 'hq' && hqIncomplete) || storeIncomplete ? <Notice tone="warn" title={t('incompleteAttribution')}>
+      {scope === 'hq' && hqIncomplete && <Notice tone="warn" title={t('incompleteAttribution')}>
+        {t('incompleteAttributionHint')}
+      </Notice>}
+      {scope === 'store' && storeIncomplete && <Notice tone="warn" title={t('incompleteAttribution')}>
         {storeTooMany ? t('tooManyRows') : t('incompleteAttributionHint')}
-      </Notice> : null}
-      <div className="metric-grid">
+      </Notice>}
+      {scope === 'hq' && headquartersRevenue && !headquartersRevenue.complete && <Notice tone="warn" title={t('revenueDataIncomplete')}>
+        {t('revenueDataIncompleteHint')}
+      </Notice>}
+      {scope === 'hq' && headquartersCost && !headquartersCost.complete && <Notice tone="warn" title={t('costDataIncomplete')}>
+        {t('costDataIncompleteHint')}
+      </Notice>}
+      {scope === 'hq' ? <div className="metric-grid">
+        <div className="metric-card card">
+          <span className="metric-label">{t('totalRevenue')}</span>
+          <strong className="money-value">{showMoney(headquartersRevenue?.grossAmountMinor, revenueComplete)}</strong>
+          <small>{t('paidOrderCount', { count: headquartersRevenue?.orderCount ?? 0 })}</small>
+        </div>
+        <div className="metric-card card">
+          <span className="metric-label">{t('discountAmount')}</span>
+          <strong className="money-value">{showMoney(headquartersRevenue?.discountAmountMinor, revenueComplete)}</strong>
+          <small>{t('discountHint')}</small>
+        </div>
+        <div className="metric-card card">
+          <span className="metric-label">{t('refundAmount')}</span>
+          <strong className="money-value">{showMoney(headquartersRevenue?.refundAmountMinor, revenueComplete)}</strong>
+          <small>{t('refundHint')}</small>
+        </div>
+        <div className="metric-card card highlight">
+          <span className="metric-label">{t('netRevenue')}</span>
+          <strong className="money-value">{showMoney(headquartersRevenue?.netAmountMinor, revenueComplete)}</strong>
+          <small>{t('netRevenueHint')}</small>
+        </div>
+        <button type="button" className="metric-card card metric-button" disabled={!headquartersCost} onClick={() => setCostSheetOpen(true)}>
+          <span className="metric-label metric-action-label">{t('totalCost')}<ChevronRight size={16} aria-hidden="true" /></span>
+          <strong className="money-value">{showMoney(headquartersCost?.totalCostMinor, costComplete)}</strong>
+          <small>{costComplete ? t('draftCostHint', { count: headquartersCost?.draftCount ?? 0 }) : t('costDataIncomplete')}</small>
+        </button>
+      </div> : <div className="metric-grid">
         <div className="metric-card card">
           <span className="metric-label">{t('pendingDrafts')}</span>
-          <strong>{metricsAvailable ? draftCount : '—'}</strong>
+          <strong>{storeMetricsAvailable ? storeDraftCount : '—'}</strong>
           <small>{formatDisplayDate(range.from, locale)} – {formatDisplayDate(range.to, locale)}</small>
         </div>
-        {scope === 'hq' ? <div className="metric-card card">
-          <span className="metric-label">{t('postedRecords')}</span>
-          <strong>{metricsAvailable ? postedCount : '—'}</strong>
-          <small>{t('headquartersReadOnly')}</small>
-        </div> : <div className="metric-card card highlight">
+        <div className="metric-card card highlight">
           <span className="metric-label">{t('postedPurchaseNet')}</span>
-          <strong className="money-value">{metricsAvailable && purchaseNet !== null ? formatMoney(purchaseNet, book.currency, book.scale, locale) : '—'}</strong>
-          <small>{metricsAvailable && analysis?.anomalies.length === 0 ? (postedPurchaseCount > 0 ? t('purchaseDocCount', { count: postedPurchaseCount }) : t('noPostedPurchaseYet')) : t('purchaseNetUnavailable')}</small>
-        </div>}
+          <strong className="money-value">{storeMetricsAvailable && purchaseNet !== null ? formatMoney(purchaseNet, book.currency, book.scale, locale) : '—'}</strong>
+          <small>{storeMetricsAvailable && analysis?.anomalies.length === 0 ? (postedPurchaseCount > 0 ? t('purchaseDocCount', { count: postedPurchaseCount }) : t('noPostedPurchaseYet')) : t('purchaseNetUnavailable')}</small>
+        </div>
         <div className="metric-card card">
           <span className="metric-label">{t('recordsCount')}</span>
-          <strong>{metricsAvailable ? rows.length : '—'}</strong>
-          <small>{scope === 'hq' ? t('headquartersReadOnly') : t('storeLedger')}</small>
+          <strong>{storeMetricsAvailable ? storeDetails.length : '—'}</strong>
+          <small>{t('storeLedger')}</small>
         </div>
-      </div>
+      </div>}
 
       <SectionCard title={<><WalletCards size={17} aria-hidden="true" />{t('recentRecords')}</>} extra={<div className="chips compact" role="group" aria-label={t('allStates')}>
         {(['all', 'draft', 'posted', 'voided'] as StateFilter[]).map((key) => <button type="button" key={key} className={stateFilter === key ? 'active' : ''} aria-pressed={stateFilter === key} onClick={() => setStateFilter(key)}>{t(stateLabels[key])}</button>)}
@@ -205,5 +333,42 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
         {filteredRows.length > 200 && <p className="field-help">{t('recentLimitHint', { count: 200 })}</p>}
       </SectionCard>
     </>}
+
+    <Sheet open={scope === 'hq' && costSheetOpen} onClose={() => setCostSheetOpen(false)} title={t('costDraftDetails')}>
+      <div className="cost-sheet-summary">
+        <div><span>{t('totalCost')}</span><strong>{showMoney(headquartersCost?.totalCostMinor, costComplete)}</strong></div>
+        <small>{t('draftCostCount', { count: headquartersCost?.draftCount ?? 0 })} · {formatDisplayDate(range.from, locale)} – {formatDisplayDate(range.to, locale)}</small>
+      </div>
+      {headquartersCost && !headquartersCost.complete && <Notice tone="warn" title={t('costDataIncomplete')}>{t('costDataIncompleteHint')}</Notice>}
+      {costDrafts.length === 0 ? <EmptyState title={t('noDraftCosts')} hint={t('draftCostHint', { count: 0 })} /> : <div className="cost-draft-list">
+        {costDrafts.map(({ detail, costMinor }) => <article className="cost-draft-card" key={detail.id}>
+          <div className="cost-draft-head">
+            <div>
+              <strong>{detail.summary}</strong>
+              <small>{formatDisplayDate(detail.accounting_date, locale)} · {detail.number ?? detail.id.slice(0, 8)}</small>
+              <small>{detail.store_uuid ? storeNames.get(detail.store_uuid) ?? detail.store_uuid : t('headquartersLedger')}</small>
+            </div>
+            <div className="cost-draft-amount">
+              <StateBadge state="draft" />
+              <small>{t('expenseAmount')}</small>
+              <strong>{costMinor !== null ? formatMoney(costMinor, book.currency, book.scale, locale) : '—'}</strong>
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table compact-table">
+              <thead><tr><th>{t('account')}</th><th>{t('sideLabel')}</th><th className="num">{t('amount')}</th></tr></thead>
+              <tbody>{detail.lines.map((line, index) => {
+                const account = accountsByCode.get(line.account_code)
+                return <tr key={`${detail.id}:${line.position ?? index}:${line.account_code}`}>
+                  <td><strong>{line.account_code}</strong><small>{account?.name ?? t('unknown')}</small></td>
+                  <td>{t(line.side === 'debit' ? 'debit' : 'credit')}</td>
+                  <td className="num">{formatLedgerAmount(line.amount, book.currency, book.scale, locale)}</td>
+                </tr>
+              })}</tbody>
+            </table>
+          </div>
+        </article>)}
+      </div>}
+    </Sheet>
   </div>
 }

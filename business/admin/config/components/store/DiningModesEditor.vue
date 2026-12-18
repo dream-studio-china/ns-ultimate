@@ -116,6 +116,11 @@
                   <el-input v-model="entry.mode.switchButtonLabel" maxlength="60" :placeholder="$t('For example Only breakfast')" />
                   <small>{{ $t('Leave empty to use the mode name') }}</small>
                 </label>
+                <label class="mode-field">
+                  <span>{{ $t('Immediate settlement') }}</span>
+                  <el-switch v-model="entry.mode.immediateSettlement" />
+                  <small>{{ $t('Immediate settlement help') }}</small>
+                </label>
               </div>
             </section>
 

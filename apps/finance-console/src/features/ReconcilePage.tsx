@@ -486,7 +486,7 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
     const expected = calculation && calculation.net > 0n ? calculation.net : null
     if (expected === null) { setReceiptAiError('receiptNoExpectedNet'); return }
     const history = result.history ?? []
-    const accountSuggestion = parseAccountSuggestion(result.raw, workspace.accounts, history.map((entry) => entry.id), 'settlement')
+    const accountSuggestion = parseAccountSuggestion(result.raw, workspace.accounts, history.map((entry) => entry.id))
     setReceiptAi({ suggestion: parsed.value, providerName: result.providerName, model: result.model, accountSuggestion, historyCount: history.length })
     setReceiptAiError(null)
     setReceiptAccountAdopted(false)
@@ -763,8 +763,12 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
                 <thead><tr><th>{t('itemName')}</th><th>{t('quantity')}</th><th>{t('storePrice')}</th><th>{t('lineTotal')}</th></tr></thead>
                 <tbody>{purchase.items.map((item, index) => <tr key={`${item.name}-${index}`}>
                   <td>{item.name}</td>
-                  <td>{formatQuantity(item.unit === 'piece' ? item.quantity : item.grams!, item.unit, locale)}</td>
-                  <td>{item.unit === 'piece' ? formatMoney(item.storePriceMinorPerPiece!, book.currency, book.scale, locale) : `${formatMoney(item.storePriceMinorPerKg!, book.currency, book.scale, locale)} / kg`}</td>
+                  <td>{formatQuantity(item.unit === 'piece' || item.unit === 'jin' ? item.quantity : item.grams!, item.unit, locale)}</td>
+                  <td>{item.unit === 'piece'
+                    ? formatMoney(item.storePriceMinorPerPiece!, book.currency, book.scale, locale)
+                    : item.unit === 'jin'
+                      ? `${formatMoney(item.storePriceMinorPerJin!, book.currency, book.scale, locale)} / ${t('unitJinShort')}`
+                      : `${formatMoney(item.storePriceMinorPerKg!, book.currency, book.scale, locale)} / kg`}</td>
                   <td className="num">{formatMoney(item.lineMinor, book.currency, book.scale, locale)}</td>
                 </tr>)}</tbody>
               </table></div>
@@ -969,7 +973,7 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
                 const matches = hasBoth && mapping?.settlementDebit === suggestion.debitAccountCode && mapping?.settlementCredit === suggestion.creditAccountCode
                 const adopt = () => {
                   if (!suggestion.debitAccountCode || !suggestion.creditAccountCode) return
-                  const base = { purchaseDebit: '', payableCredit: '', settlementDebit: '', settlementCredit: '', ...(mapping ?? {}) }
+                  const base = { settlementDebit: '', settlementCredit: '', ...(mapping ?? {}) }
                   const next = { ...base, settlementDebit: suggestion.debitAccountCode, settlementCredit: suggestion.creditAccountCode }
                   const saved = writeLocalMapping(storage, profile.uuid, bookId, book.currency, next)
                   setStorageFailed(!saved)

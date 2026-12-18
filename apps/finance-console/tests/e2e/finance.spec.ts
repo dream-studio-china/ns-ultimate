@@ -1,22 +1,36 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { chooseBookAndScope, installMockApi, login, makeTextPdf, openStore, PNG_1X1, PROFILE_UUID, STORE_A, uuid } from './mock-api'
+import {
+  chooseBookAndScope, headquartersInvoiceSeed, installMockApi, login, openStore, PNG_1X1,
+  PROFILE_UUID, purchaseSeed, STORE_A, uuid,
+} from './mock-api'
 
 function field(scope: Page | Locator, label: string): Locator {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return scope.locator('label.field').filter({ hasText: new RegExp(`^\\s*${escaped}`) }).first()
 }
 
-async function chooseFile(page: Page, card: Locator, name = 'shared.png', mimeType = 'image/png', buffer = PNG_1X1) {
+async function choosePurchaseImage(page: Page, card: Locator, name = 'purchase.png') {
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
-    card.getByRole('button', { name: '文件 / PDF' }).click(),
+    card.getByRole('button', { name: '相册' }).click(),
   ])
-  await chooser.setFiles({ name, mimeType, buffer })
+  await chooser.setFiles({ name, mimeType: 'image/png', buffer: PNG_1X1 })
+}
+
+async function confirmPurchaseAi(page: Page) {
+  const sheet = page.locator('.sheet-panel').filter({ hasText: '确认发送给 AI 识别 · AI 识别购货单' })
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByText('OpenCode Go')).toBeVisible()
+  await expect(sheet.getByText('deepseek-v4.1-flash').first()).toBeVisible()
+  await expect(sheet.getByText(/将同时参考当前账簿/)).toHaveCount(0)
+  await sheet.getByRole('checkbox').check()
+  await sheet.getByRole('button', { name: '发送并识别' }).click()
+  await expect(page.getByText('AI 识别建议')).toBeVisible()
 }
 
 async function preloadLocalPrefs(page: Page) {
   await page.addInitScript(({ profileUuid, mappingKey, aiKey }) => {
-    localStorage.setItem(mappingKey, JSON.stringify({ purchaseDebit: '6401', payableCredit: '2202', settlementDebit: '1002', settlementCredit: '1122' }))
+    localStorage.setItem(mappingKey, JSON.stringify({ settlementDebit: '1002', settlementCredit: '1122' }))
     localStorage.setItem(aiKey, JSON.stringify({
       activeProviderId: 'opencode-go',
       keys: { 'preset:opencode-go': 'test-key' },
@@ -31,15 +45,14 @@ async function preloadLocalPrefs(page: Page) {
 }
 
 async function configureMapping(page: Page) {
-  await page.getByRole('button', { name: '设置记账科目' }).first().click()
-  const sheet = page.locator('.sheet-panel').filter({ hasText: '本机记账科目映射' })
+  await page.getByRole('button', { name: '设置结算回单科目' }).first().click()
+  const sheet = page.locator('.sheet-panel').filter({ hasText: '本机结算回单科目映射' })
   const selects = sheet.locator('select')
-  await selects.nth(0).selectOption('6401')
-  await selects.nth(1).selectOption('2202')
-  await selects.nth(2).selectOption('1002')
-  await selects.nth(3).selectOption('1122')
+  await expect(selects).toHaveCount(2)
+  await selects.nth(0).selectOption('1002')
+  await selects.nth(1).selectOption('1122')
   await sheet.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(page.getByText('本机记账科目已保存').first()).toBeVisible()
+  await expect(page.getByText('本机结算回单科目已保存').first()).toBeVisible()
 }
 
 async function openMine(page: Page) {
@@ -125,64 +138,142 @@ test('defaults to Chinese, persists language choice, separates HQ and store attr
   expect(control.postBodies).toHaveLength(0)
 })
 
-test('sets up local mapping, uploads a shared receipt, creates one explicit store draft, reads it back and posts separately', async ({ page }) => {
+test('headquarters ledger summarizes period revenue and clickable draft cost details without state controls', async ({ page }) => {
+  const control = await installMockApi(page, {
+    journals: [
+      purchaseSeed({ id: uuid(421), accounting_date: '2026-12-11', summary: 'Draft cost A', state: 'draft', number: null }),
+      purchaseSeed({ id: uuid(422), accounting_date: '2026-12-12', summary: 'Posted cost ignored', state: 'posted' }),
+    ],
+  })
+  await login(page)
+  await chooseBookAndScope(page, 'hq')
+
+  const metric = (label: string) => page.locator('.metric-card').filter({ hasText: label }).first()
+  await expect(metric('总营业额').locator('strong')).toHaveText('CNY 100.00')
+  await expect(metric('优惠金额').locator('strong')).toHaveText('CNY 10.00')
+  await expect(metric('退款金额').locator('strong')).toHaveText('CNY 10.00')
+  await expect(metric('实收金额').locator('strong')).toHaveText('CNY 80.00')
+
+  const costCard = page.locator('button.metric-card').filter({ hasText: '总成本' })
+  await expect(costCard.locator('strong')).toHaveText('CNY 3,000.00')
+  await expect(costCard).toContainText('点击查看 1 张草稿凭证')
+  await costCard.click()
+
+  const sheet = page.locator('.sheet-panel').filter({ hasText: '成本草稿明细' })
+  await expect(sheet.getByText('Draft cost A')).toBeVisible()
+  await expect(sheet.getByText('Posted cost ignored')).toHaveCount(0)
+  await expect(sheet.locator('tbody tr').first()).toContainText('6401')
+  await expect(sheet.locator('tbody tr').first()).toContainText('Purchase cost')
+  await expect(sheet.getByText('CNY 3,000.00').first()).toBeVisible()
+  await expect(sheet.getByRole('button', { name: /过账|切换状态/ })).toHaveCount(0)
+  expect(control.postBodies).toHaveLength(0)
+
+  await sheet.getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: '今天', exact: true }).click()
+  await expect(metric('总营业额').locator('strong')).toHaveText('CNY 0.00')
+  await expect(costCard.locator('strong')).toHaveText('CNY 0.00')
+})
+
+test('headquarters ledger withholds revenue amounts when order or refund data is incomplete', async ({ page }) => {
+  await installMockApi(page, { invoices: [headquartersInvoiceSeed({ refundedAmount: -1 })] })
+  await login(page)
+  await chooseBookAndScope(page, 'hq')
+
+  await expect(page.getByText('营业收入数据不完整')).toBeVisible()
+  const revenueCard = page.locator('.metric-card').filter({ hasText: '总营业额' }).first()
+  await expect(revenueCard.locator('strong')).toHaveText('—')
+})
+
+test('a book bound to a single store opens that store ledger directly without choosing', async ({ page }) => {
+  await installMockApi(page, { boundStores: [STORE_A] })
+  await login(page)
+  await expect(page.locator('.book-card')).toHaveCount(2)
+  await page.locator('.book-card').first().getByRole('button', { name: '进入账簿' }).click()
+  await expect(page.getByRole('heading', { name: '测试门店 A', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '选择账务视图' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '选择门店' })).toHaveCount(0)
+  await expect(page).toHaveURL(new RegExp(`scope=store.*store=${STORE_A}`))
+
+  await page.locator('.context-bar .segmented').getByRole('tab', { name: '总部账' }).click()
+  await expect(page.getByRole('heading', { name: '总部账', level: 1 })).toBeVisible()
+  await page.locator('.context-bar .segmented').getByRole('tab', { name: '门店账' }).click()
+  await expect(page.getByRole('heading', { name: '测试门店 A', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '选择门店' })).toHaveCount(0)
+})
+
+test('manual purchase entry calculates the total, creates a fixed-route draft without an image and posts separately', async ({ page }) => {
   const control = await installMockApi(page)
   await openStore(page)
   await page.getByRole('button', { name: /拍单登记/ }).click()
-  await expect(page.getByRole('heading', { name: '登记购货凭证' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '登记物料采购凭证' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: '手动录入' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: '上传识别' })).toHaveAttribute('aria-selected', 'false')
+  await expect(page.getByText('物料采购（PURCHASE_COST）', { exact: true })).toBeVisible()
+  await expect(page.getByText('总部代收资金往来（HQ_CLEARING）', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /设置.*科目/ })).toHaveCount(0)
+  await expect(field(page, '送货单号')).toHaveCount(0)
+  await expect(field(page, '送货日期')).toHaveCount(0)
+  await expect(field(page, '供应商')).toHaveCount(0)
+  await expect(field(page, '运费')).toBeVisible()
+  await expect(page.getByRole('button', { name: '按进价计算' })).toHaveCount(0)
 
-  await field(page, '送货单号').locator('input').fill('D-2026-01')
-  await field(page, '送货日期').locator('input').fill('2026-12-15')
-  await field(page, '记账日期').locator('input').fill('2026-12-15')
-  await field(page, '供应商').locator('input').fill('牛肉供应商')
-  await page.getByRole('button', { name: '按进价计算' }).click()
-  await field(page, '品名').locator('input').fill('Beef')
-  await field(page, '单位').locator('select').selectOption('kg')
-  await field(page, '数量').locator('input').fill('2.5')
-  await field(page, '原进价').locator('input').fill('50')
-  await field(page, '每公斤差价').locator('input').fill('5')
-  await field(page, '运费').locator('input').fill('20')
-  await field(page, '原单总额').locator('input').fill('145')
-  await expect(page.locator('.totals-block .grand strong')).toHaveText('CNY 157.50')
-  await expect(page.locator('.line-preview strong')).toHaveText('CNY 137.50')
+  await field(page, '购货日期').locator('input').fill('2026-12-15')
+  const first = page.locator('.item-card').nth(0)
+  await field(first, '品名').locator('input').fill('Beef')
+  await field(first, '单位').locator('select').selectOption('kg')
+  await field(first, '数量').locator('input').fill('2.5')
+  await field(first, '单价').locator('input').fill('55')
+  await page.getByRole('button', { name: '添加商品' }).click()
+  const second = page.locator('.item-card').nth(1)
+  await field(second, '品名').locator('input').fill('Box')
+  await field(second, '单位').locator('select').selectOption('piece')
+  await field(second, '数量').locator('input').fill('2')
+  await field(second, '单价').locator('input').fill('10')
+  await field(page, '运费').locator('input').fill('12.5')
+  await expect(page.locator('.item-card').last()).toContainText('运费')
+  await expect(first.locator('.line-preview strong')).toHaveText('CNY 137.50')
+  await expect(second.locator('.line-preview strong')).toHaveText('CNY 20.00')
+  await expect(page.locator('.totals-block .grand strong')).toHaveText('CNY 170.00')
 
-  const sharedCard = page.locator('section.card').filter({ has: page.getByRole('heading', { name: '给门店看的共享凭证（至少一份）' }) })
-  await chooseFile(page, sharedCard, 'shared-receipt.png')
-  await expect(sharedCard.getByText('shared-receipt.png')).toBeVisible()
-  expect(control.uploadRequests).toBe(0)
-
-  await configureMapping(page)
   await page.getByRole('button', { name: '确认保存草稿' }).click()
   await expect(page.getByRole('heading', { name: '已创建凭证草稿' }).first()).toBeVisible()
-  expect(control.uploadRequests).toBe(1)
+  expect(control.uploadRequests).toBe(0)
   expect(control.createBodies).toHaveLength(1)
   const payload = control.createBodies[0]!
+  const metadata = payload.metadata as { schema: number; data: Record<string, unknown> }
+  const deliveryNo = String(metadata.data.deliveryNo)
+  expect(deliveryNo).toMatch(/^M-\d{8}-[A-F0-9]{6}$/)
   expect(payload).toMatchObject({
-    origin: 'manual', accounting_date: '2026-12-15', summary: 'Store purchase D-2026-01 2026-12-15',
+    origin: 'manual', accounting_date: '2026-12-15', summary: `Store purchase ${deliveryNo} 2026-12-15`,
     store_uuid: STORE_A, evidence: '', lines: [
-      { account_code: '6401', side: 'debit', amount: '15750' },
-      { account_code: '2202', side: 'credit', amount: '15750' },
+      { account_code: 'PURCHASE_COST', side: 'debit', amount: '17000' },
+      { account_code: 'HQ_CLEARING', side: 'credit', amount: '17000' },
     ],
-    attachments: ['http://127.0.0.1:5190/uploads/2026/12/upload-1.jpg'],
+    attachments: [],
   })
   expect(payload.command_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-  expect(payload.metadata).toEqual({
+  expect(metadata).toEqual({
     schema: 1,
     data: {
-      template: 'delivery_cost', deliveryNo: 'D-2026-01', deliveryDate: '2026-12-15', supplier: '牛肉供应商',
-      items: [{ name: 'Beef', quantity: '2.5', unit: 'kg', grams: '2500', storePriceMinorPerKg: '5500', lineMinor: '13750' }],
-      freightMinor: '2000', totalMinor: '15750',
+      template: 'delivery_cost', deliveryNo, deliveryDate: '2026-12-15',
+      items: [
+        { name: 'Beef', quantity: '2.5', unit: 'kg', grams: '2500', storePriceMinorPerKg: '5500', lineMinor: '13750' },
+        { name: 'Box', quantity: '2', unit: 'piece', storePriceMinorPerPiece: '1000', lineMinor: '2000' },
+      ],
+      freightMinor: '1250', totalMinor: '17000',
     },
   })
   const saved = JSON.stringify(payload)
+  expect(saved).not.toContain('supplier')
   expect(saved).not.toContain('originalPrice')
   expect(saved).not.toContain('originalTotal')
   expect(saved).not.toContain('difference')
 
   await page.getByRole('button', { name: '查看凭证详情' }).click()
-  await expect(page.getByRole('heading', { name: 'Store purchase D-2026-01 2026-12-15' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: `Store purchase ${deliveryNo} 2026-12-15` })).toBeVisible()
   await expect(page.getByText('CNY 55.00 / kg')).toBeVisible()
-  await expect(page.getByText('CNY 157.50').first()).toBeVisible()
+  await expect(page.getByText('CNY 10.00')).toBeVisible()
+  await expect(page.getByText('CNY 170.00').first()).toBeVisible()
   await expect(page.getByText('草稿').first()).toBeVisible()
   await page.getByRole('button', { name: '确认过账' }).first().click()
   const sheet = page.locator('.sheet-panel').filter({ hasText: '确认过账草稿' })
@@ -190,7 +281,8 @@ test('sets up local mapping, uploads a shared receipt, creates one explicit stor
   await expect(page.getByText('凭证已过账')).toBeVisible()
   await expect(page.getByText('已过账凭证只读')).toBeVisible()
   expect(control.postBodies).toHaveLength(1)
-  expect(control.postBodies[0]).toMatchObject({ id: control.journals.find((entry) => entry.summary.includes('D-2026-01'))!.id, revision: 1 })
+  const createdJournal = control.journals.find((entry) => entry.store_uuid === STORE_A && entry.summary.includes(deliveryNo))!
+  expect(control.postBodies[0]).toMatchObject({ id: createdJournal.id, revision: 1 })
   expect(control.postBodies[0]!.command_id).toMatch(/^[0-9a-f-]{36}$/)
   expect(control.createBodies).toHaveLength(1)
 })
@@ -229,61 +321,143 @@ test('AI settings default to OpenCode Go, auto-load and persist a model, isolate
   await sheet.getByRole('button', { name: '关闭' }).click()
 })
 
-test('AI purchase recognition shows confirmation, prefills only blank fields and recalculates exact totals', async ({ page }) => {
+test('upload recognition renders an editable table, supports jin and applies per-row adjustments', async ({ page }) => {
   const control = await installMockApi(page)
+  await preloadLocalPrefs(page)
   await openStore(page)
-  await configureAi(page)
   await goHome(page)
   await page.getByRole('button', { name: /拍单登记/ }).click()
-  await field(page, '送货单号').locator('input').fill('D-MANUAL')
-  const localCard = page.locator('section.card').filter({ has: page.getByRole('heading', { name: '原单（默认仅本机查看）' }) })
-  await chooseFile(page, localCard, 'original.pdf', 'application/pdf', makeTextPdf('Purchase delivery note D-PDF 2026-12-17'))
-  await expect(localCard.getByText('original.pdf')).toBeVisible()
-  const aiCard = page.locator('section.card').filter({ hasText: 'AI 识别购货单' })
-  await aiCard.getByRole('button', { name: 'AI 识别购货单' }).click()
-  const basisSheet = page.locator('.sheet-panel').filter({ hasText: '票面计价口径' })
-  await basisSheet.getByRole('button', { name: /总部进价单/ }).click()
-  const confirmSheet = page.locator('.sheet-panel').filter({ hasText: '确认发送给 AI 识别' })
+  await expect(page.getByRole('heading', { name: '登记物料采购凭证' })).toBeVisible()
+  await page.getByRole('tab', { name: '上传识别' }).click()
+  const uploadCard = page.locator('section.card').filter({ has: page.getByRole('heading', { name: '上传购货图片' }) })
+  await choosePurchaseImage(page, uploadCard, 'purchase-note.png')
+  await expect(uploadCard.getByText('purchase-note.png')).toBeVisible()
+  expect(control.uploadRequests).toBe(0)
+
+  const confirmSheet = page.locator('.sheet-panel').filter({ hasText: '确认发送给 AI 识别 · AI 识别购货单' })
+  await expect(confirmSheet).toBeVisible()
   await expect(confirmSheet.getByText('OpenCode Go')).toBeVisible()
   await expect(confirmSheet.getByText('deepseek-v4.1-flash').first()).toBeVisible()
-  await expect(confirmSheet.locator('textarea')).toHaveValue(/Purchase delivery note D-PDF 2026-12-17/)
-  await expect(confirmSheet.getByText(/将同时参考当前账簿 5 个可用会计科目和本门店最近 1 条历史凭证/)).toBeVisible()
+  await expect(confirmSheet.getByText(/将同时参考当前账簿/)).toHaveCount(0)
   control.aiDelayMs = 800
   await confirmSheet.getByRole('checkbox').check()
   await confirmSheet.getByRole('button', { name: '发送并识别' }).click()
   await expect(confirmSheet.getByText('正在识别…').first()).toBeVisible()
   await expect(page.locator('.bottom-nav').getByRole('button', { name: '首页' })).toBeDisabled()
-  await expect(aiCard.getByText('AI 识别建议')).toBeVisible()
   control.aiDelayMs = 0
-  await expect(field(page, '送货单号').locator('input')).toHaveValue('D-MANUAL')
-  await expect(field(page, '供应商').locator('input')).toHaveValue('测试牛肉供应商')
-  await expect(field(page, '原进价').locator('input')).toHaveValue('50')
-  await expect(field(page, '品名').locator('input')).toHaveValue('Beef')
-  await expect(field(page, '数量').locator('input')).toHaveValue('2.5')
-  await field(page, '每公斤差价').locator('input').fill('5')
-  await expect(page.locator('.totals-block .grand strong')).toHaveText('CNY 157.50')
-  await expect(aiCard.getByText('D-AI-01')).toBeVisible()
-  await expect(aiCard.getByText('AI 建议记账科目（参考现有科目与历史凭证）')).toBeVisible()
-  await expect(aiCard.getByText('6401 · Purchase cost')).toBeVisible()
-  await expect(aiCard.getByText('2202 · Payable to HQ')).toBeVisible()
-  await expect(aiCard.getByText('与历史购货成本凭证一致')).toBeVisible()
-  await aiCard.getByRole('button', { name: '采用建议并保存为本机默认科目' }).click()
-  await expect(aiCard.getByText('与当前本机默认科目一致')).toBeVisible()
+  await expect(uploadCard.getByText('AI 识别建议')).toBeVisible()
+  await expect(field(page, '购货日期').locator('input')).toHaveValue('2026-12-14')
+
+  const table = page.getByRole('table', { name: '识别结果明细表' })
+  const rows = table.locator('tbody tr')
+  const freightInput = table.getByRole('textbox', { name: '运费' })
+  const freightRow = table.locator('tfoot tr')
+  await expect(rows).toHaveCount(3)
+  await expect(freightRow).toHaveCount(1)
+  await expect(freightInput).toHaveValue('20')
+  await expect(freightRow.locator('td').nth(1)).toHaveText('运费')
+  await expect(freightRow.locator('td').nth(2)).toHaveText('—')
+  await expect(freightRow.locator('td').nth(3)).toHaveText('1')
+  await expect(freightRow.locator('td').nth(5)).toHaveText('20.00')
+  await expect(freightRow.locator('td').nth(6)).toHaveText('CNY 20.00')
+  await expect(table.locator('thead th')).toHaveText(['序号', '品名', '单位', '数量', '单价', '加后金额', '行金额', '编辑'])
+  await expect(rows.nth(0).locator('td').nth(0)).toHaveText('1')
+  await expect(rows.nth(0).locator('td').nth(1)).toHaveText('Beef')
+  await expect(rows.nth(0).locator('td').nth(2)).toHaveText('kg')
+  await expect(rows.nth(0).locator('td').nth(3)).toHaveText('2.5')
+  await expect(rows.nth(0).locator('td').nth(4)).toHaveText('50.00')
+  await expect(rows.nth(0).locator('td').nth(5)).toHaveText('50.00')
+  await expect(rows.nth(0).locator('td').nth(6)).toHaveText('CNY 125.00')
+  await expect(rows.nth(1).locator('td').nth(1)).toHaveText('Box')
+  await expect(rows.nth(1).locator('td').nth(2)).toHaveText('件')
+  await expect(rows.nth(1).locator('td').nth(4)).toHaveText('10.00')
+  await expect(rows.nth(1).locator('td').nth(5)).toHaveText('10.00')
+  await expect(rows.nth(2).locator('td').nth(1)).toHaveText('Greens')
+  await expect(rows.nth(2).locator('td').nth(2)).toHaveText('斤')
+  await expect(rows.nth(2).locator('td').nth(0)).toHaveText('3')
+  await expect(rows.nth(2).locator('td').nth(3)).toHaveText('3.5')
+  await expect(rows.nth(2).locator('td').nth(4)).toHaveText('20.00')
+  await expect(rows.nth(2).locator('td').nth(5)).toHaveText('20.00')
+  await expect(rows.nth(2).locator('td').nth(6)).toHaveText('CNY 70.00')
+  await expect(page.locator('.totals-block .grand strong')).toHaveText('CNY 235.00')
+  await expect(field(page, '每单位调整金额').locator('input')).toHaveValue('')
+  await expect(page.getByRole('checkbox', { name: '全选' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: '商品 1 应用调整金额' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: '商品 2 应用调整金额' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: '商品 3 应用调整金额' })).toBeChecked()
+
+  await field(page, '每单位调整金额').locator('input').fill('5')
+  await expect(rows.nth(0).locator('td').nth(5)).toHaveText('55.00')
+  await expect(rows.nth(0).locator('td').nth(6)).toHaveText('CNY 137.50')
+  await expect(rows.nth(1).locator('td').nth(5)).toHaveText('15.00')
+  await expect(rows.nth(1).locator('td').nth(6)).toHaveText('CNY 30.00')
+  await expect(rows.nth(2).locator('td').nth(5)).toHaveText('25.00')
+  await expect(rows.nth(2).locator('td').nth(6)).toHaveText('CNY 87.50')
+  await expect(freightInput).toHaveValue('20')
+  await expect(freightRow.locator('td').nth(5)).toHaveText('20.00')
+  await expect(page.locator('.totals-block .grand strong')).toHaveText('CNY 275.00')
+
+  await rows.nth(2).getByRole('button', { name: '编辑' }).click()
+  const editSheet = page.locator('.sheet-panel').filter({ hasText: '修改商品 3' })
+  await expect(editSheet).toBeVisible()
+  await expect(field(editSheet, '品名').locator('input')).toHaveValue('Greens')
+  await expect(field(editSheet, '单位').locator('select')).toHaveValue('jin')
+  await expect(field(editSheet, '数量').locator('input')).toHaveValue('3.5')
+  await expect(field(editSheet, '单价').locator('input')).toHaveValue('20')
+  await expect(field(editSheet, '调整金额').locator('input')).toHaveValue('5')
+  await field(editSheet, '调整金额').locator('input').fill('2')
+  await editSheet.getByRole('button', { name: '保存修改' }).click()
+  await expect(editSheet).toBeHidden()
+  await expect(rows.nth(2).locator('td').nth(5)).toHaveText('22.00')
+  await expect(rows.nth(2).locator('td').nth(6)).toHaveText('CNY 77.00')
+  await expect(page.locator('.totals-block .grand strong')).toHaveText('CNY 264.50')
+
+  await page.getByRole('checkbox', { name: '商品 2 应用调整金额' }).uncheck()
+  await expect(rows.nth(1).locator('td').nth(5)).toHaveText('10.00')
+  await expect(rows.nth(1).locator('td').nth(6)).toHaveText('CNY 20.00')
+  await expect(page.locator('.totals-block .grand strong')).toHaveText('CNY 254.50')
+  await expect(uploadCard.getByText('AI 建议记账科目（参考现有科目与历史凭证）')).toHaveCount(0)
+  await expect(uploadCard.getByRole('button', { name: '采用建议并保存为本机默认科目' })).toHaveCount(0)
   expect(control.aiCalls).toHaveLength(1)
+  const sentPrompt = JSON.stringify(control.aiCalls[0])
+  expect(sentPrompt).not.toContain('account_suggestion')
+  expect(sentPrompt).not.toContain('Reference context')
   expect(control.createBodies).toHaveLength(0)
   expect(control.uploads).toBe(0)
   expect(JSON.stringify(control.requests)).not.toContain('test-key')
+  await uploadCard.getByRole('button', { name: '移除文件' }).click()
+  await expect(uploadCard.getByText('purchase-note.png')).toHaveCount(0)
 
-  await page.reload()
-  await expect(page.getByRole('heading', { name: '登记购货凭证' })).toBeVisible()
-  await expect(page.getByText('已恢复上次未保存的草稿')).toBeVisible()
-  await expect(field(page, '送货单号').locator('input')).toHaveValue('D-MANUAL')
-  await expect(field(page, '供应商').locator('input')).toHaveValue('测试牛肉供应商')
-  await expect(field(page, '原进价').locator('input')).toHaveValue('50')
-  await expect(field(page, '每公斤差价').locator('input')).toHaveValue('5')
-  await expect(page.locator('.totals-block .grand strong')).toHaveText('CNY 157.50')
-  await expect(page.getByText('D-AI-01').first()).toBeVisible()
-  await expect(page.getByText('与当前本机默认科目一致')).toBeVisible()
+  await page.getByRole('button', { name: '确认保存草稿' }).click()
+  await expect(page.getByRole('heading', { name: '已创建凭证草稿' }).first()).toBeVisible()
+  expect(control.uploadRequests).toBe(0)
+  expect(control.createBodies).toHaveLength(1)
+  const payload = control.createBodies[0]!
+  expect(payload).toMatchObject({
+    origin: 'manual', accounting_date: '2026-12-14', summary: 'Store purchase D-AI-01 2026-12-14',
+    store_uuid: STORE_A, evidence: '', attachments: [],
+    lines: [
+      { account_code: 'PURCHASE_COST', side: 'debit', amount: '25450' },
+      { account_code: 'HQ_CLEARING', side: 'credit', amount: '25450' },
+    ],
+  })
+  expect(payload.metadata).toEqual({
+    schema: 1,
+    data: {
+      template: 'delivery_cost', deliveryNo: 'D-AI-01', deliveryDate: '2026-12-14', supplier: '测试牛肉供应商',
+      items: [
+        { name: 'Beef', quantity: '2.5', unit: 'kg', grams: '2500', storePriceMinorPerKg: '5500', lineMinor: '13750' },
+        { name: 'Box', quantity: '2', unit: 'piece', storePriceMinorPerPiece: '1000', lineMinor: '2000' },
+        { name: 'Greens', quantity: '3.5', unit: 'jin', grams: '1750', storePriceMinorPerJin: '2200', storePriceMinorPerKg: '4400', lineMinor: '7700' },
+      ],
+      freightMinor: '2000', totalMinor: '25450',
+    },
+  })
+  const saved = JSON.stringify(payload)
+  expect(saved).not.toContain('originalPrice')
+  expect(saved).not.toContain('originalTotal')
+  expect(saved).not.toContain('difference')
+  await expect(page.getByRole('button', { name: /设置.*科目/ })).toHaveCount(0)
 })
 
 test('reconciles per purchase with AI statement prefill, calculates the 5500 payout, checks AI receipt and saves one settlement draft', async ({ page }) => {
@@ -443,29 +617,22 @@ test('AI receipt mismatch blocks settlement registration until explicitly discar
   await expect(receiptSection.getByRole('button', { name: '保存结算回单草稿' })).toBeEnabled()
 })
 
-test('upload failure creates nothing; an unknown create result locks navigation and retries with the same command payload', async ({ page }) => {
+test('confirm save does not upload source images; an unknown create result locks navigation and retries with the same command payload', async ({ page }) => {
   const control = await installMockApi(page)
   await preloadLocalPrefs(page)
   await openStore(page)
   await page.getByRole('button', { name: /拍单登记/ }).click()
-  await field(page, '送货单号').locator('input').fill('D-RETRY')
-  await field(page, '送货日期').locator('input').fill('2026-12-16')
-  await field(page, '品名').locator('input').fill('Box')
-  await field(page, '单位').locator('select').selectOption('piece')
-  await field(page, '数量').locator('input').fill('1')
-  await field(page, '门店单价 / 件').locator('input').fill('100')
-  const sharedCard = page.locator('section.card').filter({ has: page.getByRole('heading', { name: '给门店看的共享凭证（至少一份）' }) })
-  await chooseFile(page, sharedCard, 'shared-retry.png')
+  await page.getByRole('tab', { name: '上传识别' }).click()
+  const uploadCard = page.locator('section.card').filter({ has: page.getByRole('heading', { name: '上传购货图片' }) })
+  await choosePurchaseImage(page, uploadCard, 'retry-note.png')
+  await confirmPurchaseAi(page)
+  await field(page, '每单位调整金额').locator('input').fill('5')
+  await page.getByRole('checkbox', { name: '商品 2 应用调整金额' }).uncheck()
   control.failUploadCount = 1
-  await page.getByRole('button', { name: '确认保存草稿' }).click()
-  await expect(page.locator('.notice-error').filter({ hasText: '共享凭证上传失败，未创建凭证草稿' })).toBeVisible()
-  expect(control.uploadRequests).toBe(1)
-  expect(control.createBodies).toHaveLength(0)
-
   control.failCreateCount = 1
   await page.getByRole('button', { name: '确认保存草稿' }).click()
   await expect(page.locator('.notice-warn').filter({ hasText: '上一次请求结果未知，已锁定输入，避免重复建单' })).toBeVisible()
-  expect(control.uploadRequests).toBe(2)
+  expect(control.uploadRequests).toBe(0)
   expect(control.createBodies).toHaveLength(1)
   await expect(page.locator('.bottom-nav').getByRole('button', { name: '首页' })).toBeDisabled()
   const firstPayload = control.createBodies[0]
@@ -473,7 +640,15 @@ test('upload failure creates nothing; an unknown create result locks navigation 
   await expect(page.getByRole('heading', { name: '已创建凭证草稿' }).first()).toBeVisible()
   expect(control.createBodies).toHaveLength(2)
   expect(control.createBodies[1]).toEqual(firstPayload)
-  expect(control.uploads).toBe(1)
+  expect(control.uploadRequests).toBe(0)
+  expect(control.uploads).toBe(0)
+  expect(firstPayload).toMatchObject({
+    attachments: [],
+    lines: [
+      { account_code: 'PURCHASE_COST', side: 'debit', amount: '26500' },
+      { account_code: 'HQ_CLEARING', side: 'credit', amount: '26500' },
+    ],
+  })
   await expect(page.locator('.bottom-nav').getByRole('button', { name: '首页' })).toBeEnabled()
 })
 
@@ -510,7 +685,7 @@ test('keeps layout within the viewport on phone, iPad and desktop with no unauth
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: /拍单登记/ }).click()
-  await expect(page.getByRole('heading', { name: '登记购货凭证' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '登记物料采购凭证' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
   await page.locator('.bottom-nav').getByRole('button', { name: '首页' }).click()
   await page.getByRole('button', { name: /跟门店对数/ }).click()

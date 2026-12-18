@@ -71,6 +71,11 @@
                 "default": 10
               },
               "switchButtonLabel": { "type": "string", "maxLength": 60 },
+              "immediateSettlement": {
+                "type": "boolean",
+                "description": "When true, orders using this mode are settled immediately.",
+                "default": false
+              },
               "availability": {
                 "type": "object",
                 "additionalProperties": true,

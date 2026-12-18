@@ -3,8 +3,6 @@ import { MAPPING_PREFIX, safeRead, safeRemove, safeWrite, type KeyValueStorage }
 import type { AccountMapping } from '../domain/ledger'
 
 const mappingSchema = z.object({
-  purchaseDebit: z.string().max(32).default(''),
-  payableCredit: z.string().max(32).default(''),
   settlementDebit: z.string().max(32).default(''),
   settlementCredit: z.string().max(32).default(''),
 })

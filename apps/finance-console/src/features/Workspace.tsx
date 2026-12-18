@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Home, Landmark, LogOut, ReceiptText, RefreshCw, Scale, Store, UserRound, WalletCards, WifiOff } from 'lucide-react'
 import { ApiError, type ApiClient } from '../api/client'
 import { readWorkspace } from '../api/finance'
@@ -80,6 +80,8 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
   }, [])
   const writeLocked = writeLocks > 0
   const lockValue = useMemo(() => ({ locked: writeLocked, begin: beginWrite }), [beginWrite, writeLocked])
+  const selection = useRef({ scope, storeUuid })
+  useEffect(() => { selection.current = { scope, storeUuid } }, [scope, storeUuid])
 
   useEffect(() => {
     client.setForbiddenHandler(() => {
@@ -96,10 +98,16 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
     void readWorkspace(client, bookId, { signal: controller.signal }).then((result) => {
       if (controller.signal.aborted) return
       setWorkspace(result)
-      if (initialScope === 'store' && safeInitialStore && result.store_uuids.includes(safeInitialStore)) {
+      const boundStores = result.store_uuids
+      const current = selection.current
+      if (initialScope === 'store' && safeInitialStore && boundStores.includes(safeInitialStore)) {
         setStoreUuid(safeInitialStore)
+      } else if (boundStores.length === 1 && (current.scope === null || (current.scope === 'store' && !current.storeUuid))) {
+        // A book bound to exactly one store enters that store ledger directly; writes still send its UUID explicitly.
+        setScope('store')
+        setStoreUuid(boundStores[0]!)
       } else {
-        setStoreUuid((current) => current && result.store_uuids.includes(current) ? current : null)
+        setStoreUuid((store) => store && boundStores.includes(store) ? store : null)
       }
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
@@ -141,7 +149,7 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
     setPage('home')
     setJournalId(null)
     setStorePickerOpen(false)
-    setStoreUuid(null)
+    setStoreUuid(next === 'store' && stores.length === 1 ? stores[0]!.uuid : null)
     setDataVersion((value) => value + 1)
   }
 

@@ -12,6 +12,10 @@ const storeField = {
   ...field('storeUuid', 'Store'),
   relation: { target: 'Store', plural: 'stores', prefix: '/api/v1/manage', valueKey: 'uuid' }
 }
+const deviceField = {
+  ...field('deviceUuid', 'Printer device'),
+  relation: { target: 'PrinterDevice', plural: 'devices', prefix: '/api/v1/manage/printer', valueKey: 'uuid' }
+}
 const options = values => values.map(([value, label]) => ({ value, label: t(label) }))
 const enabledField = {
   property: 'enabled',
@@ -41,7 +45,7 @@ export default {
     list: {
       disabled_actions: ['batch_edit', 'batch_delete'],
       list_filter: { storeUuid: uuidFilter('storeUuid', t('Store'), () => loadRelationRecords({ name: 'Store', valueKey: 'uuid' })), name: t('Name'), enabled: t('Enabled') },
-      list_display: [field('uuid', 'UUID'), storeField, field('name', 'Name'), enabledField, field('templateUuid', 'Printer template UUID')]
+      list_display: [field('uuid', 'UUID'), storeField, field('name', 'Name'), deviceField, enabledField, field('templateUuid', 'Printer template UUID')]
     },
     detail: { detail_display: [storeField, '__all__'] }
   }
