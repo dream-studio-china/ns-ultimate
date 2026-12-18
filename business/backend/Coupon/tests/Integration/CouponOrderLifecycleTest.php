@@ -177,6 +177,45 @@ final class CouponOrderLifecycleTest extends KernelTestCase
         self::assertSame(CouponRedemption::STATUS_REFUNDED, $refundedRow->getStatus());
     }
 
+    public function testExpiredLockedCouponIsVoidedOnCancellationAndRepeatedReleaseIsIdempotent(): void
+    {
+        $userCoupon = $this->issueCoupon('fixed_reduction', ['amount' => 1000, 'min_spend' => 0]);
+        $created = $this->request('POST', '/api/v1/app/orders', [
+            'items' => [['specificationId' => $this->spec->getId(), 'quantity' => 1]],
+            'meta' => ['coupon' => ['userCouponUuid' => $userCoupon->getUuid()]],
+        ], $this->customerToken);
+        self::assertSame(201, $created->getStatusCode(), $created->getContent());
+        $orderUuid = $this->data($created)['uuid'];
+        $this->em->getConnection()->executeStatement(
+            'UPDATE coupon_user_coupon SET valid_until = :until WHERE uuid = :uuid',
+            ['until' => '2020-01-01 00:00:00', 'uuid' => $userCoupon->getUuid()],
+        );
+        $this->em->clear();
+        $order = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $orderUuid]);
+        $workflow = self::getContainer()->get('state_machine.order');
+        self::getContainer()->get(OrderServiceInterface::class)->wrapInTransaction(function () use ($workflow, $order): void {
+            $workflow->apply($order, 'cancel');
+        });
+        $this->em->clear();
+        $voided = $this->reloadCoupon($userCoupon->getUuid());
+        self::assertSame(UserCoupon::STATUS_VOID, $voided->getStatus());
+        self::assertNotNull($voided->getVoidedAt());
+        self::assertNull($voided->getLockedOrderUuid());
+        $redemption = $this->em->getRepository(CouponRedemption::class)->findOneBy(['orderUuid' => $orderUuid]);
+        self::assertSame(CouponRedemption::STATUS_RELEASED, $redemption->getStatus());
+        $releasedAt = $redemption->getReleasedAt();
+
+        $lifecycle = self::getContainer()->get(CouponLifecycleService::class);
+        $order = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $orderUuid]);
+        $lifecycle->releaseForOrder($order, true);
+        $lifecycle->releaseForOrder($order, true);
+        $this->em->clear();
+        self::assertSame(1, $this->em->getRepository(CouponRedemption::class)->count([]));
+        $again = $this->em->getRepository(CouponRedemption::class)->findOneBy(['orderUuid' => $orderUuid]);
+        self::assertSame($releasedAt->format(\DATE_ATOM), $again->getReleasedAt()?->format(\DATE_ATOM));
+        self::assertSame(UserCoupon::STATUS_VOID, $this->reloadCoupon($userCoupon->getUuid())->getStatus());
+    }
+
     public function testLockFailureRollsBackOrderWhenTwoQuotesRace(): void
     {
         $userCoupon = $this->issueCoupon('free_order', []);
