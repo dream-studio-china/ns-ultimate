@@ -1,0 +1,40 @@
+# Coupon business module
+
+Coupon is a standalone business module. It owns coupon definitions, issued user coupons, redemption evidence, coupon pricing and the administrator/customer APIs. It does not use the Promotion DSL or create active `Promotion` rows, and no Core or Promotion engine file is modified.
+
+The public design and cross-layer contract are documented in [docs/design/coupon.md](../../../docs/design/coupon.md) and [docs/contracts/coupon.md](../../../docs/contracts/coupon.md).
+
+## Coupon types
+
+Each type is a class implementing `NsUltimate\Business\Coupon\Type\CouponTypeHandlerInterface`, tagged `ns.coupon.type` and resolved by `CouponTypeRegistry`. Adding a type requires a new handler and its type-specific administrator fields; it does not change pricing order, locking, redemption or persistence.
+
+Initial handlers:
+
+- `fixed_reduction`: `amount` and optional `min_spend` in minor units.
+- `free_order`: optional `max_discount` and `min_spend` in minor units.
+- `second_half_price`: optional `scope` (`product_uuids`, `specification_uuids`, `category_uuids`); every second unit of the same matching specification is half price.
+- `product_quantity`: required product/specification `scope` and `quantity`; discounts up to that many matching units to zero.
+- `category_voucher`: required `scope.category_uuids`, `amount` and optional `min_spend`; includes descendant categories and caps at the eligible category subtotal.
+
+## Pricing and lifecycle
+
+`CouponPricingCalculator` is tagged `trade.price_calculator` at priority 70 and runs after Core `PromotionCalculator` (priority 60). It accepts `meta.coupon.userCouponUuid`, verifies ownership, status, store, validity and scope server-side, writes the display result to `meta.coupon` and caps the final payable amount at zero.
+
+`CouponOrderService` decorates the Core `OrderService` without editing it. When an order carries the trusted `_coupon` snapshot, it creates a `CouponRedemption` locked to the order in the same database transaction and rolls the order back if locking fails. `CouponOrderLifecycleSubscriber` uses Core order lifecycle events (`OrderPaidEvent`, `OrderCancelledEvent`, `OrderRefundedEvent`) and the Counter merge completed event to redeem, release or refund the redemption idempotently. Refunds do not restore redeemed coupons.
+
+`CouponOrderSnapshot` owns the `trade_order.metadata._coupon` display snapshot. Order creation paths replace any caller-supplied `_coupon` with the fresh quote result; administrator metadata updates preserve the stored snapshot; staff metadata rejects underscore keys.
+
+## APIs and administration
+
+Administrator routes are under `/api/v1/manage/coupons` (definition CRUD, `GET /types`, `POST /{id}/issue`), `/api/v1/manage/user-coupons` (read-only list/detail and `POST /{id}/void`) and `/api/v1/manage/coupon-redemptions` (read-only list/detail). Authenticated customers list their own coupons at `GET /api/v1/app/coupons`.
+
+The administrator UI lives under `business/admin/config/collections/coupon/`, `business/admin/config/components/coupon/` and the `Coupon management` menu in `business/admin/router.js`. Order list/detail surfaces show the coupon snapshot through the business order override.
+
+## Verification
+
+Unit tests cover every type handler and configuration validation. Integration tests cover administrator/customer APIs, all coupon types and category hierarchy, store scope and expiry, Promotion-before-Coupon ordering, metadata protection, locking/rollback, Customer/Administrator/Staff order paths, Counter merge release, idempotency and refund behavior. Run them with:
+
+```sh
+php core/crud-skeleton/vendor/bin/phpunit -c integration/backend/phpunit.xml --filter Coupon --no-coverage
+node --test integration/admin/coupon-admin.test.mjs
+```

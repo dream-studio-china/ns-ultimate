@@ -8,7 +8,7 @@ use App\Core\Utils\UUID;
 use App\Identity\Entity\User;
 use Doctrine\ORM\Mapping as ORM;
 
-#[ORM\Entity(repositoryClass: \NsUltimate\Business\Coupon\Repository\UserCouponRepository::class)]
+#[ORM\Entity]
 #[ORM\Table(name: 'coupon_user_coupon')]
 #[ORM\UniqueConstraint(name: 'uniq_coupon_user_coupon_uuid', columns: ['uuid'])]
 #[ORM\Index(name: 'idx_coupon_user_coupon_user_status', columns: ['user_id', 'status'])]
@@ -77,6 +77,7 @@ class UserCoupon
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
     private ?\DateTimeImmutable $updatedAt = null;
 
+    /** @param array<string, mixed> $config */
     public function __construct(Coupon $coupon, User $user, string $type, array $config, string $storeCode, \DateTimeImmutable $validFrom, ?\DateTimeImmutable $validUntil, ?\DateTimeImmutable $issuedAt = null)
     {
         $this->uuid = UUID::v4();

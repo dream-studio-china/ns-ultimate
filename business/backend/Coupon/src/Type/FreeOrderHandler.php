@@ -31,9 +31,10 @@ final class FreeOrderHandler implements CouponTypeHandlerInterface
 
     public function describe(array $config): array
     {
+        $maxDiscount = $config['max_discount'] ?? null;
         return [
             'name' => 'Free order',
-            'summary' => 'Waives the payable goods amount'.(isset($config['max_discount']) && $config['max_discount'] !== null ? ' capped at '.$config['max_discount'].' minor units' : ''),
+            'summary' => 'Waives the payable goods amount'.($maxDiscount !== null ? ' capped at '.$maxDiscount.' minor units' : ''),
             'fields' => [
                 ['key' => 'max_discount', 'type' => 'integer', 'required' => false, 'unit' => 'minor', 'nullable' => true],
                 ['key' => 'min_spend', 'type' => 'integer', 'required' => false, 'unit' => 'minor', 'default' => 0],
@@ -48,8 +49,9 @@ final class FreeOrderHandler implements CouponTypeHandlerInterface
             return CouponCalculationResult::notApplicable('coupon_min_spend_not_met');
         }
         $amount = $input->totalAmount;
-        if (isset($config['max_discount']) && $config['max_discount'] !== null) {
-            $amount = min($amount, (int) $config['max_discount']);
+        $maxDiscount = $config['max_discount'] ?? null;
+        if ($maxDiscount !== null) {
+            $amount = min($amount, (int) $maxDiscount);
         }
         return CouponCalculationResult::orderDiscount($amount);
     }

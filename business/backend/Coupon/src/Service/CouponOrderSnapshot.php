@@ -46,6 +46,7 @@ final class CouponOrderSnapshot
 
     /**
      * @param array<string, mixed>|null $metadata
+     * @param array<string, mixed>|null $snapshot
      * @return array<string, mixed>
      */
     public static function attach(?array $metadata, ?array $snapshot): array
@@ -104,10 +105,16 @@ final class CouponOrderSnapshot
 
     /**
      * @param array<string, mixed>|null $metadata
+     * @param array<string, mixed>|null $stored
      * @return array<string, mixed>
      */
     public static function preserveStored(?array $metadata, ?array $stored): array
     {
-        return self::replace($metadata, self::fromStored($stored === null ? null : [self::METADATA_KEY => $stored]));
+        try {
+            $snapshot = self::fromStored($stored === null ? null : [self::METADATA_KEY => $stored]);
+        } catch (CouponException) {
+            $snapshot = null;
+        }
+        return self::replace($metadata, $snapshot);
     }
 }

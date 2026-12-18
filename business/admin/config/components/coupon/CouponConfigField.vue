@@ -102,7 +102,10 @@ export default {
   watch: {
     type(next, previous) {
       if (next === previous) return
-      this.form[this.property] = this.defaultConfig(next)
+      const current = this.form[this.property]
+      const hasValues = current && typeof current === 'object' && !Array.isArray(current) && Object.keys(current).length > 0
+      if (!previous && hasValues) return
+      if (!previous || next !== previous) this.form[this.property] = this.defaultConfig(next)
     }
   },
   created() {

@@ -7,7 +7,7 @@ namespace NsUltimate\Business\Coupon\Entity;
 use App\Core\Utils\UUID;
 use Doctrine\ORM\Mapping as ORM;
 
-#[ORM\Entity(repositoryClass: \NsUltimate\Business\Coupon\Repository\CouponRedemptionRepository::class)]
+#[ORM\Entity]
 #[ORM\Table(name: 'coupon_redemption')]
 #[ORM\UniqueConstraint(name: 'uniq_coupon_redemption_uuid', columns: ['uuid'])]
 #[ORM\UniqueConstraint(name: 'uniq_coupon_redemption_coupon_order', columns: ['user_coupon_id', 'order_uuid'])]
