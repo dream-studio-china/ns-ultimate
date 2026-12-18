@@ -248,27 +248,30 @@ final class CounterSessionOperations
      * @return array{quote: array<string, mixed>, calculation: PriceCalculationResult, original: Order|null, before: array<string, mixed>} */
     private function prepareQuote(Store $store, Counter $counter, array $data): array
     {
-        $this->fields($data, ['version', 'items', 'notes', 'metadata', 'replaceOrderUuid']);
+        $this->fields($data, ['version', 'items', 'notes', 'metadata', 'replaceOrderUuid', 'meta']);
         $metadata = $this->staffMetadata($data);
+        $pricingMeta = $this->staffPricingMeta($data);
         $view = $this->view($counter, true);
         $this->assertOrdering($counter, $view, $data);
         $original = array_key_exists('replaceOrderUuid', $data) ? $this->replacement($view, $data['replaceOrderUuid']) : null;
         if (!is_string($data['notes'] ?? null) || mb_strlen($data['notes']) > 1000) throw new HttpException(422, 'invalid_staff_order_notes');
         $itemsInput = $data['items'] ?? null;
         $result = $original === null
-            ? $this->pricing->calculate($store, $itemsInput)
+            ? $this->pricing->calculate($store, $itemsInput, null, $pricingMeta)
             : $this->salesAvailabilityScope->forReplacement(
                 $this->retainedSpecifications($original, $itemsInput),
-                fn () => $this->pricing->calculate($store, $itemsInput, $original->getUser()),
+                fn () => $this->pricing->calculate($store, $itemsInput, $original->getUser(), $pricingMeta),
             );
         $items = array_map(static fn(array $item): array => ['specificationUuid' => $item['specificationUuid'], 'productName' => $item['productSnapshot']['name'],
             'specificationName' => $item['specificationName'], 'quantity' => $item['quantity'], 'unitPrice' => $item['unitPrice'], 'amount' => $item['price']], $result->items);
         $policy = StoreSettings::from($store->getSettings())->toArray();
         $quote = ['items' => $items, 'totalAmount' => $result->totalAmount, 'currency' => $result->currency,
+            'coupon' => \NsUltimate\Business\Coupon\Service\CouponOrderSnapshot::fromPricingMeta($result->meta),
             'quoteToken' => StaffCommandService::version(['counterUuid' => $counter->getUuid(), 'session' => $view['session'], 'version' => $view['version'],
                 'policy' => $policy, 'notes' => trim($data['notes']), 'metadata' => $metadata,
                 'replacement' => $original === null ? null : ['uuid' => $original->getUuid(), 'customerUuid' => $original->getUser()?->getUuid(), 'metadata' => $original->getMetadata()],
-                'items' => $result->items, 'totalAmount' => $result->totalAmount, 'currency' => $result->currency])];
+                'items' => $result->items, 'totalAmount' => $result->totalAmount, 'currency' => $result->currency,
+                'coupon' => $result->meta['coupon'] ?? null])];
         $before = ['sessionUuid' => $view['session']['uuid'], 'version' => $view['version']];
         if ($original !== null) {
             foreach ($view['orders'] as $row) if ($row['uuid'] === $original->getUuid()) $before['order'] = $row;
@@ -309,11 +312,11 @@ final class CounterSessionOperations
      * @return array{before: array<string, mixed>, result: array<string, mixed>} */
     public function submit(Store $store, string $counterUuid, array $data, bool $replace = false): array
     {
-        $this->fields($data, ['commandUuid', 'version', 'items', 'notes', 'metadata', 'quoteToken', ...($replace ? ['replaceOrderUuid', 'reason'] : [])]);
+        $this->fields($data, ['commandUuid', 'version', 'items', 'notes', 'metadata', 'quoteToken', 'meta', ...($replace ? ['replaceOrderUuid', 'reason'] : [])]);
         if ($replace && (!is_string($data['reason'] ?? null) || trim($data['reason']) === '' || mb_strlen($data['reason']) > 500)) throw new HttpException(422, 'staff_order_reason_required');
         if ($replace && (!is_string($data['replaceOrderUuid'] ?? null) || !UUID::is_valid($data['replaceOrderUuid']))) throw new HttpException(422, 'invalid_staff_order_replacement');
         $counter = $this->counter($store, $counterUuid, true);
-        $quoteInput = array_intersect_key($data, array_flip(['version', 'items', 'notes', 'metadata', 'replaceOrderUuid']));
+        $quoteInput = array_intersect_key($data, array_flip(['version', 'items', 'notes', 'metadata', 'replaceOrderUuid', 'meta']));
         $prepared = $this->prepareQuote($store, $counter, $quoteInput);
         $quote = $prepared['quote'];
         if (!is_string($data['quoteToken'] ?? null) || !hash_equals($quote['quoteToken'], $data['quoteToken'])) throw new HttpException(409, 'staff_order_quote_changed');
@@ -477,6 +480,26 @@ final class CounterSessionOperations
     private function fields(array $data, array $allowed): void
     {
         if (array_diff(array_keys($data), $allowed)) throw new HttpException(422, 'unknown_field');
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function staffPricingMeta(array $data): array
+    {
+        if (!array_key_exists('meta', $data)) return [];
+        $meta = $data['meta'];
+        if (!is_array($meta) || ($meta !== [] && array_is_list($meta))) throw new HttpException(422, 'invalid_staff_order_pricing_meta');
+        if (array_diff(array_keys($meta), ['coupon']) !== []) throw new HttpException(422, 'invalid_staff_order_pricing_meta');
+        if (array_key_exists('coupon', $meta)) {
+            $coupon = $meta['coupon'];
+            if (!is_array($coupon) || array_is_list($coupon) || array_diff(array_keys($coupon), ['userCouponUuid']) !== []
+                || !is_string($coupon['userCouponUuid'] ?? null) || !UUID::is_valid($coupon['userCouponUuid'])) {
+                throw new HttpException(422, 'invalid_staff_order_pricing_meta');
+            }
+        }
+        return $meta;
     }
 
     /** @param array<string, mixed> $data

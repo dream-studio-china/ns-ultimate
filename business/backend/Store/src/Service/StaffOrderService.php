@@ -13,6 +13,7 @@ use App\Trade\DTO\StoreContext;
 use App\Trade\Entity\Order;
 use App\Trade\Service\OrderServiceInterface;
 use App\Trade\Service\Pricing\PriceCalculationResult;
+use NsUltimate\Business\Coupon\Service\CouponOrderSnapshot;
 use NsUltimate\Business\Promotion\Service\OrderPromotionSnapshot;
 use Symfony\Component\DependencyInjection\Attribute\Target;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -39,6 +40,7 @@ final class StaffOrderService
         // sees this quote. Record the fresh snapshot here, replacing any inherited
         // campaign from the order being replaced.
         $metadata = OrderPromotionSnapshot::replace($metadata, OrderPromotionSnapshot::fromPricingMeta($calculation->meta));
+        $metadata = CouponOrderSnapshot::replace($metadata, CouponOrderSnapshot::fromPricingMeta($calculation->meta));
 
         return $this->orders->createOrder($calculation->items, $customer, $calculation->totalAmount, $store->getCurrency(), $notes, $metadata, $context);
     }
