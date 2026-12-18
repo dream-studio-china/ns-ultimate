@@ -59,4 +59,39 @@ final class OrderPromotionSnapshotTest extends TestCase
         self::assertSame(680, $legacy['discountAmount']);
         self::assertSame([['name' => '会员优惠 + 满减活动', 'type' => 'order_discount', 'amount' => 680]], $legacy['discounts']);
     }
+
+    public function testSummaryAttributesCouponDiscountSeparatelyFromPromotions(): void
+    {
+        $summary = OrderPromotionSnapshot::summary([
+            '_promotion' => [
+                'originalAmount' => 2400,
+                'discountAmount' => 400,
+                'applied' => [
+                    ['name' => 'Member discount', 'type' => 'member_discount', 'amount' => 400],
+                ],
+            ],
+            '_coupon' => [
+                'userCouponUuid' => '11111111-1111-4111-8111-111111111111',
+                'couponName' => 'Five off',
+                'type' => 'fixed_reduction',
+                'discountAmount' => 500,
+                'currency' => 'CNY',
+            ],
+        ], 1500, 2400);
+        self::assertSame([
+            ['name' => 'Member discount', 'type' => 'member_discount', 'amount' => 400],
+            ['name' => 'Five off', 'type' => 'coupon', 'amount' => 500],
+        ], $summary['discounts']);
+
+        $legacy = OrderPromotionSnapshot::summary([
+            '_promotion' => [
+                'applied' => [['name' => 'Member discount']],
+            ],
+            '_coupon' => ['couponName' => 'Five off', 'discountAmount' => 500],
+        ], 1400, 2400);
+        self::assertSame([
+            ['name' => 'Five off', 'type' => 'coupon', 'amount' => 500],
+            ['name' => 'Member discount', 'type' => 'order_discount', 'amount' => 500],
+        ], $legacy['discounts']);
+    }
 }

@@ -21,3 +21,5 @@ The anonymous, read-only order payment-page projection is described in [`public-
 The separate authenticated customer initiation path and its signed notification boundary are described in [`huifu-customer-payments.md`](huifu-customer-payments.md).
 
 The independent manual ledger and its authorization, posting, reversal, and reporting guarantees are described in [`accounting.md`](accounting.md).
+
+The standalone coupon definitions, pricing selection, lifecycle locking, display snapshot and administrator/customer API guarantees are described in [`coupon.md`](coupon.md).

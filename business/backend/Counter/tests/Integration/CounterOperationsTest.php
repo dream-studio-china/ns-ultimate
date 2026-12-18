@@ -25,6 +25,11 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use NsUltimate\Business\Counter\Entity\Counter;
 use NsUltimate\Business\Counter\Service\CounterOrderMergeService;
+use NsUltimate\Business\Coupon\Entity\Coupon;
+use NsUltimate\Business\Coupon\Entity\CouponRedemption;
+use NsUltimate\Business\Coupon\Entity\UserCoupon;
+use NsUltimate\Business\Coupon\Service\CouponIssuer;
+use NsUltimate\Business\Coupon\Type\CouponTypeRegistry;
 use NsUltimate\Business\Store\Entity\Product;
 use NsUltimate\Business\Store\Entity\StaffOperation;
 use NsUltimate\Business\Store\Service\SalesAvailabilityScope;
@@ -1105,6 +1110,66 @@ final class CounterOperationsTest extends KernelTestCase
         $input = [...$this->quoteInput(), 'replaceOrderUuid' => $uuid];
         $quote = $this->data($this->request('POST', '/counters/'.$this->counter->getUuid().'/orders/quote', $input));
         return [...$input, 'commandUuid' => UUID::v4(), 'quoteToken' => $quote['quoteToken'], 'reason' => 'Correct quantity'];
+    }
+
+    public function testStaffReplacementAppliesAndLocksCouponMeta(): void
+    {
+        $customer = (new User())->setUsername('counter-coupon-guest')->setEmail('counter-coupon-guest@example.test');
+        $this->em->persist($customer);
+        $coupon = (new Coupon())
+            ->setName('Staff coupon')
+            ->setType('fixed_reduction')
+            ->setConfig(['amount' => 500, 'min_spend' => 0])
+            ->setEnabled(true)
+            ->setStoreCode($this->store->getCode());
+        $this->em->persist($coupon);
+        $this->em->flush();
+        $registry = self::getContainer()->get(CouponTypeRegistry::class);
+        $issued = (new CouponIssuer($this->em, $registry))->issue($coupon, $customer);
+        $uuid = $this->startCustomerSession(false, $customer);
+        $this->project($uuid);
+        $base = '/counters/'.$this->counter->getUuid().'/orders/';
+        $meta = ['coupon' => ['userCouponUuid' => $issued->getUuid()]];
+        $replace = ['version' => $this->view()['version'], 'items' => [['specificationUuid' => $this->spec->getUuid(), 'quantity' => 2]],
+            'notes' => 'Replacement with coupon', 'replaceOrderUuid' => $uuid];
+
+        self::assertSame(422, $this->request('POST', $base.'quote', [...$replace, 'meta' => $meta + ['extra' => true]])->getStatusCode());
+        self::assertSame(422, $this->request('POST', $base.'quote', [...$replace, 'meta' => ['coupon' => ['userCouponUuid' => $issued->getUuid(), 'discountAmount' => 999]]])->getStatusCode());
+
+        $quote = $this->data($this->request('POST', $base.'quote', [...$replace, 'meta' => $meta]));
+        self::assertSame(2680, $quote['totalAmount']);
+        self::assertSame(500, $quote['coupon']['discountAmount']);
+        self::assertSame($issued->getUuid(), $quote['coupon']['userCouponUuid']);
+        $body = [...$replace, 'meta' => $meta, 'quoteToken' => $quote['quoteToken'], 'commandUuid' => UUID::v4(), 'reason' => 'Apply coupon'];
+        $result = $this->data($this->request('POST', $base.'replace', $body));
+        self::assertSame($result, $this->data($this->request('POST', $base.'replace', $body)));
+        $order = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $result['orderUuid']]);
+        self::assertSame(2680, $order->getTotalAmount());
+        self::assertSame($issued->getUuid(), $order->getMetadata()['_coupon']['userCouponUuid']);
+        self::assertSame(500, $order->getMetadata()['_coupon']['discountAmount']);
+        $this->em->clear();
+        $locked = $this->em->getRepository(UserCoupon::class)->findOneBy(['uuid' => $issued->getUuid()]);
+        self::assertSame(UserCoupon::STATUS_LOCKED, $locked->getStatus());
+        self::assertSame($result['orderUuid'], $locked->getLockedOrderUuid());
+
+        // Replacing again without selecting a coupon must not inherit the old locked coupon.
+        $this->project($result['orderUuid']);
+        $replacement = ['version' => $this->view()['version'], 'items' => [['specificationUuid' => $this->spec->getUuid(), 'quantity' => 2]],
+            'notes' => 'Without coupon', 'replaceOrderUuid' => $result['orderUuid']];
+        $nextQuote = $this->data($this->request('POST', $base.'quote', $replacement));
+        self::assertSame(3180, $nextQuote['totalAmount']);
+        self::assertNull($nextQuote['coupon']);
+        $next = $this->data($this->request('POST', $base.'replace', [...$replacement,
+            'quoteToken' => $nextQuote['quoteToken'], 'commandUuid' => UUID::v4(), 'reason' => 'Remove coupon']));
+        $nextOrder = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $next['orderUuid']]);
+        self::assertArrayNotHasKey('_coupon', $nextOrder->getMetadata() ?? []);
+        $this->em->clear();
+        $released = $this->em->getRepository(UserCoupon::class)->findOneBy(['uuid' => $issued->getUuid()]);
+        self::assertSame(UserCoupon::STATUS_AVAILABLE, $released->getStatus());
+        self::assertNull($released->getLockedOrderUuid());
+        $redemptions = $this->em->getRepository(CouponRedemption::class)->findBy(['orderUuid' => $result['orderUuid']]);
+        self::assertCount(1, $redemptions);
+        self::assertSame(CouponRedemption::STATUS_RELEASED, $redemptions[0]->getStatus());
     }
 
     private function startCustomerSession(bool $close = true, ?User $customer = null): string

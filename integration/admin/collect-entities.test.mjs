@@ -293,8 +293,9 @@ test('places Order directly after Product and Counter after Order', () => {
 test('enlarges legacy and custom sidebar icons consistently', () => {
   const styles = readFileSync(new URL('./menu-icons.css', import.meta.url), 'utf8')
   assert.match(styles, /#app \.sidebar-container \.sub-el-icon,\s*#app \.sidebar-container \.svg-icon\s*\{\s*width:\s*16px;\s*height:\s*16px;/)
-  assert.match(styles, /#app \.sidebar-container li:has\(use\[href="#icon-wechat"\]\) \.svg-icon,\s*#app \.sidebar-container li:has\(use\[href="#icon-counter"\]\) \.svg-icon,\s*#app \.sidebar-container li:has\(use\[href="#icon-appearance"\]\) \.svg-icon\s*\{\s*margin-right:\s*12px;\s*margin-left:\s*-2px;\s*vertical-align:\s*middle;/)
+  assert.match(styles, /#app \.sidebar-container li:has\(use\[href="#icon-wechat"\]\) \.svg-icon,\s*#app \.sidebar-container li:has\(use\[href="#icon-counter"\]\) \.svg-icon,\s*#app \.sidebar-container li:has\(use\[href="#icon-coupon"\]\) \.svg-icon,\s*#app \.sidebar-container li:has\(use\[href="#icon-appearance"\]\) \.svg-icon\s*\{\s*margin-right:\s*12px;\s*margin-left:\s*-2px;\s*vertical-align:\s*middle;/)
   assert.match(readFileSync(new URL('../../business/admin/icons/counter.svg', import.meta.url), 'utf8'), /<svg[^>]+viewBox="0 0 24 24"/)
+  assert.match(readFileSync(new URL('../../business/admin/icons/coupon.svg', import.meta.url), 'utf8'), /<svg[^>]+viewBox="0 0 24 24"/)
 })
 
 test('adds a read-only counter number column to the StoreOrder list', () => {

@@ -182,6 +182,24 @@ export default {
       ]
     },
     {
+      path: '/coupon-management',
+      name: 'CouponManagement',
+      component: Layout,
+      redirect: 'noRedirect',
+      meta: {
+        title: t('Coupon management'),
+        icon: 'coupon',
+        roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN']
+      },
+      children: [
+        ...r('Coupon', t('Coupons')),
+        ...r('CouponActivity', t('Coupon activities')),
+        ...r('CouponActivityClaim', t('Coupon activity claims')),
+        ...r('UserCoupon', t('User coupons')),
+        ...r('CouponRedemption', t('Coupon redemptions'))
+      ]
+    },
+    {
       path: '/counter-management',
       name: 'CounterManagement',
       component: Layout,

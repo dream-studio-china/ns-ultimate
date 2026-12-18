@@ -13,6 +13,8 @@
             <directory>../../business/backend/Counter/tests/Integration</directory>
             <directory>../../business/backend/Store/tests/Integration</directory>
             <directory>../../business/backend/Promotion/tests/Integration</directory>
+            <directory>../../business/backend/Coupon/tests/Unit</directory>
+            <directory>../../business/backend/Coupon/tests/Integration</directory>
             <directory>../../business/backend/Wechat/tests</directory>
             <directory>../../business/backend/HuifuFin/tests</directory>
             <directory>../../business/backend/Printer/tests</directory>

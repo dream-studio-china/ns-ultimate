@@ -31,7 +31,8 @@ final class CustomerTradePaymentAdapter implements OrderServiceInterface
     public function createPayment(Order $order, string $payment = 'mock', array $options = []): PaymentResult
     {
         $payer = $options['_payer'] ?? null;
-        if ($payment !== 'huifu' || !$payer instanceof User) return $this->inner->createPayment($order, $payment, $options);
+        // Zero-payable orders settle through Core's zero-amount Invoice path without a gateway attempt.
+        if ($payment !== 'huifu' || !$payer instanceof User || $order->getTotalAmount() <= 0) return $this->inner->createPayment($order, $payment, $options);
         if (array_diff(array_keys($options), ['payment', 'gateway', 'tradeType', '_payer'])
             || (array_key_exists('gateway', $options) && !is_string($options['gateway']))
             || (array_key_exists('tradeType', $options) && !is_string($options['tradeType']))) {

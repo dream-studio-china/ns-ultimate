@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace NsUltimate\Business\Promotion\Adapter;
 
 use App\Trade\Service\StoreContextResolverInterface;
+use NsUltimate\Business\Coupon\Service\CouponOrderSnapshot;
 use NsUltimate\Business\Promotion\Service\OrderPromotionSnapshot;
 use Symfony\Contracts\Service\Attribute\Required;
 
@@ -52,9 +53,13 @@ trait OrderPromotionCreation
         $content['__currency'] = $currency;
         $content['__storeContext'] = $storeContext;
         $content['__notes'] = $content['notes'] ?? null;
-        $content['__metadata'] = OrderPromotionSnapshot::replace(
+        $metadata = OrderPromotionSnapshot::replace(
             $content['metadata'] ?? null,
             OrderPromotionSnapshot::fromPricingMeta($result->meta),
+        );
+        $content['__metadata'] = CouponOrderSnapshot::replace(
+            $metadata,
+            CouponOrderSnapshot::fromPricingMeta($result->meta),
         );
 
         return $content;

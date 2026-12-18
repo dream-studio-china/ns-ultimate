@@ -30,8 +30,11 @@ final class StaffOrderPricing
         #[AutowireIterator('trade.price_calculator')] private readonly iterable $calculators,
     ) {}
 
-    /** @return PriceCalculationResult */
-    public function calculate(Store $store, mixed $input, ?User $customer = null): PriceCalculationResult
+    /**
+     * @param array<string, mixed> $meta
+     * @return PriceCalculationResult
+     */
+    public function calculate(Store $store, mixed $input, ?User $customer = null, array $meta = []): PriceCalculationResult
     {
         if (!$store->isActive()) throw new HttpException(409, 'staff_order_store_unavailable');
         if (!is_array($input) || !array_is_list($input) || count($input) < 1 || count($input) > 30) throw new HttpException(422, 'invalid_staff_order_items');
@@ -58,6 +61,10 @@ final class StaffOrderPricing
         $context = new PriceCalculationContext(array_map(static fn(array $item): array => ['specificationId' => $item['specificationUuid'], 'quantity' => $item['quantity']], $input), $store->getCurrency());
         $context->storeCode = $store->getCode();
         $context->user = $customer;
+        $context->meta = $meta;
+        // Staff pricing is explicitly for the supplied customer (or anonymous), not the
+        // authenticated employee who invoked the endpoint.
+        $context->meta['__couponUser'] = $customer;
         $calculators = [...$this->calculators];
         usort($calculators, static fn(PriceCalculatorInterface $a, PriceCalculatorInterface $b): int => $a::getPriority() <=> $b::getPriority());
         try {
