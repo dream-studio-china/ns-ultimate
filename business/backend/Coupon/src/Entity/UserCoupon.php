@@ -171,6 +171,21 @@ class UserCoupon
         $this->touch();
     }
 
+    public function transferTo(User $user, \DateTimeImmutable $now): void
+    {
+        if ($this->status !== self::STATUS_AVAILABLE) {
+            throw new \LogicException('coupon_transfer_unavailable');
+        }
+        if ($now < $this->validFrom) {
+            throw new \LogicException('coupon_not_yet_valid');
+        }
+        if ($this->isExpiredAt($now)) {
+            throw new \LogicException('coupon_expired');
+        }
+        $this->user = $user;
+        $this->touch();
+    }
+
     public function void(\DateTimeImmutable $now): void
     {
         if ($this->status === self::STATUS_REDEEMED) {

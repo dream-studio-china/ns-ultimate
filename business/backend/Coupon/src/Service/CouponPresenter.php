@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace NsUltimate\Business\Coupon\Service;
 
+use App\Identity\Entity\User;
 use NsUltimate\Business\Coupon\Entity\Coupon;
+use NsUltimate\Business\Coupon\Entity\CouponActivity;
+use NsUltimate\Business\Coupon\Entity\CouponActivityClaim;
 use NsUltimate\Business\Coupon\Entity\CouponRedemption;
 use NsUltimate\Business\Coupon\Entity\UserCoupon;
 use NsUltimate\Business\Coupon\Type\CouponTypeRegistry;
 
 final class CouponPresenter
 {
-    public function __construct(private readonly CouponTypeRegistry $types) {}
+    public function __construct(
+        private readonly CouponTypeRegistry $types,
+        private readonly CouponActivityClaimer $claimer,
+    ) {}
 
     /** @return array<string, mixed> */
     public function coupon(Coupon $coupon): array
@@ -42,12 +48,12 @@ final class CouponPresenter
     }
 
     /** @return array<string, mixed> */
-    public function userCoupon(UserCoupon $userCoupon, ?\DateTimeImmutable $now = null): array
+    public function userCoupon(UserCoupon $userCoupon, ?\DateTimeImmutable $now = null, ?bool $canDelete = null): array
     {
         $now ??= new \DateTimeImmutable();
         $coupon = $userCoupon->getCoupon();
         $user = $userCoupon->getUser();
-        return [
+        $result = [
             'id' => $userCoupon->getId(),
             'uuid' => $userCoupon->getUuid(),
             'couponUuid' => $coupon->getUuid(),
@@ -68,6 +74,10 @@ final class CouponPresenter
             'issuedAt' => $this->date($userCoupon->getIssuedAt()),
             'metadata' => $userCoupon->getMetadata(),
         ];
+        if ($canDelete !== null) {
+            $result['canDelete'] = $canDelete;
+        }
+        return $result;
     }
 
     /** @return array<string, mixed> */
@@ -88,6 +98,74 @@ final class CouponPresenter
             'redeemedAt' => $this->date($redemption->getRedeemedAt()),
             'releasedAt' => $this->date($redemption->getReleasedAt()),
             'refundedAt' => $this->date($redemption->getRefundedAt()),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function activity(CouponActivity $activity, ?\DateTimeImmutable $now = null): array
+    {
+        $now ??= new \DateTimeImmutable();
+        return $this->activityData($activity, $this->claimer->eligibility($activity, null, null, $now));
+    }
+
+    /** @return array<string, mixed> */
+    public function activityForUser(CouponActivity $activity, User $user, ?string $ip, ?\DateTimeImmutable $now = null): array
+    {
+        $now ??= new \DateTimeImmutable();
+        $eligibility = $this->claimer->eligibility($activity, $user, $ip, $now);
+        return $this->activityData($activity, $eligibility) + [
+            'canClaim' => $eligibility['canClaim'],
+            'reason' => $eligibility['reason'],
+            'userClaimedCount' => $eligibility['userClaimedCount'],
+            'ipClaimedCount' => $eligibility['ipClaimedCount'],
+        ];
+    }
+
+    /**
+     * @param array{claimedCount: int, remaining: ?int} $eligibility
+     * @return array<string, mixed>
+     */
+    private function activityData(CouponActivity $activity, array $eligibility): array
+    {
+        $coupon = $activity->getCoupon();
+        return [
+            'id' => $activity->getId(),
+            'uuid' => $activity->getUuid(),
+            'name' => $activity->getName(),
+            'description' => $activity->getDescription(),
+            'couponId' => $coupon?->getId(),
+            'couponUuid' => $coupon?->getUuid(),
+            'couponName' => $coupon?->getName(),
+            'couponType' => $coupon?->getType(),
+            'storeCode' => $coupon?->getStoreCode(),
+            'enabled' => $activity->isEnabled(),
+            'startTime' => $this->date($activity->getStartTime()),
+            'endTime' => $this->date($activity->getEndTime()),
+            'totalLimit' => $activity->getTotalLimit(),
+            'perUserLimit' => $activity->getPerUserLimit(),
+            'perIpLimit' => $activity->getPerIpLimit(),
+            'claimedCount' => $eligibility['claimedCount'],
+            'remaining' => $eligibility['remaining'],
+            'createdAt' => $this->date($activity->getCreatedAt()),
+            'updatedAt' => $this->date($activity->getUpdatedAt()),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function activityClaim(CouponActivityClaim $claim): array
+    {
+        $activity = $claim->getActivity();
+        $user = $claim->getUser();
+        return [
+            'id' => $claim->getId(),
+            'uuid' => $claim->getUuid(),
+            'activityUuid' => $activity->getUuid(),
+            'activityName' => $activity->getName(),
+            'userUuid' => $user->getUuid(),
+            'username' => $user->getUsername(),
+            'ipAddress' => $claim->getIpAddress(),
+            'userCouponUuid' => $claim->getUserCouponUuid(),
+            'claimedAt' => $this->date($claim->getClaimedAt()),
         ];
     }
 

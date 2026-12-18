@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace NsUltimate\Business\Coupon\Service;
 
+use App\Identity\Entity\User;
 use App\Trade\Entity\Order;
 use Doctrine\DBAL\LockMode;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
@@ -175,6 +176,59 @@ final class CouponLifecycleService
             $this->em->flush();
         }
         return $managed;
+    }
+
+    public function transferCoupon(UserCoupon $userCoupon, User $target, ?string $reason = null, ?\DateTimeImmutable $now = null, bool $flush = true): UserCoupon
+    {
+        $now ??= new \DateTimeImmutable();
+        $managed = $this->lockedCoupon($userCoupon->getUuid());
+        if (!$managed instanceof UserCoupon) {
+            throw new CouponException('coupon_not_found');
+        }
+        $from = $managed->getUser();
+        if ($from->getId() !== null && $from->getId() === $target->getId()) {
+            throw new CouponException('coupon_transfer_same_user');
+        }
+        try {
+            $managed->transferTo($target, $now);
+        } catch (\LogicException $error) {
+            throw new CouponException($error->getMessage());
+        }
+        $metadata = $managed->getMetadata() ?? [];
+        $transfers = is_array($metadata['transfers'] ?? null) ? array_values($metadata['transfers']) : [];
+        $transfers[] = [
+            'fromUserUuid' => $from->getUuid(),
+            'toUserUuid' => $target->getUuid(),
+            'reason' => $reason,
+            'at' => $now->format(\DATE_ATOM),
+        ];
+        if (count($transfers) > 20) {
+            $transfers = array_slice($transfers, -20);
+        }
+        $metadata['transfers'] = $transfers;
+        $managed->setMetadata($metadata);
+        if ($flush) {
+            $this->em->flush();
+        }
+        return $managed;
+    }
+
+    public function deleteUnusedCoupon(UserCoupon $userCoupon, bool $flush = true): void
+    {
+        $managed = $this->lockedCoupon($userCoupon->getUuid());
+        if (!$managed instanceof UserCoupon) {
+            throw new CouponException('coupon_not_found');
+        }
+        if (!in_array($managed->getStatus(), [UserCoupon::STATUS_AVAILABLE, UserCoupon::STATUS_VOID], true)) {
+            throw new CouponException('user_coupon_not_deletable');
+        }
+        if ($this->em->getRepository(CouponRedemption::class)->count(['userCoupon' => $managed]) > 0) {
+            throw new CouponException('user_coupon_not_deletable');
+        }
+        $this->em->remove($managed);
+        if ($flush) {
+            $this->em->flush();
+        }
     }
 
     /** @return list<CouponRedemption> */

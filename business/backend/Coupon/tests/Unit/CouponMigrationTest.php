@@ -7,24 +7,28 @@ namespace NsUltimate\Business\Coupon\Tests\Unit;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Schema\Schema;
 use NsUltimate\Business\Coupon\Migrations\Version20261218090000;
+use NsUltimate\Business\Coupon\Migrations\Version20261218120000;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 
 require_once __DIR__.'/../../migrations/Version20261218090000.php';
+require_once __DIR__.'/../../migrations/Version20261218120000.php';
 
 final class CouponMigrationTest extends TestCase
 {
     public function testInitialMigrationCreatesCouponTablesAndIndexes(): void
     {
         $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
-        $migration = new Version20261218090000($connection, new NullLogger());
-        $migration->up(new Schema());
-        foreach ($migration->getSql() as $query) {
-            $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+        foreach ([Version20261218090000::class, Version20261218120000::class] as $class) {
+            $migration = new $class($connection, new NullLogger());
+            $migration->up(new Schema());
+            foreach ($migration->getSql() as $query) {
+                $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+            }
         }
         $schema = $connection->createSchemaManager();
         self::assertSame(
-            ['coupon', 'coupon_redemption', 'coupon_user_coupon'],
+            ['coupon', 'coupon_activity', 'coupon_activity_claim', 'coupon_redemption', 'coupon_user_coupon'],
             $schema->listTableNames(),
         );
         $redemptionIndexes = array_map(

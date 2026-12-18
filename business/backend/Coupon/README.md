@@ -24,11 +24,17 @@ Initial handlers:
 
 `CouponOrderSnapshot` owns the `trade_order.metadata._coupon` display snapshot. Order creation paths replace any caller-supplied `_coupon` with the fresh quote result; administrator metadata updates preserve the stored snapshot; staff metadata rejects underscore keys.
 
+## Coupon activities and user-coupon administration
+
+`CouponActivity` links one coupon definition to a claimable activity with enabled state, optional time window and optional total, per-user and per-IP limits. `CouponActivityClaim` stores durable claim records used for limit counts and history. `CouponActivityClaimer` performs transactional claims with a row lock where supported and issues the coupon through `CouponIssuer`.
+
+`CouponLifecycleService` also owns administrator transfer and deletion of user coupons. Only unused coupons can be deleted (`available` or `void`, with no redemption history); unlocked, valid coupons can be transferred to another user with bounded metadata history.
+
 ## APIs and administration
 
-Administrator routes are under `/api/v1/manage/coupons` (definition CRUD, `GET /types`, `POST /{id}/issue`), `/api/v1/manage/user-coupons` (read-only list/detail and `POST /{id}/void`) and `/api/v1/manage/coupon-redemptions` (read-only list/detail). Authenticated customers list their own coupons at `GET /api/v1/app/coupons`.
+Administrator routes are under `/api/v1/manage/coupons` (definition CRUD, `GET /types`, `POST /{id}/issue`), `/api/v1/manage/coupon-activities` (activity CRUD), `/api/v1/manage/coupon-activity-claims` (read-only claims), `/api/v1/manage/user-coupons` (read-only list/detail, void, transfer and delete) and `/api/v1/manage/coupon-redemptions` (read-only list/detail). Authenticated customers use `GET /api/v1/app/coupons`, `GET /api/v1/app/coupon-activities` and `POST /api/v1/app/coupon-activities/{id}/claim`.
 
-The administrator UI lives under `business/admin/config/collections/coupon/`, `business/admin/config/components/coupon/` and the `Coupon management` menu in `business/admin/router.js`. Order list/detail surfaces show the coupon snapshot through the business order override.
+The administrator UI lives under `business/admin/config/collections/coupon/`, `business/admin/config/components/coupon/` and the `Coupon management` menu in `business/admin/router.js`. It includes coupon activities, claim history, a batch issue dialog, filterable user selection, user coupon void/transfer/delete actions and order list/detail coupon display.
 
 ## Verification
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace NsUltimate\Business\Coupon\Service;
 
 use App\Core\Service\BaseService;
+use NsUltimate\Business\Coupon\Entity\CouponRedemption;
 use NsUltimate\Business\Coupon\Entity\UserCoupon;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -30,5 +31,13 @@ final class UserCouponService extends BaseService
             ->getQuery()
             ->getResult();
         return $rows;
+    }
+
+    public function canDelete(UserCoupon $userCoupon): bool
+    {
+        if (!in_array($userCoupon->getStatus(), [UserCoupon::STATUS_AVAILABLE, UserCoupon::STATUS_VOID], true)) {
+            return false;
+        }
+        return $this->getEntityManager()->getRepository(CouponRedemption::class)->count(['userCoupon' => $userCoupon]) === 0;
     }
 }

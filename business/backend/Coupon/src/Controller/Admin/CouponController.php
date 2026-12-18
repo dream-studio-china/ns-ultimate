@@ -16,6 +16,7 @@ use App\Identity\Entity\User;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
 use NsUltimate\Business\Coupon\Entity\Coupon;
+use NsUltimate\Business\Coupon\Entity\CouponActivity;
 use NsUltimate\Business\Coupon\Entity\UserCoupon;
 use NsUltimate\Business\Coupon\Exception\CouponException;
 use NsUltimate\Business\Coupon\Service\CouponIssuer;
@@ -84,6 +85,9 @@ final class CouponController extends RestController
     {
         if ($entity instanceof Coupon && $this->em->getRepository(UserCoupon::class)->count(['coupon' => $entity]) > 0) {
             return $this->warning('coupon_has_issued_instances', 409, '', 409);
+        }
+        if ($entity instanceof Coupon && $this->em->getRepository(CouponActivity::class)->count(['coupon' => $entity]) > 0) {
+            return $this->warning('coupon_has_activities', 409, '', 409);
         }
         return null;
     }
