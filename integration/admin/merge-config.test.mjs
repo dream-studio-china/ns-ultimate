@@ -9,6 +9,7 @@ test('positions promotion management directly after orders without nesting or ch
     { name: 'ProductManage', path: '/product' },
     { name: 'OrderManage', path: '/order' },
     { name: 'CounterManagement', path: '/counter-management' },
+    { name: 'CouponManagement', path: '/coupon-management' },
     { name: 'PromotionManage', path: '/promotion', children: [{ path: 'simulation' }] },
     { name: 'ContentManage' },
     { name: 'WechatConfiguration' },
@@ -21,8 +22,8 @@ test('positions promotion management directly after orders without nesting or ch
   for (const [, name, anchor] of source.matchAll(/routes = moveRouteAfter\(routes, '([^']+)', '([^']+)'\)/g)) {
     routes = moveRouteAfter(routes, name, anchor)
   }
-  assert.deepEqual(routes.slice(0, 4).map(route => route.name), ['ProductManage', 'OrderManage', 'PromotionManage', 'CounterManagement'])
-  assert.equal(routes[2], core[3])
+  assert.deepEqual(routes.slice(0, 5).map(route => route.name), ['ProductManage', 'OrderManage', 'PromotionManage', 'CouponManagement', 'CounterManagement'])
+  assert.equal(routes[2], core[4])
   assert.equal(routes[2].path, '/promotion')
   assert.deepEqual(routes[2].children, [{ path: 'simulation' }])
 })

@@ -1,5 +1,6 @@
 import wechatIcon from './icons/wechat.svg?raw'
 import counterIcon from './icons/counter.svg?raw'
+import couponIcon from './icons/coupon.svg?raw'
 import appearanceIcon from './icons/appearance.svg?raw'
 
 const svgNamespace = 'http://www.w3.org/2000/svg'
@@ -12,6 +13,7 @@ export default function installMenuIcons() {
   const icons = [
     ['wechat', wechatIcon],
     ['counter', counterIcon],
+    ['coupon', couponIcon],
     ['appearance', appearanceIcon]
   ]
   const sprite = document.createElementNS(svgNamespace, 'svg')

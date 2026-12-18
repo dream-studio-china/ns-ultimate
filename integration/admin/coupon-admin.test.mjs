@@ -67,6 +67,10 @@ test('admin collections and routes expose definition, user coupon, and redemptio
 
   const router = readFileSync(new URL('../../business/admin/router.js', import.meta.url), 'utf8')
   assert.match(router, /name: 'CouponManagement'/)
+  assert.match(router, /title: t\('Coupon management'\),\s*icon: 'coupon'/)
+  assert.match(readFileSync(new URL('./config.ts', import.meta.url), 'utf8'), /moveRouteAfter\(routes, 'CouponManagement', 'PromotionManage'\)/)
+  assert.match(readFileSync(new URL('../../business/admin/install-menu-icons.js', import.meta.url), 'utf8'), /\['coupon', couponIcon\]/)
+  assert.match(readFileSync(new URL('./menu-icons.css', import.meta.url), 'utf8'), /href="#icon-coupon"/)
   assert.match(router, /r\('Coupon', t\('Coupons'\)\)/)
   assert.match(router, /r\('UserCoupon', t\('User coupons'\)\)/)
   assert.match(router, /r\('CouponRedemption', t\('Coupon redemptions'\)\)/)

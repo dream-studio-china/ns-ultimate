@@ -131,7 +131,7 @@ test('appearance menu uses a registered palette icon rather than the system sett
       .replace(/^import .*$/gm, '').replace('export default function', 'function')
     runInNewContext(`${source}\ninstallMenuIcons(); installMenuIcons();`, {
       document: window.document, DOMParser: window.DOMParser,
-      appearanceIcon: icon, wechatIcon: '<svg/>', counterIcon: '<svg/>'
+      appearanceIcon: icon, wechatIcon: '<svg/>', counterIcon: '<svg/>', couponIcon: '<svg/>'
     })
     assert.equal(appearanceRoute.meta.icon, 'appearance')
     const symbols = window.document.querySelectorAll('#icon-appearance')

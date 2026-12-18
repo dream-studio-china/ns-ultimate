@@ -188,7 +188,7 @@ export default {
       redirect: 'noRedirect',
       meta: {
         title: t('Coupon management'),
-        icon: 'el-icon-ticket',
+        icon: 'coupon',
         roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN']
       },
       children: [
