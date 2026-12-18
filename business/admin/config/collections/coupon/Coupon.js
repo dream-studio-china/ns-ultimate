@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import CouponBatchIssueAction from '../../components/coupon/CouponBatchIssueAction.vue'
 import CouponConfigField from '../../components/coupon/CouponConfigField.vue'
 import CouponIssueAction from '../../components/coupon/CouponIssueAction.vue'
 import CouponStoreField from '../../components/coupon/CouponStoreField.vue'
@@ -32,7 +33,10 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: ['batch_edit'],
-      actions: [{ name: 'coupon-issue', position: 'list', component: CouponIssueAction }],
+      actions: [
+        { name: 'coupon-batch-issue', position: 'top', component: CouponBatchIssueAction },
+        { name: 'coupon-issue', position: 'list', component: CouponIssueAction }
+      ],
       list_filter: {
         name: t('Name'),
         storeCode: t('Store code'),

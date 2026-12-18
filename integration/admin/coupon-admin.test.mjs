@@ -104,11 +104,21 @@ test('admin collections and routes expose definition, user coupon, and redemptio
   const coupon = readFileSync(new URL('../../business/admin/config/collections/coupon/Coupon.js', import.meta.url), 'utf8')
   assert.match(coupon, /CouponConfigField/)
   assert.match(coupon, /CouponIssueAction/)
+  assert.match(coupon, /CouponBatchIssueAction/)
+  assert.match(coupon, /position: 'top'/)
   assert.match(coupon, /CouponStoreField/)
   assert.match(coupon, /plural: 'coupons'/)
+  const activity = readFileSync(new URL('../../business/admin/config/collections/coupon/CouponActivity.js', import.meta.url), 'utf8')
+  assert.match(activity, /CouponSelectField/)
+  assert.match(activity, /plural: 'coupon-activities'/)
+  const activityClaim = readFileSync(new URL('../../business/admin/config/collections/coupon/CouponActivityClaim.js', import.meta.url), 'utf8')
+  assert.match(activityClaim, /plural: 'coupon-activity-claims'/)
   const userCoupon = readFileSync(new URL('../../business/admin/config/collections/coupon/UserCoupon.js', import.meta.url), 'utf8')
-  assert.match(userCoupon, /UserCouponVoidAction/)
+  assert.match(userCoupon, /UserCouponActions/)
   assert.match(userCoupon, /plural: 'user-coupons'/)
+  const userActions = readFileSync(new URL('../../business/admin/config/components/coupon/UserCouponActions.vue', import.meta.url), 'utf8')
+  assert.match(userActions, /\/transfer/)
+  assert.match(userActions, /request\.delete/)
   const redemption = readFileSync(new URL('../../business/admin/config/collections/coupon/CouponRedemption.js', import.meta.url), 'utf8')
   assert.match(redemption, /CouponMoney/)
   assert.match(redemption, /plural: 'coupon-redemptions'/)
@@ -120,6 +130,8 @@ test('admin collections and routes expose definition, user coupon, and redemptio
   assert.match(readFileSync(new URL('../../business/admin/install-menu-icons.js', import.meta.url), 'utf8'), /\['coupon', couponIcon\]/)
   assert.match(readFileSync(new URL('./menu-icons.css', import.meta.url), 'utf8'), /href="#icon-coupon"/)
   assert.match(router, /r\('Coupon', t\('Coupons'\)\)/)
+  assert.match(router, /r\('CouponActivity', t\('Coupon activities'\)\)/)
+  assert.match(router, /r\('CouponActivityClaim', t\('Coupon activity claims'\)\)/)
   assert.match(router, /r\('UserCoupon', t\('User coupons'\)\)/)
   assert.match(router, /r\('CouponRedemption', t\('Coupon redemptions'\)\)/)
 
@@ -131,7 +143,7 @@ test('admin collections and routes expose definition, user coupon, and redemptio
 })
 
 test('all locales include the coupon administrator labels', () => {
-  const collectionFiles = ['Coupon', 'UserCoupon', 'CouponRedemption'].map(name => readFileSync(
+  const collectionFiles = ['Coupon', 'CouponActivity', 'CouponActivityClaim', 'UserCoupon', 'CouponRedemption'].map(name => readFileSync(
     new URL(`../../business/admin/config/collections/coupon/${name}.js`, import.meta.url), 'utf8'
   ))
   const collectionLabels = collectionFiles.flatMap(source => Array.from(
@@ -150,6 +162,11 @@ test('all locales include the coupon administrator labels', () => {
     'coupon_currency_mismatch', 'coupon_invalid_snapshot', 'coupon_not_applicable',
     'coupon_definition_disabled', 'coupon_definition_expired', 'coupon_already_redeemed',
     'coupon_has_issued_instances', 'coupon_not_locked', 'coupon_redemption_not_locked',
+    'coupon_activity_disabled', 'coupon_activity_not_started', 'coupon_activity_ended',
+    'coupon_activity_total_limit_reached', 'coupon_activity_user_limit_reached',
+    'coupon_activity_ip_limit_reached', 'coupon_activity_has_claims', 'coupon_has_activities',
+    'user_coupon_not_deletable', 'coupon_transfer_same_user', 'coupon_transfer_unavailable',
+    'coupon_activity_not_found', 'coupon_activity_coupon_missing',
     ...collectionLabels
   ]
   for (const messages of [en, zh, zhHant, ja]) {

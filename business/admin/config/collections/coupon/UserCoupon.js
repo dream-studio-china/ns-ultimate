@@ -1,6 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
-import UserCouponVoidAction from '../../components/coupon/UserCouponVoidAction.vue'
+import UserCouponActions from '../../components/coupon/UserCouponActions.vue'
 
 const field = (property, label, extra = {}) => ({ property, label: t(label), ...extra })
 
@@ -31,7 +31,7 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: ['new', 'edit', 'delete', 'batch_edit', 'batch_delete', 'export'],
-      actions: [{ name: 'user-coupon-void', position: 'list', component: UserCouponVoidAction }],
+      actions: [{ name: 'user-coupon-actions', position: 'list', component: UserCouponActions }],
       list_display: [
         field('id', 'ID'),
         field('uuid', 'UUID'),
