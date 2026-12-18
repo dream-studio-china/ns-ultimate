@@ -960,5 +960,12 @@ export default {
   Source: '発行元',
   'Admin issue': '管理者発行',
   'Self claim': 'ユーザー受取',
-  'Activity issue help': '発行はこのアクティビティの総数上限とユーザーあたり上限に厳密に従います。'
+  'Activity issue help': '発行はこのアクティビティの総数上限とユーザーあたり上限に厳密に従います。',
+  'Status available': '利用可能',
+  'Status locked': 'ロック中',
+  'Status redeemed': '利用済み',
+  'Status void': '無効',
+  'Status expired': '期限切れ',
+  'Status released': '解放済み',
+  'Status refunded': '返金済み'
 }

@@ -962,5 +962,12 @@ export default {
   Source: 'Source',
   'Admin issue': 'Admin issue',
   'Self claim': 'Self claim',
-  'Activity issue help': 'Issuance is strictly limited by this activity: total limit and per-user limit are enforced.'
+  'Activity issue help': 'Issuance is strictly limited by this activity: total limit and per-user limit are enforced.',
+  'Status available': 'Available',
+  'Status locked': 'Locked',
+  'Status redeemed': 'Redeemed',
+  'Status void': 'Void',
+  'Status expired': 'Expired',
+  'Status released': 'Released',
+  'Status refunded': 'Refunded'
 }
