@@ -2,16 +2,9 @@ import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
 import CouponConfigField from '../../components/coupon/CouponConfigField.vue'
 import CouponStoreField from '../../components/coupon/CouponStoreField.vue'
+import { couponTypeFilter, couponTypeOptions, enabledFilter } from '../../components/coupon/coupon-filters.mjs'
 
 const field = (property, label, extra = {}) => ({ property, label: t(label), ...extra })
-
-const typeOptions = [
-  { value: 'fixed_reduction', label: t('Fixed reduction') },
-  { value: 'free_order', label: t('Free order') },
-  { value: 'second_half_price', label: t('Second unit half price') },
-  { value: 'product_quantity', label: t('Product quantity') },
-  { value: 'category_voucher', label: t('Category voucher') }
-]
 
 export default {
   Coupon: {
@@ -20,7 +13,7 @@ export default {
       fields: [
         field('name', 'Name', { required: true }),
         field('description', 'Description', { type: 'text', required: false }),
-        field('type', 'Type', { type: 'select', required: true, type_options: { options: typeOptions } }),
+        field('type', 'Type', { type: 'select', required: true, type_options: { options: couponTypeOptions(t) } }),
         field('config', 'Configuration', { component: CouponConfigField, required: true }),
         field('storeCode', 'Store code', { component: CouponStoreField, required: false, help: t('Coupon store code help') }),
         field('enabled', 'Enabled', { type: 'boolean', default_value: false }),
@@ -34,14 +27,8 @@ export default {
       list_filter: {
         name: t('Name'),
         storeCode: t('Store code'),
-        type: {
-          __label: t('Type'),
-          fixed_reduction: t('Fixed reduction'),
-          free_order: t('Free order'),
-          second_half_price: t('Second unit half price'),
-          product_quantity: t('Product quantity'),
-          category_voucher: t('Category voucher')
-        }
+        type: couponTypeFilter(t),
+        enabled: enabledFilter(t)
       },
       list_display: [
         field('id', 'ID'),

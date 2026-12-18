@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import {
+  couponTypeOptions,
+  couponTypeFilter,
+  enabledFilter,
+  inputFilter,
+  selectFilter
+} from '../../business/admin/config/components/coupon/coupon-filters.mjs'
 import {
   couponTypeLabel,
   formatCouponMoney,
@@ -100,6 +108,76 @@ test('builds filterable coupon scope options from catalog records', () => {
   assert.deepEqual(fallback[1], { value: 'missing-uuid', label: 'missing-uuid', unavailable: true, isGlobal: false, storeCode: '' })
 })
 
+function loadCouponCollection(name) {
+  const source = readFileSync(
+    new URL(`../../business/admin/config/collections/coupon/${name}.js`, import.meta.url),
+    'utf8'
+  ).replace(/^import .*$/gm, '').replace('export default', 'globalThis.config =')
+  const context = {
+    t: key => en[key] ?? key,
+    orderByIdDesc: { '@order': 'entity.id|DESC' },
+    couponTypeOptions,
+    couponTypeFilter,
+    enabledFilter,
+    inputFilter,
+    selectFilter,
+    CouponConfigField: {},
+    CouponStoreField: {},
+    CouponActivityIssueAction: {},
+    CouponSelectField: {},
+    CouponClaimSource: {},
+    UserCouponActions: {},
+    CouponMoney: {}
+  }
+  runInNewContext(source, context)
+  return context.config[name]
+}
+
+test('coupon management lists expose matching filters', () => {
+  const coupon = loadCouponCollection('Coupon')
+  assert.deepEqual(Array.from(Object.keys(coupon.list.list_filter)), ['name', 'storeCode', 'type', 'enabled'])
+  assert.deepEqual(
+    Array.from(coupon.list.list_filter.type.data, option => [option.value, option.label]),
+    couponTypeOptions(key => en[key] ?? key).map(option => [option.value, option.label])
+  )
+  assert.equal(coupon.list.list_filter.type.expression, "entity.getType() == ':value'")
+  assert.deepEqual(Array.from(coupon.list.list_filter.enabled.data, option => option.value), ['true', 'false'])
+  assert.equal(coupon.list.list_filter.enabled.expression, 'entity.getEnabled() == :value')
+
+  const activity = loadCouponCollection('CouponActivity')
+  assert.deepEqual(Array.from(Object.keys(activity.list.list_filter)), ['name', 'couponName', 'enabled'])
+  assert.equal(activity.list.list_filter.couponName.expression, "entity.getCoupon().getName() matches ':value'")
+  assert.deepEqual(Array.from(activity.list.list_filter.enabled.data, option => option.value), ['true', 'false'])
+
+  const claim = loadCouponCollection('CouponActivityClaim')
+  assert.deepEqual(Array.from(Object.keys(claim.list.list_filter)), ['activityName', 'username', 'source', 'ipAddress', 'userCouponUuid'])
+  assert.equal(claim.list.list_filter.activityName.expression, "entity.getActivity().getName() matches ':value'")
+  assert.equal(claim.list.list_filter.username.expression, "entity.getUser().getUsername() matches ':value'")
+  assert.deepEqual(Array.from(claim.list.list_filter.source.data, option => option.value), ['claim', 'admin'])
+  assert.equal(claim.list.list_filter.source.expression, "entity.getSource() == ':value'")
+  assert.equal(claim.list.list_filter.ipAddress.expression, "entity.getIpAddress() matches ':value'")
+  assert.equal(claim.list.list_filter.userCouponUuid.expression, "entity.getUserCouponUuid() matches ':value'")
+
+  const userCoupon = loadCouponCollection('UserCoupon')
+  assert.deepEqual(Array.from(Object.keys(userCoupon.list.list_filter)), ['uuid', 'couponName', 'username', 'type', 'storeCode', 'status'])
+  assert.equal(userCoupon.list.list_filter.couponName.expression, "entity.getCoupon().getName() matches ':value'")
+  assert.equal(userCoupon.list.list_filter.username.expression, "entity.getUser().getUsername() matches ':value'")
+  assert.equal(userCoupon.list.list_filter.type.expression, "entity.getType() == ':value'")
+  assert.deepEqual(Array.from(userCoupon.list.list_filter.status.data, option => option.value), [
+    'available', 'locked', 'redeemed', 'void', 'expired'
+  ])
+  assert.match(userCoupon.list.list_filter.status.expression, /entity\.getStatus\(\) == ':value'/)
+  assert.match(userCoupon.list.list_filter.status.expression, /datetime\.get\("now"\)/)
+
+  const redemption = loadCouponCollection('CouponRedemption')
+  assert.deepEqual(Array.from(Object.keys(redemption.list.list_filter)), ['couponName', 'type', 'orderUuid', 'userCouponUuid', 'status'])
+  assert.equal(redemption.list.list_filter.type.expression, "entity.getType() == ':value'")
+  assert.equal(redemption.list.list_filter.userCouponUuid.expression, "entity.getUserCoupon().getUuid() matches ':value'")
+  assert.deepEqual(Array.from(redemption.list.list_filter.status.data, option => option.value), [
+    'locked', 'redeemed', 'released', 'refunded'
+  ])
+})
+
 test('admin collections and routes expose definition, user coupon, and redemption management', () => {
   const coupon = readFileSync(new URL('../../business/admin/config/collections/coupon/Coupon.js', import.meta.url), 'utf8')
   assert.match(coupon, /CouponConfigField/)
@@ -167,6 +245,9 @@ test('all locales include the coupon administrator labels', () => {
     'user_coupon_not_deletable', 'coupon_transfer_same_user', 'coupon_transfer_unavailable',
     'coupon_activity_not_found', 'coupon_activity_coupon_missing',
     'Source', 'Admin issue', 'Self claim', 'Activity issue help',
+    'Disabled',
+    'Status available', 'Status locked', 'Status redeemed', 'Status void', 'Status expired',
+    'Status released', 'Status refunded',
     ...collectionLabels
   ]
   for (const messages of [en, zh, zhHant, ja]) {

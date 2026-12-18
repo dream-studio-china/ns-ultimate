@@ -1,6 +1,7 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
 import CouponClaimSource from '../../components/coupon/CouponClaimSource.js'
+import { inputFilter, selectFilter } from '../../components/coupon/coupon-filters.mjs'
 
 const field = (property, label, extra = {}) => ({ property, label: t(label), ...extra })
 
@@ -23,6 +24,16 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: ['new', 'edit', 'delete', 'batch_edit', 'batch_delete', 'export'],
+      list_filter: {
+        activityName: inputFilter(t('Activity'), "entity.getActivity().getName() matches ':value'"),
+        username: inputFilter(t('Username'), "entity.getUser().getUsername() matches ':value'"),
+        source: selectFilter(t('Source'), "entity.getSource() == ':value'", [
+          { value: 'claim', label: t('Self claim') },
+          { value: 'admin', label: t('Admin issue') }
+        ]),
+        ipAddress: inputFilter(t('IP address'), "entity.getIpAddress() matches ':value'"),
+        userCouponUuid: inputFilter(t('User coupon UUID'), "entity.getUserCouponUuid() matches ':value'")
+      },
       list_display: [
         field('id', 'ID'),
         field('activityName', 'Activity'),

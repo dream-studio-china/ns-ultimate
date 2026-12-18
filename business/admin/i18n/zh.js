@@ -1152,5 +1152,12 @@ export default {
   Source: '来源',
   'Admin issue': '管理员发放',
   'Self claim': '用户领取',
-  'Activity issue help': '发放严格受该活动限制：必须满足总量上限和每人上限。'
+  'Activity issue help': '发放严格受该活动限制：必须满足总量上限和每人上限。',
+  'Status available': '可用',
+  'Status locked': '已锁定',
+  'Status redeemed': '已核销',
+  'Status void': '已作废',
+  'Status expired': '已过期',
+  'Status released': '已释放',
+  'Status refunded': '已退款'
 }

@@ -221,6 +221,177 @@ final class CouponAdminApiTest extends KernelTestCase
         self::assertSame(UserCoupon::STATUS_REDEEMED, $this->em->getRepository(UserCoupon::class)->findOneBy(['uuid' => $issued['uuid']])->getStatus());
     }
 
+    public function testAdminListFiltersMatchStoredAndDerivedValues(): void
+    {
+        $alpha = $this->createDefinition('fixed_reduction', ['amount' => 500]);
+        $updated = $this->request('PUT', '/api/v1/manage/coupons/'.$alpha['id'], [
+            'name' => 'Alpha coupon',
+        ], $this->adminToken);
+        self::assertSame(200, $updated->getStatusCode(), $updated->getContent());
+        $betaResponse = $this->request('POST', '/api/v1/manage/coupons', [
+            'name' => 'Beta coupon',
+            'type' => 'free_order',
+            'config' => [],
+            'storeCode' => 'S2',
+            'enabled' => false,
+        ], $this->adminToken);
+        self::assertSame(201, $betaResponse->getStatusCode(), $betaResponse->getContent());
+        $beta = $this->data($betaResponse);
+
+        self::assertSame(['Alpha coupon'], array_column(
+            $this->filteredRows('/api/v1/manage/coupons', "entity.getName() matches 'Alpha'"),
+            'name',
+        ));
+        self::assertSame(['Beta coupon'], array_column(
+            $this->filteredRows('/api/v1/manage/coupons', "entity.getStoreCode() == 'S2'"),
+            'name',
+        ));
+        self::assertSame(['Beta coupon'], array_column(
+            $this->filteredRows('/api/v1/manage/coupons', "entity.getType() == 'free_order'"),
+            'name',
+        ));
+        self::assertSame(['Beta coupon'], array_column(
+            $this->filteredRows('/api/v1/manage/coupons', 'entity.getEnabled() == false'),
+            'name',
+        ));
+
+        $springResponse = $this->request('POST', '/api/v1/manage/coupon-activities', [
+            'name' => 'Spring activity',
+            'couponId' => $alpha['id'],
+            'enabled' => true,
+        ], $this->adminToken);
+        self::assertSame(201, $springResponse->getStatusCode(), $springResponse->getContent());
+        $spring = $this->data($springResponse);
+        $winterResponse = $this->request('POST', '/api/v1/manage/coupon-activities', [
+            'name' => 'Winter activity',
+            'couponId' => $beta['id'],
+            'enabled' => false,
+        ], $this->adminToken);
+        self::assertSame(201, $winterResponse->getStatusCode(), $winterResponse->getContent());
+
+        self::assertSame(['Spring activity'], array_column(
+            $this->filteredRows('/api/v1/manage/coupon-activities', "entity.getName() matches 'Spring'"),
+            'name',
+        ));
+        self::assertSame(['Winter activity'], array_column(
+            $this->filteredRows('/api/v1/manage/coupon-activities', 'entity.getEnabled() == false'),
+            'name',
+        ));
+        self::assertSame(['Spring activity'], array_column(
+            $this->filteredRows('/api/v1/manage/coupon-activities', "entity.getCoupon().getName() matches 'Alpha'"),
+            'name',
+        ));
+
+        $adminOne = $this->data($this->request(
+            'POST',
+            '/api/v1/manage/coupon-activities/'.$spring['id'].'/issue',
+            ['userUuids' => [$this->customer->getUuid()]],
+            $this->adminToken,
+        ))[0];
+        $adminTwo = $this->data($this->request(
+            'POST',
+            '/api/v1/manage/coupon-activities/'.$spring['id'].'/issue',
+            ['userUuids' => [$this->customer->getUuid()]],
+            $this->adminToken,
+        ))[0];
+        $adminThree = $this->data($this->request(
+            'POST',
+            '/api/v1/manage/coupon-activities/'.$spring['id'].'/issue',
+            ['userUuids' => [$this->customer->getUuid()]],
+            $this->adminToken,
+        ))[0];
+        $selfClaimResponse = $this->request(
+            'POST',
+            '/api/v1/app/coupon-activities/'.$spring['id'].'/claim',
+            [],
+            $this->customerToken,
+        );
+        self::assertSame(201, $selfClaimResponse->getStatusCode(), $selfClaimResponse->getContent());
+        $selfClaimed = $this->data($selfClaimResponse);
+
+        self::assertCount(4, $this->filteredRows('/api/v1/manage/coupon-activity-claims', "entity.getActivity().getName() matches 'Spring'"));
+        self::assertCount(4, $this->filteredRows('/api/v1/manage/coupon-activity-claims', "entity.getUser().getUsername() matches 'coupon-customer'"));
+        self::assertCount(3, $this->filteredRows('/api/v1/manage/coupon-activity-claims', "entity.getSource() == 'admin'"));
+        self::assertCount(1, $this->filteredRows('/api/v1/manage/coupon-activity-claims', "entity.getSource() == 'claim'"));
+        self::assertCount(1, $this->filteredRows('/api/v1/manage/coupon-activity-claims', "entity.getIpAddress() matches '127.0.0.1'"));
+        self::assertCount(1, $this->filteredRows('/api/v1/manage/coupon-activity-claims', "entity.getUserCouponUuid() matches '".$adminOne['uuid']."'"));
+
+        $orderResponse = $this->request('POST', '/api/v1/app/orders', [
+            'items' => [['specificationId' => $this->spec->getId(), 'quantity' => 1]],
+            'meta' => ['coupon' => ['userCouponUuid' => $adminOne['uuid']]],
+        ], $this->customerToken);
+        self::assertSame(201, $orderResponse->getStatusCode(), $orderResponse->getContent());
+        $orderUuid = $this->data($orderResponse)['uuid'];
+        $orderEntity = $this->em->getRepository(\App\Trade\Entity\Order::class)->findOneBy(['uuid' => $orderUuid]);
+        $workflow = self::getContainer()->get('state_machine.order');
+        self::getContainer()->get(\App\Trade\Service\OrderServiceInterface::class)->wrapInTransaction(
+            function () use ($workflow, $orderEntity): void {
+                $workflow->apply($orderEntity, 'submit');
+                $workflow->apply($orderEntity, 'confirm');
+                $workflow->apply($orderEntity, 'pay');
+            },
+        );
+        $this->em->getConnection()->executeStatement(
+            'UPDATE coupon_user_coupon SET valid_until = :until WHERE uuid = :uuid',
+            ['until' => '2020-01-01 00:00:00', 'uuid' => $adminTwo['uuid']],
+        );
+        $this->em->getConnection()->executeStatement(
+            'UPDATE coupon_user_coupon SET store_code = :storeCode WHERE uuid = :uuid',
+            ['storeCode' => 'S1', 'uuid' => $selfClaimed['uuid']],
+        );
+        $voided = $this->request('POST', '/api/v1/manage/user-coupons/'.$adminThree['id'].'/void', [], $this->adminToken);
+        self::assertSame(200, $voided->getStatusCode(), $voided->getContent());
+        $this->em->clear();
+
+        $statusExpression = implode(' || ', [
+            "(entity.getStatus() == ':value' && ':value' != 'available' && ':value' != 'expired')",
+            "(':value' == 'available' && entity.getStatus() == 'available' && entity.getValidFrom() <= datetime.get(\"now\") && (!entity.getValidUntil() || entity.getValidUntil() >= datetime.get(\"now\")))",
+            "(':value' == 'expired' && entity.getStatus() == 'available' && (entity.getValidFrom() > datetime.get(\"now\") || (entity.getValidUntil() && entity.getValidUntil() < datetime.get(\"now\"))))",
+        ]);
+        $statusFilter = static fn(string $value): string => str_replace(':value', $value, $statusExpression);
+
+        self::assertCount(4, $this->filteredRows('/api/v1/manage/user-coupons', "entity.getCoupon().getName() matches 'Alpha'"));
+        self::assertCount(4, $this->filteredRows('/api/v1/manage/user-coupons', "entity.getUser().getUsername() matches 'coupon-customer'"));
+        self::assertCount(4, $this->filteredRows('/api/v1/manage/user-coupons', "entity.getType() == 'fixed_reduction'"));
+        self::assertSame([$selfClaimed['uuid']], array_column(
+            $this->filteredRows('/api/v1/manage/user-coupons', "entity.getStoreCode() matches 'S1'"),
+            'uuid',
+        ));
+        self::assertCount(1, $this->filteredRows('/api/v1/manage/user-coupons', "entity.getUuid() matches '".$selfClaimed['uuid']."'"));
+        self::assertSame([$selfClaimed['uuid']], array_column(
+            $this->filteredRows('/api/v1/manage/user-coupons', $statusFilter('available')),
+            'uuid',
+        ));
+        self::assertSame([$adminTwo['uuid']], array_column(
+            $this->filteredRows('/api/v1/manage/user-coupons', $statusFilter('expired')),
+            'uuid',
+        ));
+        self::assertSame([$adminOne['uuid']], array_column(
+            $this->filteredRows('/api/v1/manage/user-coupons', $statusFilter('redeemed')),
+            'uuid',
+        ));
+        self::assertSame([$adminThree['uuid']], array_column(
+            $this->filteredRows('/api/v1/manage/user-coupons', $statusFilter('void')),
+            'uuid',
+        ));
+        self::assertSame([], $this->filteredRows('/api/v1/manage/user-coupons', $statusFilter('locked')));
+
+        self::assertCount(1, $this->filteredRows('/api/v1/manage/coupon-redemptions', "entity.getCouponName() matches 'Alpha'"));
+        self::assertCount(1, $this->filteredRows('/api/v1/manage/coupon-redemptions', "entity.getType() == 'fixed_reduction'"));
+        self::assertCount(1, $this->filteredRows('/api/v1/manage/coupon-redemptions', "entity.getOrderUuid() matches '".$orderUuid."'"));
+        self::assertCount(1, $this->filteredRows('/api/v1/manage/coupon-redemptions', "entity.getUserCoupon().getUuid() matches '".$adminOne['uuid']."'"));
+        self::assertCount(1, $this->filteredRows('/api/v1/manage/coupon-redemptions', "entity.getStatus() == 'redeemed'"));
+        self::assertCount(0, $this->filteredRows('/api/v1/manage/coupon-redemptions', "entity.getStatus() == 'locked'"));
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function filteredRows(string $path, string $filter): array
+    {
+        $response = $this->request('GET', $path.'?'.http_build_query(['@filter' => $filter]), null, $this->adminToken);
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+        return $this->data($response);
+    }
+
     /** @return array<string, mixed> */
     private function createDefinition(string $type, array $config): array
     {

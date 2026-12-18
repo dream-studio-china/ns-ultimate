@@ -959,5 +959,12 @@ export default {
   Source: '來源',
   'Admin issue': '管理員發放',
   'Self claim': '使用者領取',
-  'Activity issue help': '發放嚴格受該活動限制：必須符合總量上限與每人上限。'
+  'Activity issue help': '發放嚴格受該活動限制：必須符合總量上限與每人上限。',
+  'Status available': '可用',
+  'Status locked': '已鎖定',
+  'Status redeemed': '已核銷',
+  'Status void': '已作廢',
+  'Status expired': '已過期',
+  'Status released': '已釋放',
+  'Status refunded': '已退款'
 }
