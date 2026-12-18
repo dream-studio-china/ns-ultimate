@@ -954,5 +954,9 @@ export default {
   coupon_transfer_same_user: '不能轉移給目前持有人。',
   coupon_transfer_unavailable: '僅未使用的使用者券可以轉移。',
   coupon_activity_not_found: '找不到優惠券活動。',
-  coupon_activity_coupon_missing: '優惠券活動未關聯優惠券。'
+  coupon_activity_coupon_missing: '優惠券活動未關聯優惠券。',
+  Source: '來源',
+  'Admin issue': '管理員發放',
+  'Self claim': '使用者領取',
+  'Activity issue help': '發放嚴格受該活動限制：必須符合總量上限與每人上限。'
 }

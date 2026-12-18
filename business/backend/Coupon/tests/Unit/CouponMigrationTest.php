@@ -8,18 +8,20 @@ use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Schema\Schema;
 use NsUltimate\Business\Coupon\Migrations\Version20261218090000;
 use NsUltimate\Business\Coupon\Migrations\Version20261218120000;
+use NsUltimate\Business\Coupon\Migrations\Version20261218130000;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 
 require_once __DIR__.'/../../migrations/Version20261218090000.php';
 require_once __DIR__.'/../../migrations/Version20261218120000.php';
+require_once __DIR__.'/../../migrations/Version20261218130000.php';
 
 final class CouponMigrationTest extends TestCase
 {
     public function testInitialMigrationCreatesCouponTablesAndIndexes(): void
     {
         $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
-        foreach ([Version20261218090000::class, Version20261218120000::class] as $class) {
+        foreach ([Version20261218090000::class, Version20261218120000::class, Version20261218130000::class] as $class) {
             $migration = new $class($connection, new NullLogger());
             $migration->up(new Schema());
             foreach ($migration->getSql() as $query) {
@@ -37,5 +39,7 @@ final class CouponMigrationTest extends TestCase
         );
         self::assertContains('uniq_coupon_redemption_coupon_order', $redemptionIndexes);
         self::assertContains('idx_coupon_redemption_order', $redemptionIndexes);
+        $claimColumns = array_map(static fn($column): string => (string) $column->getName(), $schema->listTableColumns('coupon_activity_claim'));
+        self::assertContains('source', $claimColumns);
     }
 }

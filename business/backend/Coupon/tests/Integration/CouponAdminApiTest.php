@@ -120,7 +120,7 @@ final class CouponAdminApiTest extends KernelTestCase
     public function testIssueVoidDeleteGuardAndIssuedSnapshot(): void
     {
         $coupon = $this->createDefinition('fixed_reduction', ['amount' => 500]);
-        $issued = $this->request('POST', '/api/v1/manage/coupons/'.$coupon['id'].'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken);
+        $issued = $this->issueViaActivity($coupon['id'], [$this->customer->getUuid()]);
         self::assertSame(201, $issued->getStatusCode(), $issued->getContent());
         $rows = $this->data($issued);
         self::assertCount(1, $rows);
@@ -167,13 +167,18 @@ final class CouponAdminApiTest extends KernelTestCase
         $voidAgain = $this->request('POST', '/api/v1/manage/user-coupons/'.$rows[0]['id'].'/void', ['reason' => 'Again'], $this->adminToken);
         self::assertSame(200, $voidAgain->getStatusCode(), $voidAgain->getContent());
 
-        // Issuing validation and disabled definition behavior.
-        $badBody = $this->request('POST', '/api/v1/manage/coupons/'.$coupon['id'].'/issue', ['userUuids' => ['not-a-uuid']], $this->adminToken);
+        // Direct definition issuance is retired; issuance must go through an activity.
+        $legacy = $this->request('POST', '/api/v1/manage/coupons/'.$coupon['id'].'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken);
+        self::assertSame(404, $legacy->getStatusCode(), $legacy->getContent());
+
+        // Issuing validation and disabled definition behavior through the activity endpoint.
+        $activity = $this->createActivity($coupon['id']);
+        $badBody = $this->request('POST', '/api/v1/manage/coupon-activities/'.$activity['id'].'/issue', ['userUuids' => ['not-a-uuid']], $this->adminToken);
         self::assertSame(400, $badBody->getStatusCode());
-        $missing = $this->request('POST', '/api/v1/manage/coupons/'.$coupon['id'].'/issue', ['userUuids' => ['99999999-9999-4999-8999-999999999999']], $this->adminToken);
+        $missing = $this->request('POST', '/api/v1/manage/coupon-activities/'.$activity['id'].'/issue', ['userUuids' => ['99999999-9999-4999-8999-999999999999']], $this->adminToken);
         self::assertSame(404, $missing->getStatusCode());
         $this->request('PUT', '/api/v1/manage/coupons/'.$coupon['id'], ['enabled' => false], $this->adminToken);
-        $disabled = $this->request('POST', '/api/v1/manage/coupons/'.$coupon['id'].'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken);
+        $disabled = $this->request('POST', '/api/v1/manage/coupon-activities/'.$activity['id'].'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken);
         self::assertSame(400, $disabled->getStatusCode(), $disabled->getContent());
         self::assertStringContainsString('coupon_definition_disabled', $disabled->getContent());
     }
@@ -181,7 +186,7 @@ final class CouponAdminApiTest extends KernelTestCase
     public function testRedemptionHistoryIsReadableAndVoidRejectsRedeemedCoupon(): void
     {
         $coupon = $this->createDefinition('fixed_reduction', ['amount' => 2000]);
-        $issued = $this->data($this->request('POST', '/api/v1/manage/coupons/'.$coupon['id'].'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken))[0];
+        $issued = $this->data($this->issueViaActivity($coupon['id'], [$this->customer->getUuid()]))[0];
         $order = $this->request('POST', '/api/v1/app/orders', [
             'items' => [['specificationId' => $this->spec->getId(), 'quantity' => 1]],
             'meta' => ['coupon' => ['userCouponUuid' => $issued['uuid']]],
@@ -227,6 +232,27 @@ final class CouponAdminApiTest extends KernelTestCase
         ], $this->adminToken);
         self::assertSame(201, $response->getStatusCode(), $response->getContent());
         return $this->data($response);
+    }
+
+    /** @param array<string, mixed> $extra
+     * @return array<string, mixed> */
+    private function createActivity(int $couponId, array $extra = []): array
+    {
+        $response = $this->request('POST', '/api/v1/manage/coupon-activities', [
+            'name' => 'API activity',
+            'couponId' => $couponId,
+            'enabled' => true,
+            ...$extra,
+        ], $this->adminToken);
+        self::assertSame(201, $response->getStatusCode(), $response->getContent());
+        return $this->data($response);
+    }
+
+    /** @param list<string> $userUuids */
+    private function issueViaActivity(int $couponId, array $userUuids): Response
+    {
+        $activity = $this->createActivity($couponId);
+        return $this->request('POST', '/api/v1/manage/coupon-activities/'.$activity['id'].'/issue', ['userUuids' => $userUuids], $this->adminToken);
     }
 
     /** @param array<mixed>|null $body */

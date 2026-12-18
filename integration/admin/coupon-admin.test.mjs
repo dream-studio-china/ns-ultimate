@@ -103,13 +103,12 @@ test('builds filterable coupon scope options from catalog records', () => {
 test('admin collections and routes expose definition, user coupon, and redemption management', () => {
   const coupon = readFileSync(new URL('../../business/admin/config/collections/coupon/Coupon.js', import.meta.url), 'utf8')
   assert.match(coupon, /CouponConfigField/)
-  assert.match(coupon, /CouponIssueAction/)
-  assert.match(coupon, /CouponBatchIssueAction/)
-  assert.match(coupon, /position: 'top'/)
   assert.match(coupon, /CouponStoreField/)
   assert.match(coupon, /plural: 'coupons'/)
+  assert.doesNotMatch(coupon, /CouponIssueAction|CouponBatchIssueAction/)
   const activity = readFileSync(new URL('../../business/admin/config/collections/coupon/CouponActivity.js', import.meta.url), 'utf8')
   assert.match(activity, /CouponSelectField/)
+  assert.match(activity, /CouponActivityIssueAction/)
   assert.match(activity, /plural: 'coupon-activities'/)
   const activityClaim = readFileSync(new URL('../../business/admin/config/collections/coupon/CouponActivityClaim.js', import.meta.url), 'utf8')
   assert.match(activityClaim, /plural: 'coupon-activity-claims'/)
@@ -167,6 +166,7 @@ test('all locales include the coupon administrator labels', () => {
     'coupon_activity_ip_limit_reached', 'coupon_activity_has_claims', 'coupon_has_activities',
     'user_coupon_not_deletable', 'coupon_transfer_same_user', 'coupon_transfer_unavailable',
     'coupon_activity_not_found', 'coupon_activity_coupon_missing',
+    'Source', 'Admin issue', 'Self claim', 'Activity issue help',
     ...collectionLabels
   ]
   for (const messages of [en, zh, zhHant, ja]) {

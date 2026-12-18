@@ -74,12 +74,30 @@ final class CouponSmokeTest extends KernelTestCase
         $otherCustomer = (new User())->setUsername('coupon-smoke-other')->setEmail('coupon-smoke-other@example.test');
         $this->em->persist($otherCustomer);
         $this->em->flush();
-        $issue = $this->request('POST', '/api/v1/manage/coupons/'.$coupon['id'].'/issue', [
+        $activity = $this->request('POST', '/api/v1/manage/coupon-activities', [
+            'name' => 'Smoke issue activity',
+            'couponId' => $coupon['id'],
+            'enabled' => true,
+            'totalLimit' => 2,
+            'perUserLimit' => 1,
+        ], $this->adminToken);
+        self::assertSame(201, $activity->getStatusCode(), $activity->getContent());
+        $activityId = $this->data($activity)['id'];
+        $legacyIssue = $this->request('POST', '/api/v1/manage/coupons/'.$coupon['id'].'/issue', [
+            'userUuids' => [$this->customer->getUuid()],
+        ], $this->adminToken);
+        self::assertSame(404, $legacyIssue->getStatusCode(), $legacyIssue->getContent());
+        $issue = $this->request('POST', '/api/v1/manage/coupon-activities/'.$activityId.'/issue', [
             'userUuids' => [$this->customer->getUuid(), $otherCustomer->getUuid()],
         ], $this->adminToken);
         self::assertSame(201, $issue->getStatusCode(), $issue->getContent());
         $issued = $this->data($issue);
         self::assertCount(2, $issued);
+        $overLimit = $this->request('POST', '/api/v1/manage/coupon-activities/'.$activityId.'/issue', [
+            'userUuids' => [$otherCustomer->getUuid()],
+        ], $this->adminToken);
+        self::assertSame(400, $overLimit->getStatusCode(), $overLimit->getContent());
+        self::assertStringContainsString('coupon_activity_total_limit_reached', $overLimit->getContent());
         $customerUuid = $this->customer->getUuid();
         $mine = array_values(array_filter($issued, static fn(array $row): bool => $row['userUuid'] === $customerUuid))[0];
         self::assertSame('available', $mine['status']);

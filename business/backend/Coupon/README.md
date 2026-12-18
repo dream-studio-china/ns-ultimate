@@ -26,15 +26,17 @@ Initial handlers:
 
 ## Coupon activities and user-coupon administration
 
-`CouponActivity` links one coupon definition to a claimable activity with enabled state, optional time window and optional total, per-user and per-IP limits. `CouponActivityClaim` stores durable claim records used for limit counts and history. `CouponActivityClaimer` performs transactional claims with a row lock where supported and issues the coupon through `CouponIssuer`.
+`CouponActivity` links one coupon definition to a claimable activity with enabled state, optional time window and optional total, per-user and per-IP limits. `CouponActivityClaim` stores durable claim records used for limit counts and history, including whether each row came from customer self-claim or administrator issuance. `CouponActivityClaimer` performs transactional claims and administrator batch issuance with a row lock where supported and issues coupons through `CouponIssuer`.
+
+Administrator issuance is available only through `/api/v1/manage/coupon-activities/{id}/issue`. It strictly enforces the activity enabled state, time window, coupon enabled state, total limit and per-user limit; batches are all-or-nothing and count toward the same activity totals as customer self-claim. Per-IP limits apply only to customer self-claim. Direct definition issuance is retired.
 
 `CouponLifecycleService` also owns administrator transfer and deletion of user coupons. Only unused coupons can be deleted (`available` or `void`, with no redemption history); unlocked, valid coupons can be transferred to another user with bounded metadata history.
 
 ## APIs and administration
 
-Administrator routes are under `/api/v1/manage/coupons` (definition CRUD, `GET /types`, `POST /{id}/issue`), `/api/v1/manage/coupon-activities` (activity CRUD), `/api/v1/manage/coupon-activity-claims` (read-only claims), `/api/v1/manage/user-coupons` (read-only list/detail, void, transfer and delete) and `/api/v1/manage/coupon-redemptions` (read-only list/detail). Authenticated customers use `GET /api/v1/app/coupons`, `GET /api/v1/app/coupon-activities` and `POST /api/v1/app/coupon-activities/{id}/claim`.
+Administrator routes are under `/api/v1/manage/coupons` (definition CRUD and `GET /types`), `/api/v1/manage/coupon-activities` (activity CRUD and `POST /{id}/issue`), `/api/v1/manage/coupon-activity-claims` (read-only claims), `/api/v1/manage/user-coupons` (read-only list/detail, void, transfer and delete) and `/api/v1/manage/coupon-redemptions` (read-only list/detail). Authenticated customers use `GET /api/v1/app/coupons`, `GET /api/v1/app/coupon-activities` and `POST /api/v1/app/coupon-activities/{id}/claim`.
 
-The administrator UI lives under `business/admin/config/collections/coupon/`, `business/admin/config/components/coupon/` and the `Coupon management` menu in `business/admin/router.js`. It includes coupon activities, claim history, a batch issue dialog, filterable user selection, user coupon void/transfer/delete actions and order list/detail coupon display.
+The administrator UI lives under `business/admin/config/collections/coupon/`, `business/admin/config/components/coupon/` and the `Coupon management` menu in `business/admin/router.js`. It includes coupon activities with activity-bound batch issuance and filterable user selection, claim history with source labels, user coupon void/transfer/delete actions and order list/detail coupon display.
 
 ## Verification
 

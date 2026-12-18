@@ -328,6 +328,92 @@ final class CouponActivityApiTest extends KernelTestCase
         self::assertStringContainsString('coupon_expired', $expiredTransfer->getContent());
     }
 
+    public function testAdminActivityIssueEnforcesStrictTotalAndPerUserLimitsAndSource(): void
+    {
+        $coupon = $this->createDefinition();
+        $other = $this->createUser('admin-issue-other');
+        $ipUser = $this->createUser('admin-issue-ip-user');
+        $ipOther = $this->createUser('admin-issue-ip-other');
+        $ipToken = self::getContainer()->get(TokenManager::class)->createAccessToken($ipUser);
+        $ipOtherToken = self::getContainer()->get(TokenManager::class)->createAccessToken($ipOther);
+
+        // Total and per-user limits apply to administrator issuance as strictly as self-claim.
+        $userActivity = $this->createActivity($coupon['id'], ['totalLimit' => 5, 'perUserLimit' => 1, 'perIpLimit' => 1]);
+        $first = $this->request('POST', '/api/v1/manage/coupon-activities/'.$userActivity['id'].'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken);
+        self::assertSame(201, $first->getStatusCode(), $first->getContent());
+        self::assertSame($this->customer->getUuid(), $this->data($first)[0]['userUuid']);
+        $second = $this->request('POST', '/api/v1/manage/coupon-activities/'.$userActivity['id'].'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken);
+        self::assertSame(400, $second->getStatusCode(), $second->getContent());
+        self::assertStringContainsString('coupon_activity_user_limit_reached', $second->getContent());
+        $selfAfterAdmin = $this->request('POST', '/api/v1/app/coupon-activities/'.$userActivity['id'].'/claim', [], $this->customerToken, '10.2.0.1');
+        self::assertSame(400, $selfAfterAdmin->getStatusCode(), $selfAfterAdmin->getContent());
+        self::assertStringContainsString('coupon_activity_user_limit_reached', $selfAfterAdmin->getContent());
+
+        // Administrator issuance does not consume a customer IP quota.
+        $selfIp = $this->request('POST', '/api/v1/app/coupon-activities/'.$userActivity['id'].'/claim', [], $ipToken, '10.2.0.2');
+        self::assertSame(201, $selfIp->getStatusCode(), $selfIp->getContent());
+        $selfSameIp = $this->request('POST', '/api/v1/app/coupon-activities/'.$userActivity['id'].'/claim', [], $ipOtherToken, '10.2.0.2');
+        self::assertSame(400, $selfSameIp->getStatusCode(), $selfSameIp->getContent());
+        self::assertStringContainsString('coupon_activity_ip_limit_reached', $selfSameIp->getContent());
+
+        $claimsRes = $this->request('GET', '/api/v1/manage/coupon-activity-claims?limit=2000&@order='.rawurlencode('entity.id|DESC'), null, $this->adminToken);
+        self::assertSame(200, $claimsRes->getStatusCode(), $claimsRes->getContent());
+        $claims = array_values(array_filter($this->data($claimsRes), static fn(array $row): bool => $row['activityUuid'] === $userActivity['uuid']));
+        self::assertCount(2, $claims);
+        $customerUuid = $this->customer->getUuid();
+        $adminClaim = array_values(array_filter($claims, static fn(array $row): bool => $row['userUuid'] === $customerUuid))[0];
+        self::assertSame('admin', $adminClaim['source']);
+        self::assertSame('', $adminClaim['ipAddress']);
+        $selfClaim = array_values(array_filter($claims, static fn(array $row): bool => $row['userUuid'] === $ipUser->getUuid()))[0];
+        self::assertSame('claim', $selfClaim['source']);
+        self::assertSame('10.2.0.2', $selfClaim['ipAddress']);
+
+        // A batch that would exceed a limit is rejected atomically; no partial coupons are issued.
+        $batchActivity = $this->createActivity($coupon['id'], ['totalLimit' => 2, 'perUserLimit' => 1, 'perIpLimit' => null]);
+        $batch = $this->request('POST', '/api/v1/manage/coupon-activities/'.$batchActivity['id'].'/issue', [
+            'userUuids' => [$this->customer->getUuid(), $other->getUuid()],
+        ], $this->adminToken);
+        self::assertSame(201, $batch->getStatusCode(), $batch->getContent());
+        self::assertCount(2, $this->data($batch));
+        $over = $this->request('POST', '/api/v1/manage/coupon-activities/'.$batchActivity['id'].'/issue', [
+            'userUuids' => [$this->createUser('admin-issue-over')->getUuid()],
+        ], $this->adminToken);
+        self::assertSame(400, $over->getStatusCode(), $over->getContent());
+        self::assertStringContainsString('coupon_activity_total_limit_reached', $over->getContent());
+        $detail = $this->data($this->request('GET', '/api/v1/manage/coupon-activities/'.$batchActivity['id'], null, $this->adminToken));
+        self::assertSame(2, $detail['claimedCount']);
+        self::assertSame(0, $detail['remaining']);
+
+        $partialActivity = $this->createActivity($coupon['id'], ['totalLimit' => 5, 'perUserLimit' => 1, 'perIpLimit' => null]);
+        self::assertSame(201, $this->request('POST', '/api/v1/manage/coupon-activities/'.$partialActivity['id'].'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken)->getStatusCode());
+        $partialNew = $this->createUser('admin-issue-partial-new');
+        $partialNewToken = self::getContainer()->get(TokenManager::class)->createAccessToken($partialNew);
+        $before = $this->em->getRepository(UserCoupon::class)->count([]);
+        $partial = $this->request('POST', '/api/v1/manage/coupon-activities/'.$partialActivity['id'].'/issue', [
+            'userUuids' => [$partialNew->getUuid(), $this->customer->getUuid()],
+        ], $this->adminToken);
+        self::assertSame(400, $partial->getStatusCode(), $partial->getContent());
+        self::assertStringContainsString('coupon_activity_user_limit_reached', $partial->getContent());
+        self::assertSame($before, $this->em->getRepository(UserCoupon::class)->count([]));
+        self::assertSame([], $this->data($this->request('GET', '/api/v1/app/coupons', null, $partialNewToken)));
+
+        // Disabled, out-of-window and disabled-coupon activities reject administrator issuance.
+        foreach ([
+            ['Smoke disabled admin issue', ['enabled' => false], 'coupon_activity_disabled'],
+            ['Smoke future admin issue', ['startTime' => (new \DateTimeImmutable('+1 hour'))->format('Y-m-d H:i:s')], 'coupon_activity_not_started'],
+        ] as [$name, $extra, $code]) {
+            $activity = $this->createActivity($coupon['id'], $extra);
+            $response = $this->request('POST', '/api/v1/manage/coupon-activities/'.$activity['id'].'/issue', ['userUuids' => [$other->getUuid()]], $this->adminToken);
+            self::assertSame(400, $response->getStatusCode(), $response->getContent());
+            self::assertStringContainsString($code, $response->getContent());
+        }
+        $this->request('PUT', '/api/v1/manage/coupons/'.$coupon['id'], ['enabled' => false], $this->adminToken);
+        $disabledCouponActivity = $this->createActivity($coupon['id']);
+        $disabledCoupon = $this->request('POST', '/api/v1/manage/coupon-activities/'.$disabledCouponActivity['id'].'/issue', ['userUuids' => [$other->getUuid()]], $this->adminToken);
+        self::assertSame(400, $disabledCoupon->getStatusCode(), $disabledCoupon->getContent());
+        self::assertStringContainsString('coupon_definition_disabled', $disabledCoupon->getContent());
+    }
+
     /** @return array<string, mixed> */
     private function createDefinition(): array
     {
@@ -361,7 +447,8 @@ final class CouponActivityApiTest extends KernelTestCase
     /** @return array<string, mixed> */
     private function issueTo(int $couponId, string $userUuid): array
     {
-        $response = $this->request('POST', '/api/v1/manage/coupons/'.$couponId.'/issue', ['userUuids' => [$userUuid]], $this->adminToken);
+        $activity = $this->createActivity($couponId, ['totalLimit' => null, 'perUserLimit' => null, 'perIpLimit' => null]);
+        $response = $this->request('POST', '/api/v1/manage/coupon-activities/'.$activity['id'].'/issue', ['userUuids' => [$userUuid]], $this->adminToken);
         self::assertSame(201, $response->getStatusCode(), $response->getContent());
         return $this->data($response)[0];
     }

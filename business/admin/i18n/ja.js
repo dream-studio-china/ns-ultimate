@@ -955,5 +955,9 @@ export default {
   coupon_transfer_same_user: '現在の保有者には譲渡できません。',
   coupon_transfer_unavailable: '未使用のユーザークーポンのみ譲渡できます。',
   coupon_activity_not_found: 'クーポンアクティビティが見つかりません。',
-  coupon_activity_coupon_missing: 'クーポンアクティビティに関連クーポンがありません。'
+  coupon_activity_coupon_missing: 'クーポンアクティビティに関連クーポンがありません。',
+  Source: '発行元',
+  'Admin issue': '管理者発行',
+  'Self claim': 'ユーザー受取',
+  'Activity issue help': '発行はこのアクティビティの総数上限とユーザーあたり上限に厳密に従います。'
 }

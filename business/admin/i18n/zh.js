@@ -1147,5 +1147,9 @@ export default {
   coupon_transfer_same_user: '不能转移给当前持有人。',
   coupon_transfer_unavailable: '仅未使用的用户券可以转移。',
   coupon_activity_not_found: '未找到优惠券活动。',
-  coupon_activity_coupon_missing: '优惠券活动未关联优惠券。'
+  coupon_activity_coupon_missing: '优惠券活动未关联优惠券。',
+  Source: '来源',
+  'Admin issue': '管理员发放',
+  'Self claim': '用户领取',
+  'Activity issue help': '发放严格受该活动限制：必须满足总量上限和每人上限。'
 }

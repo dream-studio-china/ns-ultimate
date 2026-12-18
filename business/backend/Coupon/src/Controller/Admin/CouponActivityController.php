@@ -12,13 +12,19 @@ use App\Core\View\DeleteApiViewMixin;
 use App\Core\View\DetailApiViewMixin;
 use App\Core\View\ListApiViewMixin;
 use App\Core\View\UpdateApiViewMixin;
+use App\Identity\Entity\User;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
 use NsUltimate\Business\Coupon\Entity\Coupon;
 use NsUltimate\Business\Coupon\Entity\CouponActivity;
 use NsUltimate\Business\Coupon\Entity\CouponActivityClaim;
+use NsUltimate\Business\Coupon\Entity\UserCoupon;
+use NsUltimate\Business\Coupon\Exception\CouponException;
+use NsUltimate\Business\Coupon\Service\CouponActivityClaimer;
 use NsUltimate\Business\Coupon\Service\CouponActivityService;
 use NsUltimate\Business\Coupon\Service\CouponPresenter;
+use NsUltimate\Business\Coupon\Service\UserCouponService;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
@@ -42,6 +48,8 @@ final class CouponActivityController extends RestController
     public function __construct(
         protected readonly CouponActivityService $service,
         private readonly CouponPresenter $presenter,
+        private readonly CouponActivityClaimer $claimer,
+        private readonly UserCouponService $userCoupons,
         private readonly EntityManagerInterface $em,
     ) {
     }
@@ -122,5 +130,61 @@ final class CouponActivityController extends RestController
             return $this->warning('coupon_activity_has_claims', 409, '', 409);
         }
         return null;
+    }
+
+    #[Route('/{id}/issue', name: 'issue', requirements: ['id' => '\\d+|[0-9a-fA-F-]{36}'], methods: ['POST'])]
+    public function issueAction(int|string $id, Request $request): Response
+    {
+        $activity = $this->service->get($this->mixIdToCommonFilter($id), false);
+        if (!$activity instanceof CouponActivity) {
+            return $this->warning('coupon_activity_not_found', 404, '', 404);
+        }
+        try {
+            $content = json_decode($request->getContent(), true, 32, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return $this->warning('Invalid JSON request.', 400, '', 400);
+        }
+        if (!is_array($content) || $content === [] || array_is_list($content) || array_diff(array_keys($content), ['userUuids', 'userUuid']) !== []) {
+            return $this->warning('userUuids is required.', 400, '', 400);
+        }
+        $raw = $content['userUuids'] ?? (array_key_exists('userUuid', $content) ? [$content['userUuid']] : null);
+        if (!is_array($raw) || !array_is_list($raw) || $raw === [] || count($raw) > 100) {
+            return $this->warning('userUuids must contain 1-100 user UUIDs.', 400, '', 400);
+        }
+        $uuids = [];
+        foreach ($raw as $value) {
+            if (!is_string($value) || !UUID::is_valid(strtolower($value))) {
+                return $this->warning('userUuids must contain valid UUIDs.', 400, '', 400);
+            }
+            $uuids[strtolower($value)] = true;
+        }
+        $users = $this->em->getRepository(User::class)->findBy(['uuid' => array_keys($uuids)]);
+        $byUuid = [];
+        foreach ($users as $user) {
+            $byUuid[$user->getUuid()] = $user;
+        }
+        foreach (array_keys($uuids) as $uuid) {
+            if (!isset($byUuid[$uuid])) {
+                return $this->warning('User not found: '.$uuid, 404, '', 404);
+            }
+        }
+        $actor = $this->getUser();
+        try {
+            $issued = $this->claimer->issueToUsers(
+                $activity,
+                array_values($byUuid),
+                $actor instanceof User ? $actor : null,
+            );
+        } catch (CouponException|\InvalidArgumentException $error) {
+            return $this->warning($error->getMessage(), 400, '', 400);
+        }
+        return $this->success(
+            array_map(
+                fn(UserCoupon $userCoupon): array => $this->presenter->userCoupon($userCoupon, null, $this->userCoupons->canDelete($userCoupon)),
+                $issued,
+            ),
+            'Coupons issued',
+            201,
+        );
     }
 }

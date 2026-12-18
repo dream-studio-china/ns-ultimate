@@ -192,7 +192,8 @@ final class CouponPricingTypesTest extends KernelTestCase
         ], $this->adminToken);
         self::assertSame(201, $pastDefinition->getStatusCode(), $pastDefinition->getContent());
         $definitionId = $this->data($pastDefinition)['id'];
-        $issueExpired = $this->request('POST', '/api/v1/manage/coupons/'.$definitionId.'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken);
+        $activity = $this->createActivity($definitionId);
+        $issueExpired = $this->request('POST', '/api/v1/manage/coupon-activities/'.$activity['id'].'/issue', ['userUuids' => [$this->customer->getUuid()]], $this->adminToken);
         self::assertSame(400, $issueExpired->getStatusCode(), $issueExpired->getContent());
         self::assertStringContainsString('coupon_definition_expired', $issueExpired->getContent());
     }
@@ -238,11 +239,24 @@ final class CouponPricingTypesTest extends KernelTestCase
         ], $this->adminToken);
         self::assertSame(201, $created->getStatusCode(), $created->getContent());
         $definition = $this->data($created);
-        $issued = $this->request('POST', '/api/v1/manage/coupons/'.$definition['id'].'/issue', [
+        $activity = $this->createActivity($definition['id']);
+        $issued = $this->request('POST', '/api/v1/manage/coupon-activities/'.$activity['id'].'/issue', [
             'userUuids' => [$this->customer->getUuid()],
         ], $this->adminToken);
         self::assertSame(201, $issued->getStatusCode(), $issued->getContent());
         return $this->data($issued)[0]['uuid'];
+    }
+
+    /** @return array<string, mixed> */
+    private function createActivity(int $couponId): array
+    {
+        $response = $this->request('POST', '/api/v1/manage/coupon-activities', [
+            'name' => 'Pricing activity',
+            'couponId' => $couponId,
+            'enabled' => true,
+        ], $this->adminToken);
+        self::assertSame(201, $response->getStatusCode(), $response->getContent());
+        return $this->data($response);
     }
 
     /**

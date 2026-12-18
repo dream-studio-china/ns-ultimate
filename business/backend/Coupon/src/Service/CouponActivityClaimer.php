@@ -13,7 +13,7 @@ use NsUltimate\Business\Coupon\Entity\CouponActivityClaim;
 use NsUltimate\Business\Coupon\Entity\UserCoupon;
 use NsUltimate\Business\Coupon\Exception\CouponException;
 
-/** Claim eligibility, limits and transactional self-claim issuance. */
+/** Claim eligibility, limits and transactional self-claim or administrator issuance. */
 final class CouponActivityClaimer
 {
     public function __construct(
@@ -45,7 +45,7 @@ final class CouponActivityClaimer
             $userClaimed = (int) $repository->count(['activity' => $activity, 'user' => $user]);
         }
         if ($ip !== null) {
-            $ipClaimed = (int) $repository->count(['activity' => $activity, 'ipAddress' => $ip]);
+            $ipClaimed = (int) $repository->count(['activity' => $activity, 'ipAddress' => $ip, 'source' => 'claim']);
         }
         $remaining = $activity->getTotalLimit() === null ? null : max(0, $activity->getTotalLimit() - $claimed);
 
@@ -80,19 +80,8 @@ final class CouponActivityClaimer
     {
         $now ??= new \DateTimeImmutable();
         $ip = $this->normalizeIp($ip);
-        $connection = $this->em->getConnection();
-        $ownsTransaction = !$connection->isTransactionActive();
-        if ($ownsTransaction) {
-            $connection->beginTransaction();
-        }
-        try {
-            $locked = $this->em->getRepository(CouponActivity::class)->findOneBy(['uuid' => $activity->getUuid()]);
-            if (!$locked instanceof CouponActivity) {
-                throw new CouponException('coupon_activity_not_found');
-            }
-            if (!$connection->getDatabasePlatform() instanceof SQLitePlatform) {
-                $this->em->refresh($locked, LockMode::PESSIMISTIC_WRITE);
-            }
+        return $this->inTransaction(function () use ($activity, $user, $ip, $now): UserCoupon {
+            $locked = $this->lockedActivity($activity->getUuid());
             $eligibility = $this->eligibility($locked, $user, $ip, $now);
             if (!$eligibility['canClaim']) {
                 throw new CouponException($eligibility['reason'] ?? 'coupon_activity_not_claimable');
@@ -108,17 +97,119 @@ final class CouponActivityClaimer
                 $now,
                 true,
             );
-            $this->em->persist(new CouponActivityClaim($locked, $user, $ip, $userCoupon->getUuid(), $now));
+            $this->em->persist(new CouponActivityClaim($locked, $user, $ip, $userCoupon->getUuid(), $now, 'claim'));
             $this->em->flush();
+            return $userCoupon;
+        });
+    }
+
+    /**
+     * Administrator batch issuance is governed by the same activity total and per-user limits.
+     * Per-IP limits only govern customer self-claim from a client IP.
+     *
+     * @param list<User> $users
+     * @return list<UserCoupon>
+     */
+    public function issueToUsers(CouponActivity $activity, array $users, ?User $actor = null, ?\DateTimeImmutable $now = null): array
+    {
+        $now ??= new \DateTimeImmutable();
+        $unique = [];
+        foreach ($users as $user) {
+            if ($user instanceof User && $user->getId() !== null) {
+                $unique[$user->getId()] = $user;
+            }
+        }
+        if ($unique === []) {
+            throw new \InvalidArgumentException('userUuids must contain valid users.');
+        }
+        return $this->inTransaction(function () use ($activity, $unique, $actor, $now): array {
+            $locked = $this->lockedActivity($activity->getUuid());
+            if (!$locked->isEnabled()) {
+                throw new CouponException('coupon_activity_disabled');
+            }
+            $coupon = $locked->getCoupon();
+            if ($coupon === null) {
+                throw new CouponException('coupon_activity_coupon_missing');
+            }
+            if (!$coupon->isEnabled()) {
+                throw new CouponException('coupon_definition_disabled');
+            }
+            if ($locked->getStartTime() !== null && $now < $locked->getStartTime()) {
+                throw new CouponException('coupon_activity_not_started');
+            }
+            if ($locked->getEndTime() !== null && $now > $locked->getEndTime()) {
+                throw new CouponException('coupon_activity_ended');
+            }
+            $repository = $this->em->getRepository(CouponActivityClaim::class);
+            $claimed = (int) $repository->count(['activity' => $locked]);
+            if ($locked->getTotalLimit() !== null && $claimed + count($unique) > $locked->getTotalLimit()) {
+                throw new CouponException('coupon_activity_total_limit_reached');
+            }
+            if ($locked->getPerUserLimit() !== null) {
+                foreach ($unique as $user) {
+                    $existing = (int) $repository->count(['activity' => $locked, 'user' => $user]);
+                    if ($existing + 1 > $locked->getPerUserLimit()) {
+                        throw new CouponException('coupon_activity_user_limit_reached');
+                    }
+                }
+            }
+            $issued = [];
+            foreach ($unique as $user) {
+                $userCoupon = $this->issuer->issue(
+                    $coupon,
+                    $user,
+                    [
+                        'source' => 'coupon_activity_admin',
+                        'couponActivityUuid' => $locked->getUuid(),
+                        'issuedByUuid' => $actor?->getUuid(),
+                    ],
+                    $now,
+                    true,
+                );
+                $this->em->persist(new CouponActivityClaim($locked, $user, '', $userCoupon->getUuid(), $now, 'admin'));
+                $issued[] = $userCoupon;
+            }
+            $this->em->flush();
+            return $issued;
+        });
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $callback
+     * @return T
+     */
+    private function inTransaction(callable $callback): mixed
+    {
+        $connection = $this->em->getConnection();
+        $ownsTransaction = !$connection->isTransactionActive();
+        if ($ownsTransaction) {
+            $connection->beginTransaction();
+        }
+        try {
+            $result = $callback();
             if ($ownsTransaction) {
                 $connection->commit();
             }
-            return $userCoupon;
+            return $result;
         } catch (\Throwable $error) {
             if ($ownsTransaction && $connection->isTransactionActive()) {
                 $connection->rollBack();
             }
             throw $error;
         }
+    }
+
+    private function lockedActivity(string $uuid): CouponActivity
+    {
+        $locked = $this->em->getRepository(CouponActivity::class)->findOneBy(['uuid' => $uuid]);
+        if (!$locked instanceof CouponActivity) {
+            throw new CouponException('coupon_activity_not_found');
+        }
+        if (!$this->em->getConnection()->getDatabasePlatform() instanceof SQLitePlatform
+            && $this->em->getConnection()->isTransactionActive()) {
+            $this->em->refresh($locked, LockMode::PESSIMISTIC_WRITE);
+        }
+        return $locked;
     }
 }

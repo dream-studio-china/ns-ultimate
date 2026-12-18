@@ -37,16 +37,20 @@ class CouponActivityClaim
     #[ORM\Column(name: 'user_coupon_uuid', type: 'string', length: 36)]
     private string $userCouponUuid = '';
 
+    #[ORM\Column(name: 'source', type: 'string', length: 20, options: ['default' => 'claim'])]
+    private string $source = 'claim';
+
     #[ORM\Column(name: 'claimed_at', type: 'datetime_immutable')]
     private \DateTimeImmutable $claimedAt;
 
-    public function __construct(CouponActivity $activity, User $user, string $ipAddress, string $userCouponUuid, \DateTimeImmutable $claimedAt)
+    public function __construct(CouponActivity $activity, User $user, string $ipAddress, string $userCouponUuid, \DateTimeImmutable $claimedAt, string $source = 'claim')
     {
         $this->uuid = UUID::v4();
         $this->activity = $activity;
         $this->user = $user;
         $this->ipAddress = $ipAddress;
         $this->userCouponUuid = $userCouponUuid;
+        $this->source = $source;
         $this->claimedAt = $claimedAt;
     }
 
@@ -56,5 +60,6 @@ class CouponActivityClaim
     public function getUser(): User { return $this->user; }
     public function getIpAddress(): string { return $this->ipAddress; }
     public function getUserCouponUuid(): string { return $this->userCouponUuid; }
+    public function getSource(): string { return $this->source; }
     public function getClaimedAt(): \DateTimeImmutable { return $this->claimedAt; }
 }

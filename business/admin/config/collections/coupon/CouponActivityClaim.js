@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import CouponClaimSource from '../../components/coupon/CouponClaimSource.js'
 
 const field = (property, label, extra = {}) => ({ property, label: t(label), ...extra })
 
@@ -15,6 +16,7 @@ export default {
         field('username', 'Username'),
         field('ipAddress', 'IP address'),
         field('userCouponUuid', 'User coupon UUID'),
+        field('source', 'Source'),
         field('claimedAt', 'Claimed at')
       ]
     },
@@ -25,6 +27,7 @@ export default {
         field('id', 'ID'),
         field('activityName', 'Activity'),
         field('username', 'Username'),
+        field('source', 'Source', { component: CouponClaimSource }),
         field('ipAddress', 'IP address'),
         field('userCouponUuid', 'User coupon UUID'),
         field('claimedAt', 'Claimed at')
@@ -40,6 +43,7 @@ export default {
         field('username', 'Username'),
         field('ipAddress', 'IP address'),
         field('userCouponUuid', 'User coupon UUID'),
+        field('source', 'Source', { component: CouponClaimSource }),
         field('claimedAt', 'Claimed at')
       ]
     }

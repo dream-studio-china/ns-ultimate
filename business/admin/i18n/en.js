@@ -957,5 +957,9 @@ export default {
   coupon_transfer_same_user: 'A coupon cannot be transferred to its current owner.',
   coupon_transfer_unavailable: 'Only unused user coupons can be transferred.',
   coupon_activity_not_found: 'Coupon activity not found.',
-  coupon_activity_coupon_missing: 'The coupon activity has no coupon configured.'
+  coupon_activity_coupon_missing: 'The coupon activity has no coupon configured.',
+  Source: 'Source',
+  'Admin issue': 'Admin issue',
+  'Self claim': 'Self claim',
+  'Activity issue help': 'Issuance is strictly limited by this activity: total limit and per-user limit are enforced.'
 }

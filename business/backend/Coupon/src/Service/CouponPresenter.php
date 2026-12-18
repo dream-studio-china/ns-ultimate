@@ -165,6 +165,7 @@ final class CouponPresenter
             'username' => $user->getUsername(),
             'ipAddress' => $claim->getIpAddress(),
             'userCouponUuid' => $claim->getUserCouponUuid(),
+            'source' => $claim->getSource(),
             'claimedAt' => $this->date($claim->getClaimedAt()),
         ];
     }
