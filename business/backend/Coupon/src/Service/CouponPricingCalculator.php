@@ -33,6 +33,12 @@ final class CouponPricingCalculator implements PriceCalculatorInterface
 
     public function calculate(PriceCalculationContext $context): void
     {
+        $explicitUser = null;
+        $hasExplicitUser = array_key_exists('__couponUser', $context->meta);
+        if ($hasExplicitUser) {
+            $explicitUser = $context->meta['__couponUser'];
+            unset($context->meta['__couponUser']);
+        }
         if (!array_key_exists('coupon', $context->meta)) {
             return;
         }
@@ -44,10 +50,11 @@ final class CouponPricingCalculator implements PriceCalculatorInterface
         if (!is_string($uuid) || !UUID::is_valid($uuid)) {
             throw new CouponException('coupon_invalid_selection');
         }
-        $user = $context->user;
-        if (!$user instanceof User) {
+        if ($hasExplicitUser) {
+            $user = $explicitUser instanceof User ? $explicitUser : null;
+        } else {
             $tokenUser = $this->tokenStorage->getToken()?->getUser();
-            $user = $tokenUser instanceof User ? $tokenUser : null;
+            $user = $tokenUser instanceof User ? $tokenUser : ($context->user instanceof User ? $context->user : null);
         }
         if (!$user instanceof User || $user->getId() === null) {
             throw new CouponException('coupon_user_required');

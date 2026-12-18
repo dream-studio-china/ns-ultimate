@@ -25,7 +25,7 @@ final class CouponScope
 
     /**
      * @param list<string> $allowedKeys
-     * @return array{product_uuids: list<string>, specification_uuids: list<string>, category_uuids: list<string>}
+     * @return array<string, list<string>>
      */
     public static function normalize(mixed $input, array $allowedKeys): array
     {
@@ -39,11 +39,10 @@ final class CouponScope
         if ($unknown !== []) {
             throw new \InvalidArgumentException('scope contains unsupported fields: '.implode(', ', $unknown));
         }
-        $result = [
-            self::PRODUCTS => [],
-            self::SPECIFICATIONS => [],
-            self::CATEGORIES => [],
-        ];
+        $result = [];
+        foreach ($allowedKeys as $key) {
+            $result[$key] = [];
+        }
         foreach ($allowedKeys as $key) {
             if (!array_key_exists($key, $input)) {
                 continue;

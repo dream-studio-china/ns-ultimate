@@ -62,6 +62,9 @@ final class StaffOrderPricing
         $context->storeCode = $store->getCode();
         $context->user = $customer;
         $context->meta = $meta;
+        // Staff pricing is explicitly for the supplied customer (or anonymous), not the
+        // authenticated employee who invoked the endpoint.
+        $context->meta['__couponUser'] = $customer;
         $calculators = [...$this->calculators];
         usort($calculators, static fn(PriceCalculatorInterface $a, PriceCalculatorInterface $b): int => $a::getPriority() <=> $b::getPriority());
         try {

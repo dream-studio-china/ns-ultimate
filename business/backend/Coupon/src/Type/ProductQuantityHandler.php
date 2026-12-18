@@ -21,7 +21,7 @@ final class ProductQuantityHandler implements CouponTypeHandlerInterface
             $input['scope'] ?? [],
             [CouponScope::PRODUCTS, CouponScope::SPECIFICATIONS],
         );
-        if ($scope[CouponScope::PRODUCTS] === [] && $scope[CouponScope::SPECIFICATIONS] === []) {
+        if (($scope[CouponScope::PRODUCTS] ?? []) === [] && ($scope[CouponScope::SPECIFICATIONS] ?? []) === []) {
             throw new \InvalidArgumentException('scope must select at least one product or specification.');
         }
         return [

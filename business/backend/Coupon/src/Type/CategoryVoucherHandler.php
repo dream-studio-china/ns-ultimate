@@ -18,7 +18,7 @@ final class CategoryVoucherHandler implements CouponTypeHandlerInterface
     {
         CouponConfig::assertKeys($input, ['scope', 'amount', 'min_spend']);
         $scope = CouponScope::normalize($input['scope'] ?? [], [CouponScope::CATEGORIES]);
-        if ($scope[CouponScope::CATEGORIES] === []) {
+        if (($scope[CouponScope::CATEGORIES] ?? []) === []) {
             throw new \InvalidArgumentException('scope must select at least one category.');
         }
         return [
