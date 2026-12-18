@@ -150,84 +150,103 @@ final class CouponLifecycleService
 
     public function voidCoupon(UserCoupon $userCoupon, ?string $reason = null, ?\DateTimeImmutable $now = null, bool $flush = true): UserCoupon
     {
-        $now ??= new \DateTimeImmutable();
-        $managed = $this->lockedCoupon($userCoupon->getUuid());
-        if (!$managed instanceof UserCoupon) {
-            throw new CouponException('coupon_not_found');
-        }
-        try {
-            $managed->void($now);
-        } catch (\LogicException $error) {
-            throw new CouponException($error->getMessage());
-        }
-        $redemptions = $this->em->getRepository(CouponRedemption::class)->findBy([
-            'userCoupon' => $managed,
-            'status' => CouponRedemption::STATUS_LOCKED,
-        ]);
-        foreach ($redemptions as $redemption) {
-            $redemption->release($now);
-        }
-        if ($reason !== null) {
-            $metadata = $managed->getMetadata() ?? [];
-            $metadata['void_reason'] = $reason;
-            $managed->setMetadata($metadata);
-        }
-        if ($flush) {
-            $this->em->flush();
-        }
-        return $managed;
+        return $this->withLockedCoupon($userCoupon->getUuid(), $flush, function (UserCoupon $managed) use ($reason, $now): UserCoupon {
+            $now ??= new \DateTimeImmutable();
+            try {
+                $managed->void($now);
+            } catch (\LogicException $error) {
+                throw new CouponException($error->getMessage());
+            }
+            $redemptions = $this->em->getRepository(CouponRedemption::class)->findBy([
+                'userCoupon' => $managed,
+                'status' => CouponRedemption::STATUS_LOCKED,
+            ]);
+            foreach ($redemptions as $redemption) {
+                $redemption->release($now);
+            }
+            if ($reason !== null) {
+                $metadata = $managed->getMetadata() ?? [];
+                $metadata['void_reason'] = $reason;
+                $managed->setMetadata($metadata);
+            }
+            return $managed;
+        });
     }
 
     public function transferCoupon(UserCoupon $userCoupon, User $target, ?string $reason = null, ?\DateTimeImmutable $now = null, bool $flush = true): UserCoupon
     {
-        $now ??= new \DateTimeImmutable();
-        $managed = $this->lockedCoupon($userCoupon->getUuid());
-        if (!$managed instanceof UserCoupon) {
-            throw new CouponException('coupon_not_found');
-        }
-        $from = $managed->getUser();
-        if ($from->getId() !== null && $from->getId() === $target->getId()) {
-            throw new CouponException('coupon_transfer_same_user');
-        }
-        try {
-            $managed->transferTo($target, $now);
-        } catch (\LogicException $error) {
-            throw new CouponException($error->getMessage());
-        }
-        $metadata = $managed->getMetadata() ?? [];
-        $transfers = is_array($metadata['transfers'] ?? null) ? array_values($metadata['transfers']) : [];
-        $transfers[] = [
-            'fromUserUuid' => $from->getUuid(),
-            'toUserUuid' => $target->getUuid(),
-            'reason' => $reason,
-            'at' => $now->format(\DATE_ATOM),
-        ];
-        if (count($transfers) > 20) {
-            $transfers = array_slice($transfers, -20);
-        }
-        $metadata['transfers'] = $transfers;
-        $managed->setMetadata($metadata);
-        if ($flush) {
-            $this->em->flush();
-        }
-        return $managed;
+        return $this->withLockedCoupon($userCoupon->getUuid(), $flush, function (UserCoupon $managed) use ($target, $reason, $now): UserCoupon {
+            $now ??= new \DateTimeImmutable();
+            $from = $managed->getUser();
+            if ($from->getId() !== null && $from->getId() === $target->getId()) {
+                throw new CouponException('coupon_transfer_same_user');
+            }
+            try {
+                $managed->transferTo($target, $now);
+            } catch (\LogicException $error) {
+                throw new CouponException($error->getMessage());
+            }
+            $metadata = $managed->getMetadata() ?? [];
+            $transfers = is_array($metadata['transfers'] ?? null) ? array_values($metadata['transfers']) : [];
+            $transfers[] = [
+                'fromUserUuid' => $from->getUuid(),
+                'toUserUuid' => $target->getUuid(),
+                'reason' => $reason,
+                'at' => $now->format(\DATE_ATOM),
+            ];
+            if (count($transfers) > 20) {
+                $transfers = array_slice($transfers, -20);
+            }
+            $metadata['transfers'] = $transfers;
+            $managed->setMetadata($metadata);
+            return $managed;
+        });
     }
 
     public function deleteUnusedCoupon(UserCoupon $userCoupon, bool $flush = true): void
     {
-        $managed = $this->lockedCoupon($userCoupon->getUuid());
-        if (!$managed instanceof UserCoupon) {
-            throw new CouponException('coupon_not_found');
+        $this->withLockedCoupon($userCoupon->getUuid(), $flush, function (UserCoupon $managed): null {
+            if (!in_array($managed->getStatus(), [UserCoupon::STATUS_AVAILABLE, UserCoupon::STATUS_VOID], true)) {
+                throw new CouponException('user_coupon_not_deletable');
+            }
+            if ($this->em->getRepository(CouponRedemption::class)->count(['userCoupon' => $managed]) > 0) {
+                throw new CouponException('user_coupon_not_deletable');
+            }
+            $this->em->remove($managed);
+            return null;
+        });
+    }
+
+    /**
+     * @template T
+     * @param callable(UserCoupon): T $callback
+     * @return T
+     */
+    private function withLockedCoupon(string $uuid, bool $flush, callable $callback): mixed
+    {
+        $connection = $this->em->getConnection();
+        $ownsTransaction = !$connection->isTransactionActive();
+        if ($ownsTransaction) {
+            $connection->beginTransaction();
         }
-        if (!in_array($managed->getStatus(), [UserCoupon::STATUS_AVAILABLE, UserCoupon::STATUS_VOID], true)) {
-            throw new CouponException('user_coupon_not_deletable');
-        }
-        if ($this->em->getRepository(CouponRedemption::class)->count(['userCoupon' => $managed]) > 0) {
-            throw new CouponException('user_coupon_not_deletable');
-        }
-        $this->em->remove($managed);
-        if ($flush) {
-            $this->em->flush();
+        try {
+            $managed = $this->lockedCoupon($uuid);
+            if (!$managed instanceof UserCoupon) {
+                throw new CouponException('coupon_not_found');
+            }
+            $result = $callback($managed);
+            if ($flush) {
+                $this->em->flush();
+            }
+            if ($ownsTransaction) {
+                $connection->commit();
+            }
+            return $result;
+        } catch (\Throwable $error) {
+            if ($ownsTransaction && $connection->isTransactionActive()) {
+                $connection->rollBack();
+            }
+            throw $error;
         }
     }
 
@@ -243,7 +262,8 @@ final class CouponLifecycleService
         if (!$userCoupon instanceof UserCoupon) {
             return null;
         }
-        if (!$this->em->getConnection()->getDatabasePlatform() instanceof SQLitePlatform) {
+        if (!$this->em->getConnection()->getDatabasePlatform() instanceof SQLitePlatform
+            && $this->em->getConnection()->isTransactionActive()) {
             $this->em->refresh($userCoupon, LockMode::PESSIMISTIC_WRITE);
         }
         return $userCoupon;
