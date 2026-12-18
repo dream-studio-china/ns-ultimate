@@ -198,6 +198,36 @@ final class CouponPricingTypesTest extends KernelTestCase
         self::assertStringContainsString('coupon_definition_expired', $issueExpired->getContent());
     }
 
+    public function testZeroDiscountSelectionIsRejectedWithoutConsumingCoupon(): void
+    {
+        $secondHalf = $this->issue('second_half_price', []);
+        $single = $this->request('POST', '/api/v1/app/orders/quote', [
+            'items' => [['specificationId' => $this->coffee->getId(), 'quantity' => 1]],
+            'meta' => ['coupon' => ['userCouponUuid' => $secondHalf]],
+        ], $this->customerToken);
+        self::assertSame(400, $single->getStatusCode(), $single->getContent());
+        self::assertStringContainsString('coupon_not_applicable', $single->getContent());
+        $rows = $this->data($this->request('GET', '/api/v1/app/coupons', null, $this->customerToken));
+        $row = array_values(array_filter($rows, static fn(array $item): bool => $item['uuid'] === $secondHalf))[0];
+        self::assertSame('available', $row['status']);
+
+        $coffee = $this->em->getRepository(Specification::class)->find($this->coffee->getId());
+        self::assertInstanceOf(Specification::class, $coffee);
+        $coffee->setPrice(0);
+        $this->em->flush();
+        $this->em->clear();
+        $productQuantity = $this->issue('product_quantity', [
+            'scope' => ['specification_uuids' => [$this->coffee->getUuid()]],
+            'quantity' => 1,
+        ]);
+        $freeLine = $this->request('POST', '/api/v1/app/orders/quote', [
+            'items' => [['specificationId' => $this->coffee->getId(), 'quantity' => 1]],
+            'meta' => ['coupon' => ['userCouponUuid' => $productQuantity]],
+        ], $this->customerToken);
+        self::assertSame(400, $freeLine->getStatusCode(), $freeLine->getContent());
+        self::assertStringContainsString('coupon_not_applicable', $freeLine->getContent());
+    }
+
     public function testVoidAndRedeemedStatesAreNotQuotable(): void
     {
         $coupon = $this->issue('fixed_reduction', ['amount' => 1000, 'min_spend' => 0]);

@@ -18,7 +18,7 @@ Coupons are not represented as active `Promotion` rows and do not use the Promot
 
 - One coupon per order. Persistence supports multiple redemption records per order in the future, but the first version validates at most one selected user coupon per quote/order.
 - The customer explicitly selects a user coupon for a quote or order creation. Automatic best-coupon selection is out of scope.
-- Coupons are calculated after normal promotions on the post-promotion payable goods amount. The final order total is never negative.
+- Coupons are calculated after normal promotions on the post-promotion payable goods amount. The final order total is never negative. A coupon selection that produces zero actual discount is rejected as not applicable instead of locking a coupon without benefit.
 - Quoting is read-only and does not reserve or consume a coupon.
 - Creating an order locks the coupon in the same database transaction as the order write. Payment success redeems it. Cancellation before payment releases it when it is still valid. A refund after payment does not return the coupon by default.
 - Coupon definition edits do not change already issued coupons. Issuance snapshots the type, validated configuration, store scope and validity onto the user coupon.
@@ -76,7 +76,7 @@ Adding a coupon type requires a new handler class and its type-specific administ
 
 A business `PriceCalculatorInterface` implementation tagged `trade.price_calculator` runs at priority 70, after Core `PromotionCalculator` at priority 60. It receives the selected `userCouponUuid` through quote/order pricing metadata, resolves the coupon for the authenticated customer, checks ownership, state, store, validity and scope, computes the discount and writes the pricing result to `meta.coupon`.
 
-Pricing context items do not include category data. The Coupon module enriches them from catalog/product data during calculation and caps every discount by the current payable total. Category scope matching includes the configured category hierarchy.
+Pricing context items do not include category data. The Coupon module enriches them from catalog/product data during calculation and caps every discount by the current payable total. Category scope matching includes the configured category hierarchy. Zero-payable orders use the existing Core zero-amount Invoice settlement path so order payment events, redemption and fulfillment continue normally without starting an external gateway payment.
 
 State transitions are:
 
@@ -85,10 +85,12 @@ issued -> available
 available -> locked          (order creation, same transaction as order write)
 locked -> redeemed           (order paid)
 locked -> available          (order cancelled before payment, if still valid)
-locked -> void               (administrator void or definition revocation)
+locked -> void               (order cancelled before payment when already expired)
 redeemed -> refunded         (order refunded; coupon is not restored by default)
-available/locked -> void     (administrator void)
+available -> void            (administrator void)
 ```
+
+Administrator void rejects a coupon still locked by an order (`coupon_locked_by_order`); the order must be cancelled first so the order discount is never left without a matching redemption ledger entry.
 
 Event handling is idempotent. Repeated paid/cancelled/refunded events do not change state twice or create duplicate redemption evidence. All existing order creation paths must use the same locking path, including customer, administrator, staff and Counter flows. Staff replacement or Counter merge operations release the source order's lock on cancellation and require the target order to select and lock its own coupon; a locked coupon is never copied between orders as an already valid redemption.
 
@@ -117,4 +119,4 @@ When implemented, deterministic tests should cover:
 - combined Promotion and Coupon totals and the documented post-promotion calculation order;
 - category hierarchy matching and issued-coupon snapshot behavior after definition edits.
 
-Implementation notes: the deployed module now includes the three entities and migration, five handler classes, the post-Promotion pricing calculator, order-service locking decorator, core order-lifecycle subscriber, administrator/customer controllers, admin collections/components/translations, and deterministic unit/integration/admin tests. The later activity iteration adds `coupon_activity` / `coupon_activity_claim`, transactional self-claim with total/per-user/per-IP limits, customer claim/list APIs, administrator activity and claim views, activity-bound batch user-selection issuance with strict shared total/per-user limits (source-labelled claims), and user-coupon transfer/delete controls. Direct definition issuance was retired so quantity limits cannot be bypassed. See the [coupon contract](../contracts/coupon.md) for the implemented API and error-code surface.
+Implementation notes: the deployed module now includes the three entities and migration, five handler classes, the post-Promotion pricing calculator, order-service locking decorator, core order-lifecycle subscriber, administrator/customer controllers, admin collections/components/translations, and deterministic unit/integration/admin tests. The later activity iteration adds `coupon_activity` / `coupon_activity_claim`, transactional self-claim with total/per-user/per-IP limits, customer claim/list APIs, administrator activity and claim views, activity-bound batch user-selection issuance with strict shared total/per-user limits (source-labelled claims), and user-coupon transfer/delete controls. Direct definition issuance was retired so quantity limits cannot be bypassed. Activity eligibility and limit checks include definition expiry and use current reads after the activity lock; customer coupon responses exclude internal audit metadata. See the [coupon contract](../contracts/coupon.md) for the implemented API and error-code surface.

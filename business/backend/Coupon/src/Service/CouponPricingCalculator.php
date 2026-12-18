@@ -113,6 +113,9 @@ final class CouponPricingCalculator implements PriceCalculatorInterface
         }
         $orderDiscount = min(max(0, $result->orderDiscount), $budget);
         $totalDiscount = array_sum($lineDiscounts) + $orderDiscount;
+        if ($totalDiscount <= 0) {
+            throw new CouponException('coupon_not_applicable');
+        }
         foreach ($lineDiscounts as $index => $amount) {
             $context->items[$index]['price'] = max(0, (int) ($context->items[$index]['price'] ?? 0) - $amount);
         }

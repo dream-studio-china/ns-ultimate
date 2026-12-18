@@ -31,7 +31,7 @@ final class CouponController extends RestController
         }
         $now = new \DateTimeImmutable();
         $rows = array_map(
-            fn($userCoupon): array => $this->presenter->userCoupon($userCoupon, $now),
+            fn($userCoupon): array => $this->presenter->customerUserCoupon($userCoupon, $now),
             $this->service->forUser($user->getId()),
         );
         $response = $this->success($rows);

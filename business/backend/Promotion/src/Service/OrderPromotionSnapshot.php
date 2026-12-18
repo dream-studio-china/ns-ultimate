@@ -167,6 +167,17 @@ final class OrderPromotionSnapshot
             $remaining -= $amount;
         }
 
+        $coupon = is_array($metadata['_coupon'] ?? null) ? $metadata['_coupon'] : [];
+        $couponAmount = min($remaining, self::integer($coupon['discountAmount'] ?? null) ?? 0);
+        if ($couponAmount > 0) {
+            $discounts[] = [
+                'name' => self::text($coupon['couponName'] ?? null) ?? self::text($coupon['type'] ?? null) ?? 'Coupon',
+                'type' => 'coupon',
+                'amount' => $couponAmount,
+            ];
+            $remaining -= $couponAmount;
+        }
+
         if ($remaining > 0) {
             $discounts[] = [
                 'name' => $names === [] ? '订单优惠' : implode(' + ', array_values(array_unique($names))),

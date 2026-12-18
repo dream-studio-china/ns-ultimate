@@ -160,7 +160,7 @@ test('all locales include the coupon administrator labels', () => {
     'coupon_min_spend_not_met', 'coupon_invalid_selection', 'coupon_user_required',
     'coupon_currency_mismatch', 'coupon_invalid_snapshot', 'coupon_not_applicable',
     'coupon_definition_disabled', 'coupon_definition_expired', 'coupon_already_redeemed',
-    'coupon_has_issued_instances', 'coupon_not_locked', 'coupon_redemption_not_locked',
+    'coupon_locked_by_order', 'coupon_has_issued_instances', 'coupon_not_locked', 'coupon_redemption_not_locked',
     'coupon_activity_disabled', 'coupon_activity_not_started', 'coupon_activity_ended',
     'coupon_activity_total_limit_reached', 'coupon_activity_user_limit_reached',
     'coupon_activity_ip_limit_reached', 'coupon_activity_has_claims', 'coupon_has_activities',

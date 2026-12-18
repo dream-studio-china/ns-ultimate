@@ -155,6 +155,7 @@ final class CouponActivityApiTest extends KernelTestCase
         $issued = $this->data($firstClaim);
         self::assertSame($this->customer->getUuid(), $issued['userUuid']);
         self::assertSame('available', $issued['status']);
+        self::assertArrayNotHasKey('metadata', $issued);
         $userCoupon = $this->em->getRepository(UserCoupon::class)->findOneBy(['uuid' => $issued['uuid']]);
         self::assertSame('coupon_activity', $userCoupon->getMetadata()['source']);
         self::assertSame($activity['uuid'], $userCoupon->getMetadata()['couponActivityUuid']);
@@ -204,6 +205,30 @@ final class CouponActivityApiTest extends KernelTestCase
         self::assertStringContainsString('coupon_activity_has_claims', $deleteActivity->getContent());
     }
 
+    public function testActivityListsAggregateCountsAcrossMultipleActivities(): void
+    {
+        $coupon = $this->createDefinition();
+        $first = $this->createActivity($coupon['id'], ['totalLimit' => 5, 'perUserLimit' => null, 'perIpLimit' => 5]);
+        $second = $this->createActivity($coupon['id'], ['totalLimit' => 5, 'perUserLimit' => null, 'perIpLimit' => 5]);
+        $other = $this->createUser('batch-count-user');
+        $otherToken = self::getContainer()->get(TokenManager::class)->createAccessToken($other);
+        self::assertSame(201, $this->request('POST', '/api/v1/app/coupon-activities/'.$first['id'].'/claim', [], $this->customerToken, '10.5.0.1')->getStatusCode());
+        self::assertSame(201, $this->request('POST', '/api/v1/app/coupon-activities/'.$second['id'].'/claim', [], $otherToken, '10.5.0.2')->getStatusCode());
+
+        $appRows = $this->data($this->request('GET', '/api/v1/app/coupon-activities', null, $this->customerToken, '10.5.0.1'));
+        $byUuid = array_column($appRows, null, 'uuid');
+        self::assertSame(1, $byUuid[$first['uuid']]['claimedCount']);
+        self::assertSame(1, $byUuid[$first['uuid']]['userClaimedCount']);
+        self::assertSame(1, $byUuid[$first['uuid']]['ipClaimedCount']);
+        self::assertSame(1, $byUuid[$second['uuid']]['claimedCount']);
+        self::assertSame(0, $byUuid[$second['uuid']]['userClaimedCount']);
+        self::assertSame(0, $byUuid[$second['uuid']]['ipClaimedCount']);
+
+        $adminRows = array_column($this->data($this->request('GET', '/api/v1/manage/coupon-activities', null, $this->adminToken)), null, 'uuid');
+        self::assertSame(1, $adminRows[$first['uuid']]['claimedCount']);
+        self::assertSame(1, $adminRows[$second['uuid']]['claimedCount']);
+    }
+
     public function testActivityTimeWindowDefinitionStateAndCouponDeleteGuard(): void
     {
         $coupon = $this->createDefinition();
@@ -235,6 +260,21 @@ final class CouponActivityApiTest extends KernelTestCase
         $disabledDefinition = $this->request('POST', '/api/v1/app/coupon-activities/'.$active['id'].'/claim', [], $this->customerToken, '10.1.0.3');
         self::assertSame(400, $disabledDefinition->getStatusCode());
         self::assertStringContainsString('coupon_definition_disabled', $disabledDefinition->getContent());
+
+        $expiredDefinition = $this->createDefinition(['validUntil' => '2020-01-01 00:00:00']);
+        $expiredActivity = $this->createActivity($expiredDefinition['id']);
+        $appRows = $this->data($this->request('GET', '/api/v1/app/coupon-activities', null, $this->customerToken, '10.1.0.4'));
+        $expiredRow = array_values(array_filter($appRows, static fn(array $item): bool => $item['uuid'] === $expiredActivity['uuid']))[0];
+        self::assertFalse($expiredRow['canClaim']);
+        self::assertSame('coupon_definition_expired', $expiredRow['reason']);
+        $expiredClaim = $this->request('POST', '/api/v1/app/coupon-activities/'.$expiredActivity['id'].'/claim', [], $this->customerToken, '10.1.0.4');
+        self::assertSame(400, $expiredClaim->getStatusCode(), $expiredClaim->getContent());
+        self::assertStringContainsString('coupon_definition_expired', $expiredClaim->getContent());
+        $expiredIssue = $this->request('POST', '/api/v1/manage/coupon-activities/'.$expiredActivity['id'].'/issue', [
+            'userUuids' => [$this->customer->getUuid()],
+        ], $this->adminToken);
+        self::assertSame(400, $expiredIssue->getStatusCode(), $expiredIssue->getContent());
+        self::assertStringContainsString('coupon_definition_expired', $expiredIssue->getContent());
     }
 
     public function testAdminCanDeleteUnusedAndTransferCoupons(): void
@@ -262,7 +302,15 @@ final class CouponActivityApiTest extends KernelTestCase
         self::assertSame($this->customer->getUuid(), $moved['metadata']['transfers'][0]['fromUserUuid']);
         self::assertSame($other->getUuid(), $moved['metadata']['transfers'][0]['toUserUuid']);
         self::assertSame([], $this->data($this->request('GET', '/api/v1/app/coupons', null, $this->customerToken)));
-        self::assertCount(1, $this->data($this->request('GET', '/api/v1/app/coupons', null, $otherToken)));
+        $otherApp = $this->request('GET', '/api/v1/app/coupons', null, $otherToken);
+        $otherRows = $this->data($otherApp);
+        self::assertCount(1, $otherRows);
+        self::assertArrayNotHasKey('metadata', $otherRows[0]);
+        self::assertStringNotContainsString('Gift', $otherApp->getContent());
+        self::assertStringNotContainsString($this->admin->getUuid(), $otherApp->getContent());
+        $adminDetail = $this->data($this->request('GET', '/api/v1/manage/user-coupons/'.$transferredCoupon['id'], null, $this->adminToken));
+        self::assertSame('Gift', $adminDetail['metadata']['transfers'][0]['reason']);
+        self::assertSame($this->admin->getUuid(), $adminDetail['metadata']['issuedByUuid']);
 
         $same = $this->request('POST', '/api/v1/manage/user-coupons/'.$transferredCoupon['id'].'/transfer', ['userUuid' => $other->getUuid()], $this->adminToken);
         self::assertSame(400, $same->getStatusCode());
@@ -285,6 +333,12 @@ final class CouponActivityApiTest extends KernelTestCase
         self::assertStringContainsString('coupon_transfer_unavailable', $lockedTransfer->getContent());
 
         $orderUuid = $this->data($created)['uuid'];
+        $lockedVoid = $this->request('POST', '/api/v1/manage/user-coupons/'.$locked['id'].'/void', ['reason' => 'Too early'], $this->adminToken);
+        self::assertSame(400, $lockedVoid->getStatusCode(), $lockedVoid->getContent());
+        self::assertStringContainsString('coupon_locked_by_order', $lockedVoid->getContent());
+        $this->em->clear();
+        self::assertSame(UserCoupon::STATUS_LOCKED, $this->em->getRepository(UserCoupon::class)->findOneBy(['uuid' => $locked['uuid']])->getStatus());
+        self::assertSame(CouponRedemption::STATUS_LOCKED, $this->em->getRepository(CouponRedemption::class)->findOneBy(['orderUuid' => $orderUuid])->getStatus());
         $order = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $orderUuid]);
         $workflow = self::getContainer()->get('state_machine.order');
         self::getContainer()->get(OrderServiceInterface::class)->wrapInTransaction(function () use ($workflow, $order): void {
@@ -414,14 +468,16 @@ final class CouponActivityApiTest extends KernelTestCase
         self::assertStringContainsString('coupon_definition_disabled', $disabledCoupon->getContent());
     }
 
-    /** @return array<string, mixed> */
-    private function createDefinition(): array
+    /** @param array<string, mixed> $extra
+     * @return array<string, mixed> */
+    private function createDefinition(array $extra = []): array
     {
         $response = $this->request('POST', '/api/v1/manage/coupons', [
             'name' => 'Activity fixed reduction',
             'type' => 'fixed_reduction',
             'config' => ['amount' => 1000],
             'enabled' => true,
+            ...$extra,
         ], $this->adminToken);
         self::assertSame(201, $response->getStatusCode(), $response->getContent());
         return $this->data($response);

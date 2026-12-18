@@ -18,7 +18,7 @@ Initial handlers:
 
 ## Pricing and lifecycle
 
-`CouponPricingCalculator` is tagged `trade.price_calculator` at priority 70 and runs after Core `PromotionCalculator` (priority 60). It accepts `meta.coupon.userCouponUuid`, verifies ownership, status, store, validity and scope server-side, writes the display result to `meta.coupon` and caps the final payable amount at zero.
+`CouponPricingCalculator` is tagged `trade.price_calculator` at priority 70 and runs after Core `PromotionCalculator` (priority 60). It accepts `meta.coupon.userCouponUuid`, verifies ownership, status, store, validity and scope server-side, rejects selections that yield zero actual discount, writes the display result to `meta.coupon` and caps the final payable amount at zero.
 
 `CouponOrderService` decorates the Core `OrderService` without editing it. When an order carries the trusted `_coupon` snapshot, it creates a `CouponRedemption` locked to the order in the same database transaction and rolls the order back if locking fails. `CouponOrderLifecycleSubscriber` uses Core order lifecycle events (`OrderPaidEvent`, `OrderCancelledEvent`, `OrderRefundedEvent`) and the Counter merge completed event to redeem, release or refund the redemption idempotently. Refunds do not restore redeemed coupons.
 
@@ -26,11 +26,11 @@ Initial handlers:
 
 ## Coupon activities and user-coupon administration
 
-`CouponActivity` links one coupon definition to a claimable activity with enabled state, optional time window and optional total, per-user and per-IP limits. `CouponActivityClaim` stores durable claim records used for limit counts and history, including whether each row came from customer self-claim or administrator issuance. `CouponActivityClaimer` performs transactional claims and administrator batch issuance with a row lock where supported and issues coupons through `CouponIssuer`.
+`CouponActivity` links one coupon definition to a claimable activity with enabled state, optional time window and optional total, per-user and per-IP limits. `CouponActivityClaim` stores durable claim records used for limit counts and history, including whether each row came from customer self-claim or administrator issuance. `CouponActivityClaimer` performs transactional claims and administrator batch issuance with an activity row lock and locking current-read limit counts where supported, checks coupon definition expiry, uses grouped count queries for activity lists and issues coupons through `CouponIssuer`. Customer coupon projections exclude internal audit metadata; administrators retain it.
 
 Administrator issuance is available only through `/api/v1/manage/coupon-activities/{id}/issue`. It strictly enforces the activity enabled state, time window, coupon enabled state, total limit and per-user limit; batches are all-or-nothing and count toward the same activity totals as customer self-claim. Per-IP limits apply only to customer self-claim. Direct definition issuance is retired.
 
-`CouponLifecycleService` also owns administrator transfer and deletion of user coupons. Only unused coupons can be deleted (`available` or `void`, with no redemption history); unlocked, valid coupons can be transferred to another user with bounded metadata history.
+`CouponLifecycleService` also owns administrator void, transfer and deletion of user coupons. Only unlocked (`available`) coupons can be voided; locked coupons must have their order cancelled first. Only unused coupons can be deleted (`available` or `void`, with no redemption history); unlocked, valid coupons can be transferred to another user with bounded metadata history. Zero-payable coupon orders settle through Core's zero-amount Invoice path instead of starting an external gateway payment.
 
 ## APIs and administration
 

@@ -50,10 +50,28 @@ final class CouponPresenter
     /** @return array<string, mixed> */
     public function userCoupon(UserCoupon $userCoupon, ?\DateTimeImmutable $now = null, ?bool $canDelete = null): array
     {
+        $result = $this->userCouponFields($userCoupon, $now);
+        $result['metadata'] = $userCoupon->getMetadata();
+        if ($canDelete !== null) {
+            $result['canDelete'] = $canDelete;
+        }
+        return $result;
+    }
+
+    /** Customer-facing projection; internal audit metadata remains administrator-only. */
+    /** @return array<string, mixed> */
+    public function customerUserCoupon(UserCoupon $userCoupon, ?\DateTimeImmutable $now = null): array
+    {
+        return $this->userCouponFields($userCoupon, $now);
+    }
+
+    /** @return array<string, mixed> */
+    private function userCouponFields(UserCoupon $userCoupon, ?\DateTimeImmutable $now = null): array
+    {
         $now ??= new \DateTimeImmutable();
         $coupon = $userCoupon->getCoupon();
         $user = $userCoupon->getUser();
-        $result = [
+        return [
             'id' => $userCoupon->getId(),
             'uuid' => $userCoupon->getUuid(),
             'couponUuid' => $coupon->getUuid(),
@@ -72,12 +90,7 @@ final class CouponPresenter
             'redeemedAt' => $this->date($userCoupon->getRedeemedAt()),
             'voidedAt' => $this->date($userCoupon->getVoidedAt()),
             'issuedAt' => $this->date($userCoupon->getIssuedAt()),
-            'metadata' => $userCoupon->getMetadata(),
         ];
-        if ($canDelete !== null) {
-            $result['canDelete'] = $canDelete;
-        }
-        return $result;
     }
 
     /** @return array<string, mixed> */
@@ -104,21 +117,38 @@ final class CouponPresenter
     /** @return array<string, mixed> */
     public function activity(CouponActivity $activity, ?\DateTimeImmutable $now = null): array
     {
-        $now ??= new \DateTimeImmutable();
-        return $this->activityData($activity, $this->claimer->eligibility($activity, null, null, $now));
+        return $this->activities([$activity], null, null, $now)[0];
     }
 
     /** @return array<string, mixed> */
     public function activityForUser(CouponActivity $activity, User $user, ?string $ip, ?\DateTimeImmutable $now = null): array
     {
+        return $this->activities([$activity], $user, $ip, $now)[0];
+    }
+
+    /**
+     * @param list<CouponActivity> $activities
+     * @return list<array<string, mixed>>
+     */
+    public function activities(array $activities, ?User $user = null, ?string $ip = null, ?\DateTimeImmutable $now = null): array
+    {
         $now ??= new \DateTimeImmutable();
-        $eligibility = $this->claimer->eligibility($activity, $user, $ip, $now);
-        return $this->activityData($activity, $eligibility) + [
-            'canClaim' => $eligibility['canClaim'],
-            'reason' => $eligibility['reason'],
-            'userClaimedCount' => $eligibility['userClaimedCount'],
-            'ipClaimedCount' => $eligibility['ipClaimedCount'],
-        ];
+        $eligibilities = $this->claimer->eligibilityForActivities($activities, $user, $ip, $now);
+        $rows = [];
+        foreach ($activities as $activity) {
+            $eligibility = $eligibilities[$activity->getUuid()];
+            $row = $this->activityData($activity, $eligibility);
+            if ($user instanceof User) {
+                $row += [
+                    'canClaim' => $eligibility['canClaim'],
+                    'reason' => $eligibility['reason'],
+                    'userClaimedCount' => $eligibility['userClaimedCount'],
+                    'ipClaimedCount' => $eligibility['ipClaimedCount'],
+                ];
+            }
+            $rows[] = $row;
+        }
+        return $rows;
     }
 
     /**

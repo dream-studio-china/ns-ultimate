@@ -191,6 +191,9 @@ class UserCoupon
         if ($this->status === self::STATUS_REDEEMED) {
             throw new \LogicException('coupon_already_redeemed');
         }
+        if ($this->status === self::STATUS_LOCKED) {
+            throw new \LogicException('coupon_locked_by_order');
+        }
         if ($this->status === self::STATUS_VOID) {
             return;
         }

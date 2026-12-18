@@ -73,7 +73,7 @@ export default {
       return this.record.storedStatus ?? this.record.status
     },
     canVoid() {
-      return this.storedStatus === 'available' || this.storedStatus === 'locked'
+      return this.storedStatus === 'available'
     },
     canTransfer() {
       return this.record.status === 'available'

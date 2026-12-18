@@ -36,7 +36,7 @@ Successful responses use `code: 0`, `message: SUCCESS`, and the following `data`
 }
 ```
 
-Amounts are stored integer minor units, not floating-point values. Item prices and names come from persisted order lines/snapshots, not a new catalog quotation. Order-level discounts can make the order amount differ from the sum of item amounts. Missing legacy item names/specification titles are empty strings. `paidAt` is an ISO-8601 timestamp or null; `payment` may be null before initiation.
+Amounts are stored integer minor units, not floating-point values. Item prices and names come from persisted order lines/snapshots, not a new catalog quotation. Order-level discounts can make the order amount differ from the sum of item amounts. `discounts` entries are `{ name, type, amount }` and attribute recorded promotions separately from a coupon snapshot (`type: "coupon"`). Missing legacy item names/specification titles are empty strings. `paidAt` is an ISO-8601 timestamp or null; `payment` may be null before initiation.
 
 `invoice` is null if the order has no linked Invoice. Otherwise it describes only the currently linked Invoice, not every historical Invoice or the latest successful one. Its `payment` is the Invoice's recorded method, not a promise that the order was paid through Huifu. The top-level `provider` identifies the channel configuration source; it remains `huifu` even when no Huifu channels are enabled.
 

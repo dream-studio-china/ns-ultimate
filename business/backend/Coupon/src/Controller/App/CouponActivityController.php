@@ -41,6 +41,8 @@ final class CouponActivityController extends RestController
         $activities = $this->em->createQueryBuilder()
             ->select('activity')
             ->from(CouponActivity::class, 'activity')
+            ->leftJoin('activity.coupon', 'coupon')
+            ->addSelect('coupon')
             ->andWhere('activity.enabled = true')
             ->andWhere('activity.endTime IS NULL OR activity.endTime >= :now')
             ->setParameter('now', $now)
@@ -50,10 +52,7 @@ final class CouponActivityController extends RestController
             ->getQuery()
             ->getResult();
         $ip = $request->getClientIp();
-        $rows = array_map(
-            fn(CouponActivity $activity): array => $this->presenter->activityForUser($activity, $user, $ip, $now),
-            $activities,
-        );
+        $rows = $this->presenter->activities($activities, $user, $ip, $now);
         $response = $this->success($rows);
         $response->setPrivate();
         $response->headers->addCacheControlDirective('no-store');
@@ -79,6 +78,6 @@ final class CouponActivityController extends RestController
         } catch (CouponException|\InvalidArgumentException $error) {
             return $this->warning($error->getMessage(), 400, '', 400);
         }
-        return $this->success($this->presenter->userCoupon($userCoupon), 'Coupon claimed', 201);
+        return $this->success($this->presenter->customerUserCoupon($userCoupon), 'Coupon claimed', 201);
     }
 }

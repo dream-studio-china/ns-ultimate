@@ -6,6 +6,7 @@ namespace NsUltimate\Business\Coupon\Tests\Integration;
 
 use App\Identity\Entity\User;
 use App\Identity\Security\TokenManager;
+use App\Payment\Entity\Invoice;
 use App\Store\Entity\Product;
 use App\Store\Entity\ProductCategory;
 use App\Store\Entity\Specification;
@@ -244,6 +245,44 @@ final class CouponOrderLifecycleTest extends KernelTestCase
         $this->em->clear();
         self::assertSame(1, $this->em->getRepository(Order::class)->count([]));
         self::assertSame($first->getUuid(), $this->em->getRepository(Order::class)->findOneBy([], ['id' => 'ASC'])->getUuid());
+    }
+
+    public function testZeroPayableOrderSettlesAndRedeemsCouponThroughHuifuPaymentRoute(): void
+    {
+        $userCoupon = $this->issueCoupon('free_order', []);
+        $created = $this->request('POST', '/api/v1/app/orders', [
+            'items' => [['specificationId' => $this->spec->getId(), 'quantity' => 1]],
+            'meta' => ['coupon' => ['userCouponUuid' => $userCoupon->getUuid()]],
+        ], $this->customerToken);
+        self::assertSame(201, $created->getStatusCode(), $created->getContent());
+        $orderUuid = $this->data($created)['uuid'];
+        self::assertSame(0, $this->data($created)['totalAmount']);
+        $order = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $orderUuid]);
+        $workflow = self::getContainer()->get('state_machine.order');
+        self::getContainer()->get(OrderServiceInterface::class)->wrapInTransaction(function () use ($workflow, $order): void {
+            $workflow->apply($order, 'submit');
+            $workflow->apply($order, 'confirm');
+        });
+        $this->em->clear();
+
+        $payment = $this->request('POST', '/api/v1/app/orders/'.$orderUuid.'/payment', [
+            'payment' => 'huifu',
+        ], $this->customerToken);
+        self::assertSame(200, $payment->getStatusCode(), $payment->getContent());
+        $this->em->clear();
+        $paid = $this->em->getRepository(Order::class)->findOneBy(['uuid' => $orderUuid]);
+        self::assertInstanceOf(Order::class, $paid);
+        self::assertSame(Order::STATUS_PAID, $paid->getStatus());
+        self::assertSame('wallet', $paid->getPaymentMethod());
+        self::assertNotNull($paid->getPaidAt());
+        $invoice = $this->em->getRepository(Invoice::class)->findOneBy(['uuid' => $paid->getInvoiceId()]);
+        self::assertInstanceOf(Invoice::class, $invoice);
+        self::assertSame(Invoice::STATUS_PAID, $invoice->getStatus());
+        self::assertSame(0, $invoice->getAmount());
+        self::assertSame(UserCoupon::STATUS_REDEEMED, $this->reloadCoupon($userCoupon->getUuid())->getStatus());
+        $redemption = $this->em->getRepository(CouponRedemption::class)->findOneBy(['orderUuid' => $orderUuid]);
+        self::assertInstanceOf(CouponRedemption::class, $redemption);
+        self::assertSame(CouponRedemption::STATUS_REDEEMED, $redemption->getStatus());
     }
 
     public function testCustomerListingAndOwnershipErrors(): void

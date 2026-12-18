@@ -98,15 +98,16 @@ final class CouponActivityController extends RestController
     protected function listResponses(mixed $entities): mixed
     {
         if ($entities instanceof QueryBuilder) {
+            $entities->leftJoin('entity.coupon', 'coupon')->addSelect('coupon');
             $entities = $entities->getQuery()->getResult();
         }
-        $rows = [];
+        $activities = [];
         foreach ($entities as $entity) {
             if ($entity instanceof CouponActivity) {
-                $rows[] = $this->presenter->activity($entity);
+                $activities[] = $entity;
             }
         }
-        return $rows;
+        return $this->presenter->activities($activities);
     }
 
     protected function detailResponse(?object $entity): mixed
