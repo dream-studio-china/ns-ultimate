@@ -870,5 +870,10 @@ export default {
   'Coupon management': '優惠券管理',
   Coupons: '優惠券',
   'User coupons': '使用者券',
-  'Coupon redemptions': '核銷記錄'
+  'Coupon redemptions': '核銷記錄',
+  'Select products': '選擇商品',
+  'Select specifications': '選擇規格',
+  'Select categories': '選擇分類',
+  Unavailable: '已不存在',
+  'Failed to load coupon options': '載入優惠券選項失敗'
 }

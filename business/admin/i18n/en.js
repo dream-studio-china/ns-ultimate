@@ -873,5 +873,10 @@ export default {
   'Coupon management': 'Coupon management',
   Coupons: 'Coupons',
   'User coupons': 'User coupons',
-  'Coupon redemptions': 'Coupon redemptions'
+  'Coupon redemptions': 'Coupon redemptions',
+  'Select products': 'Select products',
+  'Select specifications': 'Select specifications',
+  'Select categories': 'Select categories',
+  Unavailable: 'Unavailable',
+  'Failed to load coupon options': 'Failed to load coupon options'
 }

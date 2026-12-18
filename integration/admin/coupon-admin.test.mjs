@@ -7,6 +7,12 @@ import {
   formatCouponRecordedAt,
   orderCouponFromMetadata
 } from '../../business/admin/config/components/coupon/order-coupon.mjs'
+import {
+  categoryOptionsFromCatalog,
+  productOptionsFromCatalog,
+  specificationOptionsFromProducts,
+  withSelectedFallbacks
+} from '../../business/admin/config/components/coupon/coupon-scope-options.mjs'
 import en from '../../business/admin/i18n/en.js'
 import zh from '../../business/admin/i18n/zh.js'
 import zhHant from '../../business/admin/i18n/zh-Hant.js'
@@ -53,10 +59,52 @@ test('formats coupon money, type labels, and recorded time', () => {
   assert.equal(formatCouponRecordedAt(null), '')
 })
 
+test('builds filterable coupon scope options from catalog records', () => {
+  const products = [
+    {
+      uuid: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',
+      name: 'Coffee',
+      store: { code: 'S1' },
+      specifications: [
+        { uuid: 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB', name: 'Large' },
+        { uuid: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Small' },
+        { uuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Duplicate' }
+      ]
+    },
+    { uuid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Tea', store: null, specifications: [] },
+    { uuid: '', name: 'Invalid' }
+  ]
+  assert.deepEqual(productOptionsFromCatalog(products), [
+    { value: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', label: 'Coffee', isGlobal: false, storeCode: 'S1' },
+    { value: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', label: 'Tea', isGlobal: true, storeCode: '' }
+  ])
+  assert.deepEqual(specificationOptionsFromProducts(products), [
+    { value: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', label: 'Coffee / Large', isGlobal: false, storeCode: 'S1' },
+    { value: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', label: 'Coffee / Small', isGlobal: false, storeCode: 'S1' }
+  ])
+
+  const root = { uuid: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', id: 1, name: 'Drinks', store: { code: 'S1' }, parent: null }
+  const child = { uuid: 'ffffffff-ffff-4fff-8fff-ffffffffffff', id: 2, name: 'Coffee', store: { code: 'S1' }, parent: root.uuid }
+  const grandchild = { uuid: '99999999-9999-4999-8999-999999999999', id: 3, name: 'Latte', store: { code: 'S1' }, parent: { uuid: root.uuid } }
+  assert.deepEqual(categoryOptionsFromCatalog([grandchild, child, root]), [
+    { value: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', label: 'Drinks', isGlobal: false, storeCode: 'S1' },
+    { value: 'ffffffff-ffff-4fff-8fff-ffffffffffff', label: 'Drinks / Coffee', isGlobal: false, storeCode: 'S1' },
+    { value: '99999999-9999-4999-8999-999999999999', label: 'Drinks / Latte', isGlobal: false, storeCode: 'S1' }
+  ])
+
+  const fallback = withSelectedFallbacks(
+    [{ value: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', label: 'Coffee' }],
+    ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'missing-uuid']
+  )
+  assert.equal(fallback.length, 2)
+  assert.deepEqual(fallback[1], { value: 'missing-uuid', label: 'missing-uuid', unavailable: true, isGlobal: false, storeCode: '' })
+})
+
 test('admin collections and routes expose definition, user coupon, and redemption management', () => {
   const coupon = readFileSync(new URL('../../business/admin/config/collections/coupon/Coupon.js', import.meta.url), 'utf8')
   assert.match(coupon, /CouponConfigField/)
   assert.match(coupon, /CouponIssueAction/)
+  assert.match(coupon, /CouponStoreField/)
   assert.match(coupon, /plural: 'coupons'/)
   const userCoupon = readFileSync(new URL('../../business/admin/config/collections/coupon/UserCoupon.js', import.meta.url), 'utf8')
   assert.match(userCoupon, /UserCouponVoidAction/)
@@ -87,7 +135,9 @@ test('all locales include the coupon administrator labels', () => {
     'Coupon management', 'Coupons', 'User coupons', 'Coupon redemptions',
     'Issue coupon', 'Void user coupon', 'Coupon details', 'No coupon used',
     'Fixed reduction', 'Free order', 'Second unit half price', 'Product quantity',
-    'Category voucher', 'Coupon issued to {0} user(s)', 'Coupon snapshot hint'
+    'Category voucher', 'Coupon issued to {0} user(s)', 'Coupon snapshot hint',
+    'Select products', 'Select specifications', 'Select categories', 'Unavailable',
+    'Failed to load coupon options'
   ]
   for (const messages of [en, zh, zhHant, ja]) {
     for (const key of keys) {

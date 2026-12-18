@@ -2,6 +2,7 @@ import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
 import CouponConfigField from '../../components/coupon/CouponConfigField.vue'
 import CouponIssueAction from '../../components/coupon/CouponIssueAction.vue'
+import CouponStoreField from '../../components/coupon/CouponStoreField.vue'
 
 const typeOptions = [
   { value: 'fixed_reduction', label: t('Fixed reduction') },
@@ -20,7 +21,7 @@ export default {
         { property: 'description', type: 'text', required: false },
         { property: 'type', type: 'select', required: true, type_options: { options: typeOptions } },
         { property: 'config', component: CouponConfigField, required: true, label: t('Configuration') },
-        { property: 'storeCode', required: false, help: t('Coupon store code help') },
+        { property: 'storeCode', component: CouponStoreField, required: false, help: t('Coupon store code help') },
         { property: 'enabled', type: 'boolean', default_value: false },
         { property: 'validDays', type: 'integer', required: false, help: t('Coupon valid days help') },
         { property: 'validUntil', type: 'datetime', required: false, help: t('Coupon valid until help') }

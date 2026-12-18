@@ -1063,5 +1063,10 @@ export default {
   'Coupon management': '优惠券管理',
   Coupons: '优惠券',
   'User coupons': '用户券',
-  'Coupon redemptions': '核销记录'
+  'Coupon redemptions': '核销记录',
+  'Select products': '选择商品',
+  'Select specifications': '选择规格',
+  'Select categories': '选择分类',
+  Unavailable: '已不存在',
+  'Failed to load coupon options': '加载优惠券选项失败'
 }

@@ -871,5 +871,10 @@ export default {
   'Coupon management': 'クーポン管理',
   Coupons: 'クーポン',
   'User coupons': 'ユーザークーポン',
-  'Coupon redemptions': 'クーポン利用履歴'
+  'Coupon redemptions': 'クーポン利用履歴',
+  'Select products': '商品を選択',
+  'Select specifications': '仕様を選択',
+  'Select categories': 'カテゴリを選択',
+  Unavailable: '利用不可',
+  'Failed to load coupon options': 'クーポン選択肢の読み込みに失敗しました'
 }
