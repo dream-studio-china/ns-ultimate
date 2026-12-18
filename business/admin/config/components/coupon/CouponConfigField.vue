@@ -280,7 +280,7 @@ export default {
         this.categoryCatalog = categoryOptionsFromCatalog(categories)
       } catch (cause) {
         if (sequence !== this.catalogSequence) return
-        this.catalogError = cause.response?.data?.message || cause.message || t('Failed to load coupon options')
+        this.catalogError = t(cause.response?.data?.message || cause.message || 'Failed to load coupon options')
       } finally {
         if (sequence === this.catalogSequence) this.catalogLoading = false
       }

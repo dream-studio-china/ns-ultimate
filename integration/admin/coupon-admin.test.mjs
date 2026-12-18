@@ -131,13 +131,26 @@ test('admin collections and routes expose definition, user coupon, and redemptio
 })
 
 test('all locales include the coupon administrator labels', () => {
+  const collectionFiles = ['Coupon', 'UserCoupon', 'CouponRedemption'].map(name => readFileSync(
+    new URL(`../../business/admin/config/collections/coupon/${name}.js`, import.meta.url), 'utf8'
+  ))
+  const collectionLabels = collectionFiles.flatMap(source => Array.from(
+    source.matchAll(/field\('[A-Za-z0-9]+',\s*'([^']+)'/g), match => match[1]
+  ))
   const keys = [
     'Coupon management', 'Coupons', 'User coupons', 'Coupon redemptions',
     'Issue coupon', 'Void user coupon', 'Coupon details', 'No coupon used',
     'Fixed reduction', 'Free order', 'Second unit half price', 'Product quantity',
     'Category voucher', 'Coupon issued to {0} user(s)', 'Coupon snapshot hint',
     'Select products', 'Select specifications', 'Select categories', 'Unavailable',
-    'Failed to load coupon options'
+    'Failed to load coupon options',
+    'coupon_not_found', 'coupon_not_owned', 'coupon_not_available', 'coupon_expired',
+    'coupon_not_yet_valid', 'coupon_store_mismatch', 'coupon_scope_not_matched',
+    'coupon_min_spend_not_met', 'coupon_invalid_selection', 'coupon_user_required',
+    'coupon_currency_mismatch', 'coupon_invalid_snapshot', 'coupon_not_applicable',
+    'coupon_definition_disabled', 'coupon_definition_expired', 'coupon_already_redeemed',
+    'coupon_has_issued_instances', 'coupon_not_locked', 'coupon_redemption_not_locked',
+    ...collectionLabels
   ]
   for (const messages of [en, zh, zhHant, ja]) {
     for (const key of keys) {

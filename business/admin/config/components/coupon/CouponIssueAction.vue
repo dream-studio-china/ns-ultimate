@@ -50,7 +50,7 @@ export default {
         this.visible = false
         this.refresh()
       } catch (cause) {
-        this.error = cause.response?.data?.message || cause.message || t('Coupon issue failed')
+        this.error = t(cause.response?.data?.message || cause.message || 'Coupon issue failed')
       } finally {
         this.submitting = false
       }

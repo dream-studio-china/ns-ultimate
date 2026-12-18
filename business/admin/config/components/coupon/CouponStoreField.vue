@@ -63,7 +63,7 @@ export default {
       try {
         this.stores = await fetchAllPages(request.get, storeEndpoint, { '@order': 'entity.name|ASC' })
       } catch (cause) {
-        this.error = cause.response?.data?.message || cause.message || t('Failed to load stores')
+        this.error = t(cause.response?.data?.message || cause.message || 'Failed to load stores')
       } finally {
         this.loading = false
       }
