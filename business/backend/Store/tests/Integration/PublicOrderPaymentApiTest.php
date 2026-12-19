@@ -82,7 +82,7 @@ final class PublicOrderPaymentApiTest extends KernelTestCase
             'orderUuid' => $this->order->getUuid(), 'status' => 'confirmed',
             'store' => ['uuid' => $this->store->getUuid(), 'name' => 'Public payment store'],
             'counter' => ['uuid' => $this->counter->getUuid(), 'name' => 'A01', 'code' => 'A01'],
-            'currency' => 'CNY', 'amount' => 2400,
+            'currency' => 'CNY', 'amount' => 2400, 'totalAmount' => 2400,
             'originalAmount' => 2400, 'discountAmount' => 0, 'discounts' => [],
             'items' => [['name' => 'Lunch', 'specification' => 'Regular', 'quantity' => 2, 'unitPrice' => 1200, 'amount' => 2400]],
             'provider' => 'huifu', 'channels' => ['native'], 'defaultChannel' => 'native', 'invoice' => null,

@@ -435,6 +435,12 @@ gateway, and Huifu JSAPI/Native gateway. The following pieces are still needed
 before this design can be called implemented:
 
 - the public order projection is live and the H5 payment page now reads by order UUID;
+- the backend supports applying, replacing, or removing a customer coupon on an
+  already-created confirmed unpaid order through `POST` and
+  `DELETE /api/v1/app/orders/{orderUuid}/coupon` (issue #174; see the
+  [coupon design](coupon.md) and [coupon contract](../contracts/coupon.md));
+  H5 coupon selection UI integration remains part of the customer checkout
+  facade work;
 - add a customer checkout module/facade with scoped order reads, invoice
   resolution, payment dispatch, and status polling;
 - add server-side fixed guest-account auto-login for Alipay and keep its password

@@ -306,6 +306,7 @@ Content-Type: application/json
 仓库目前已经具备结账 URL 生成器、门店控制台二维码界面、门店范围微信登录、invoice/支付基础、门店微信支付网关，以及汇付 JSAPI/Native 网关。要把本设计称为已实现，还需要：
 
 - 公开订单投影已经上线，H5 支付页已改为按订单 UUID 调用该接口；
+- 后端已支持通过 `POST` 和 `DELETE /api/v1/app/orders/{orderUuid}/coupon` 对已创建且已确认的未支付订单应用、更换或取消顾客卡券（issue #174；见 [Coupon 设计](coupon.md) 和 [Coupon 契约](../contracts/coupon.md)），H5 卡券选择交互仍随客户结账 facade 一并接入；
 - 新增客户结账模块/facade，承载受限订单读取、invoice 处理、支付分发和状态轮询；
 - 新增支付宝固定游客账号的服务端自动登录接口，并把密码保存在部署密钥配置中；
 - 新增并验证支付宝或汇付支付宝支付适配器；
