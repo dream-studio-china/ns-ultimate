@@ -15,6 +15,8 @@ use App\Core\View\UpdateApiViewMixin;
 use App\Identity\Entity\User;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
+use NsUltimate\Business\Coupon\Contract\CouponUsageGuardInterface;
+use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 use NsUltimate\Business\Coupon\Entity\Coupon;
 use NsUltimate\Business\Coupon\Entity\CouponActivity;
 use NsUltimate\Business\Coupon\Entity\CouponActivityClaim;
@@ -40,17 +42,20 @@ final class CouponActivityController extends RestController
     protected array $requiredCreateProperties = ['name', 'couponId'];
 
     /** @var list<string> */
-    protected array $acceptedCreateProperties = ['name', 'description', 'couponId', 'enabled', 'startTime', 'endTime', 'totalLimit', 'perUserLimit', 'perIpLimit'];
+    protected array $acceptedCreateProperties = ['name', 'description', 'couponId', 'enabled', 'startTime', 'endTime', 'totalLimit', 'perUserLimit', 'perIpLimit', 'issuanceChannels'];
 
     /** @var list<string> */
-    protected array $acceptedUpdateProperties = ['name', 'description', 'couponId', 'enabled', 'startTime', 'endTime', 'totalLimit', 'perUserLimit', 'perIpLimit'];
+    protected array $acceptedUpdateProperties = ['name', 'description', 'couponId', 'enabled', 'startTime', 'endTime', 'totalLimit', 'perUserLimit', 'perIpLimit', 'issuanceChannels'];
 
+    /** @param iterable<CouponUsageGuardInterface> $usageGuards */
     public function __construct(
         protected readonly CouponActivityService $service,
         private readonly CouponPresenter $presenter,
         private readonly CouponActivityClaimer $claimer,
         private readonly UserCouponService $userCoupons,
         private readonly EntityManagerInterface $em,
+        #[AutowireIterator('ns.coupon.usage_guard')]
+        private readonly iterable $usageGuards = [],
     ) {
     }
 
@@ -129,6 +134,13 @@ final class CouponActivityController extends RestController
     {
         if ($entity instanceof CouponActivity && $this->em->getRepository(CouponActivityClaim::class)->count(['activity' => $entity]) > 0) {
             return $this->warning('coupon_activity_has_claims', 409, '', 409);
+        }
+        if ($entity instanceof CouponActivity) {
+            foreach ($this->usageGuards as $guard) {
+                if ($guard instanceof CouponUsageGuardInterface && ($warning = $guard->activityDeletionWarning($entity)) !== null) {
+                    return $this->warning($warning, 409, '', 409);
+                }
+            }
         }
         return null;
     }

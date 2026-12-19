@@ -51,6 +51,10 @@ final class CouponActivityController extends RestController
             ->setMaxResults(100)
             ->getQuery()
             ->getResult();
+        $activities = array_values(array_filter(
+            $activities,
+            static fn(CouponActivity $activity): bool => $activity->allowsIssuanceChannel(CouponActivity::CHANNEL_SELF_CLAIM),
+        ));
         $ip = $request->getClientIp();
         $rows = $this->presenter->activities($activities, $user, $ip, $now);
         $response = $this->success($rows);

@@ -125,6 +125,8 @@ function loadCouponCollection(name) {
     CouponStoreField: {},
     CouponActivityIssueAction: {},
     CouponSelectField: {},
+    CouponIssuanceChannelsField: {},
+    CouponIssuanceChannels: {},
     CouponClaimSource: {},
     UserCouponActions: {},
     CouponMoney: {}

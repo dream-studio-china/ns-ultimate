@@ -32,11 +32,13 @@ routes = moveRouteAfter(routes, 'CounterManagement', 'ProductManage')
 routes = moveRouteAfter(routes, 'OrderManage', 'ProductManage')
 routes = moveRouteAfter(routes, 'PromotionManage', 'OrderManage')
 routes = moveRouteAfter(routes, 'CouponManagement', 'PromotionManage')
+routes = moveRouteAfter(routes, 'LotteryManagement', 'CouponManagement')
 routes = moveRouteAfter(routes, 'WechatConfiguration', 'ContentManage')
 routes = moveRouteAfter(routes, 'HuifuConfiguration', 'WechatConfiguration')
 routes = moveRouteAfter(routes, 'HuifuTransactions', 'HuifuConfiguration')
 routes = moveRouteAfter(routes, 'PrinterManage', 'ContentManage')
 routes = moveRouteBefore(routes, 'Finance', 'UserManage')
+routes = moveRouteAfter(routes, 'AiAnalysisManage', 'Finance')
 
 export default {
   routes,

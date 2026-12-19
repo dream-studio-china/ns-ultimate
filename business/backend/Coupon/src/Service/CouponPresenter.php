@@ -174,6 +174,7 @@ final class CouponPresenter
             'totalLimit' => $activity->getTotalLimit(),
             'perUserLimit' => $activity->getPerUserLimit(),
             'perIpLimit' => $activity->getPerIpLimit(),
+            'issuanceChannels' => $activity->getIssuanceChannels(),
             'claimedCount' => $eligibility['claimedCount'],
             'remaining' => $eligibility['remaining'],
             'createdAt' => $this->date($activity->getCreatedAt()),
@@ -196,6 +197,7 @@ final class CouponPresenter
             'ipAddress' => $claim->getIpAddress(),
             'userCouponUuid' => $claim->getUserCouponUuid(),
             'source' => $claim->getSource(),
+            'sourceReference' => $claim->getSourceReference(),
             'claimedAt' => $this->date($claim->getClaimedAt()),
         ];
     }

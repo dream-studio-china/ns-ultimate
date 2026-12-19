@@ -13,6 +13,14 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'idx_coupon_activity_enabled', columns: ['enabled'])]
 class CouponActivity
 {
+    public const CHANNEL_SELF_CLAIM = 'self_claim';
+    public const CHANNEL_ADMIN = 'admin';
+    public const CHANNEL_LOTTERY = 'lottery';
+    /** @var list<string> */
+    public const ALL_CHANNELS = [self::CHANNEL_SELF_CLAIM, self::CHANNEL_ADMIN, self::CHANNEL_LOTTERY];
+    /** @var list<string> */
+    public const DEFAULT_CHANNELS = [self::CHANNEL_SELF_CLAIM, self::CHANNEL_ADMIN];
+
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column(type: 'integer')]
@@ -48,6 +56,10 @@ class CouponActivity
 
     #[ORM\Column(name: 'per_ip_limit', type: 'integer', nullable: true)]
     private ?int $perIpLimit = null;
+
+    /** @var list<string>|null */
+    #[ORM\Column(name: 'issuance_channels', type: 'json', nullable: true)]
+    private ?array $issuanceChannels = self::DEFAULT_CHANNELS;
 
     #[ORM\Column(name: 'created_at', type: 'datetime_immutable')]
     private \DateTimeImmutable $createdAt;
@@ -87,6 +99,39 @@ class CouponActivity
     public function setPerUserLimit(?int $perUserLimit): self { $this->perUserLimit = $perUserLimit; return $this->touch(); }
     public function getPerIpLimit(): ?int { return $this->perIpLimit; }
     public function setPerIpLimit(?int $perIpLimit): self { $this->perIpLimit = $perIpLimit; return $this->touch(); }
+    /** @return list<string> */
+    public function getIssuanceChannels(): array
+    {
+        if ($this->issuanceChannels === null) {
+            return self::DEFAULT_CHANNELS;
+        }
+        $channels = [];
+        foreach (self::ALL_CHANNELS as $channel) {
+            if (in_array($channel, $this->issuanceChannels, true)) {
+                $channels[] = $channel;
+            }
+        }
+        return $channels;
+    }
+
+    /** @param list<string> $channels */
+    public function setIssuanceChannels(array $channels): self
+    {
+        $normalized = [];
+        foreach (self::ALL_CHANNELS as $channel) {
+            if (in_array($channel, $channels, true)) {
+                $normalized[] = $channel;
+            }
+        }
+        $this->issuanceChannels = $normalized;
+        return $this->touch();
+    }
+
+    public function allowsIssuanceChannel(string $channel): bool
+    {
+        return in_array($channel, $this->getIssuanceChannels(), true);
+    }
+
     public function getCreatedAt(): \DateTimeImmutable { return $this->createdAt; }
     public function getUpdatedAt(): ?\DateTimeImmutable { return $this->updatedAt; }
 
