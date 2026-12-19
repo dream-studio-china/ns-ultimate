@@ -1,10 +1,12 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import DateTimeField from '../../components/common/DateTimeField.vue'
 import CouponConfigField from '../../components/coupon/CouponConfigField.vue'
 import CouponStoreField from '../../components/coupon/CouponStoreField.vue'
 import { couponTypeFilter, couponTypeOptions, enabledFilter } from '../../components/coupon/coupon-filters.mjs'
 
 const field = (property, label, extra = {}) => ({ property, label: t(label), ...extra })
+const dateTimeField = typeof DateTimeField === 'undefined' ? undefined : DateTimeField
 
 export default {
   Coupon: {
@@ -18,7 +20,7 @@ export default {
         field('storeCode', 'Store code', { component: CouponStoreField, required: false, help: t('Coupon store code help') }),
         field('enabled', 'Enabled', { type: 'boolean', default_value: false }),
         field('validDays', 'Valid days', { type: 'integer', required: false, help: t('Coupon valid days help') }),
-        field('validUntil', 'Valid until', { type: 'datetime', required: false, help: t('Coupon valid until help') })
+        field('validUntil', 'Valid until', { type: 'datetime', component: dateTimeField, required: false, help: t('Coupon valid until help') })
       ]
     },
     list: {

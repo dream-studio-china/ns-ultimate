@@ -397,6 +397,64 @@ test('confirmed table order can only reduce item quantities from the order actio
   await expect(page.locator('.dining-round')).toContainText('×1')
 })
 
+test('a single-item order asks to cancel directly and uses the cancel endpoint after confirmation', async ({ page }) => {
+  const requests = await setup(page, { customerOrder: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+
+  const reduce = page.getByRole('button', { name: '减产品', exact: true })
+  await reduce.click()
+  const confirmDialog = page.getByRole('dialog', { name: '订单只有一个产品，是否直接取消？', exact: true })
+  await expect(confirmDialog).toBeVisible()
+  await expect(confirmDialog.getByRole('button', { name: '确认取消', exact: true })).toBeEnabled()
+  await expect(page.getByRole('dialog', { name: '减少产品数量', exact: true })).toHaveCount(0)
+
+  await confirmDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(confirmDialog).toHaveCount(0)
+  expect(requests.some((request) => request.method === 'POST' && /\/orders\/(?:cancel|quote|replace)$/.test(request.path))).toBe(false)
+
+  await reduce.click()
+  const confirmed = page.getByRole('dialog', { name: '订单只有一个产品，是否直接取消？', exact: true })
+  await confirmed.getByRole('button', { name: '确认取消', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  await expect.poll(() => requests.filter((request) => request.path.endsWith('/orders/cancel')).length).toBe(1)
+  const cancellation = requests.find((request) => request.path.endsWith('/orders/cancel'))!
+  expect(cancellation.body).toMatchObject({
+    orderUuid: orderId,
+    reason: '收银端取消已确认订单',
+    commandUuid: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    version: expect.stringMatching(/^[0-9a-f]{64}$/),
+  })
+  expect(requests.some((request) => request.path.endsWith('/orders/quote') || request.path.endsWith('/orders/replace'))).toBe(false)
+})
+
+test('direct cancellation of a single-item paid-invoice order releases payment first', async ({ page }) => {
+  const requests = await setup(page, { customerOrder: true, invoiceOrder: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '减产品', exact: true }).click()
+  await page.getByRole('dialog', { name: '订单只有一个产品，是否直接取消？', exact: true }).getByRole('button', { name: '确认取消', exact: true }).click()
+
+  await expect.poll(() => requests.filter((request) => request.path.endsWith('/payment/close') || request.path.endsWith('/orders/cancel')).length).toBe(2)
+  const writes = requests.filter((request) => request.path.endsWith('/payment/close') || request.path.endsWith('/orders/cancel'))
+  expect(writes.map((request) => request.path)).toEqual([
+    `/api/v1/store/${storeId}/trade-orders/${orderId}/payment/close`,
+    `/api/v1/store/${storeId}/counter-operations/counters/${counterId}/orders/cancel`,
+  ])
+  expect(writes[0]!.body).toMatchObject({ invoiceUuid: invoiceId, reason: 'Release linked invoice before cancelling order.' })
+  expect(writes[1]!.body).toMatchObject({ orderUuid: orderId, reason: '收银端取消已确认订单' })
+})
+
+test('single-item direct cancellation requires the cancel grant', async ({ page }) => {
+  const requests = await setup(page, { customerOrder: true, editOnly: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '减产品', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: '订单只有一个产品，是否直接取消？', exact: true })
+  await expect(dialog).toContainText('当前账号缺少取消订单权限，请联系管理员开通。')
+  await expect(dialog.getByRole('button', { name: '确认取消', exact: true })).toBeDisabled()
+  expect(requests.some((request) => request.method === 'POST' && /\/orders\/(?:cancel|quote|replace)$/.test(request.path))).toBe(false)
+})
+
 test('table and payment views show original price, discount method, discount amount and actual price', async ({ page }) => {
   await setup(page, { customerOrder: true, discountedOrder: true })
   await viewTable(page)

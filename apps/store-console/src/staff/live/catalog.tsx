@@ -136,8 +136,12 @@ function ProductVisual({ product }: { product: LiveProduct }) {
 function ProductPrices({ api, access, product }: { api: StoreApi; access: StoreAccess; product: LiveProduct }) {
   const { t } = useI18n()
   const enabled = can(access, 'specification', 'read')
+  const canUpdate = can(access, 'specification', 'update')
   const [state, setState] = useState<{ items: LiveSpecification[]; loading: boolean; error: ReturnType<typeof errorKey> | null }>({ items: [], loading: enabled, error: null })
+  const [updating, setUpdating] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<ReturnType<typeof errorKey> | null>(null)
   const request = useRef(0)
+  const updateLock = useRef(false)
   const load = useCallback(async () => {
     if (!enabled) return
     const requestId = ++request.current
@@ -154,11 +158,38 @@ function ProductPrices({ api, access, product }: { api: StoreApi; access: StoreA
     return () => { request.current += 1 }
   }, [load])
   usePageRefresh(load)
+  const updateListing = async (specification: LiveSpecification) => {
+    if (!canUpdate || state.items.length < 2 || updateLock.current) return
+    if (!navigator.onLine) { setActionError('offline'); return }
+    const status = specification.status === 'active' ? 'inactive' : 'active'
+    updateLock.current = true
+    setUpdating(specification.uuid)
+    setActionError(null)
+    try {
+      await api.saveSpecification(product.uuid, specification.uuid, { status })
+      setState((current) => ({ ...current, items: current.items.map((item) => item.uuid === specification.uuid ? { ...item, status } : item) }))
+    } catch (error) {
+      setActionError(errorKey(error))
+    } finally {
+      updateLock.current = false
+      setUpdating(null)
+    }
+  }
   if (!enabled) return null
   if (state.error) return <p className="catalog-product-price-note error" role="alert">{t(state.error)}</p>
   if (state.loading && !state.items.length) return <p className="catalog-product-price-note" role="status">{t('loading')}</p>
   if (!state.items.length) return <p className="catalog-product-price-note">{t('priceNotConfigured')}</p>
-  return <div className="catalog-product-prices" aria-label={`${t('price')} ${product.name}`}>{state.items.map((specification) => <div className={`catalog-product-price ${specification.status === 'inactive' ? 'is-inactive' : ''}`} key={specification.uuid}><span>{specification.name}</span><strong>{formatMoney(specification.price, access.store.currency)}</strong></div>)}</div>
+  return <>
+    <div className="catalog-product-prices" aria-label={`${t('price')} ${product.name}`}>{state.items.map((specification) => {
+      const inactive = specification.status === 'inactive'
+      return <div className={`catalog-product-price ${inactive ? 'is-inactive' : ''}`} key={specification.uuid}>
+        <div className="catalog-product-price-name"><span>{specification.name}</span>{inactive && <small>{t('listingInactive')}</small>}</div>
+        <strong>{formatMoney(specification.price, access.store.currency)}</strong>
+        {canUpdate && state.items.length > 1 && <button type="button" className={`catalog-spec-listing-action ${inactive ? 'is-restore' : ''}`} disabled={updating !== null || state.loading} aria-busy={updating === specification.uuid} aria-label={`${t(inactive ? 'specRelistAction' : 'specUnlistAction')} ${specification.name}`} onClick={() => void updateListing(specification)}>{t(inactive ? 'specRelistAction' : 'specUnlistAction')}</button>}
+      </div>
+    })}</div>
+    {actionError && <p className="catalog-product-price-note error" role="alert">{t(actionError)}</p>}
+  </>
 }
 function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t } = useI18n()
