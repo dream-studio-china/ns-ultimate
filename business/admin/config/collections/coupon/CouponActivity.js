@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import DateTimeField from '../../components/common/DateTimeField.vue'
 import CouponActivityIssueAction from '../../components/coupon/CouponActivityIssueAction.vue'
 import CouponSelectField from '../../components/coupon/CouponSelectField.vue'
 import CouponIssuanceChannelsField from '../../components/coupon/CouponIssuanceChannelsField.vue'
@@ -7,6 +8,7 @@ import CouponIssuanceChannels from '../../components/coupon/CouponIssuanceChanne
 import { enabledFilter, inputFilter } from '../../components/coupon/coupon-filters.mjs'
 
 const field = (property, label, extra = {}) => ({ property, label: t(label), ...extra })
+const dateTimeField = typeof DateTimeField === 'undefined' ? undefined : DateTimeField
 
 export default {
   CouponActivity: {
@@ -17,8 +19,8 @@ export default {
         field('description', 'Description', { type: 'text', required: false }),
         field('couponId', 'Coupon', { component: CouponSelectField, required: true }),
         field('enabled', 'Enabled', { type: 'boolean', default_value: false }),
-        field('startTime', 'Start time', { type: 'datetime', required: false, help: t('Coupon activity time help') }),
-        field('endTime', 'End time', { type: 'datetime', required: false, help: t('Coupon activity time help') }),
+        field('startTime', 'Start time', { type: 'datetime', component: dateTimeField, required: false, help: t('Coupon activity time help') }),
+        field('endTime', 'End time', { type: 'datetime', component: dateTimeField, required: false, help: t('Coupon activity time help') }),
         field('totalLimit', 'Total limit', { type: 'integer', required: false, help: t('Coupon activity limit help') }),
         field('perUserLimit', 'Per-user limit', { type: 'integer', required: false, help: t('Coupon activity limit help') }),
         field('perIpLimit', 'Per-IP limit', { type: 'integer', required: false, help: t('Coupon activity limit help') }),
