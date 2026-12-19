@@ -52,6 +52,24 @@ final class CouponActivityService extends BaseService
                 }
             }
         }
+        if (array_key_exists('issuanceChannels', $data)) {
+            $channels = $data['issuanceChannels'];
+            if (!is_array($channels) || !array_is_list($channels) || $channels === []) {
+                throw new ValidatorException('Coupon activity issuanceChannels must be a non-empty list.');
+            }
+            foreach ($channels as $channel) {
+                if (!is_string($channel) || !in_array($channel, CouponActivity::ALL_CHANNELS, true)) {
+                    throw new ValidatorException('Coupon activity issuanceChannels contains an unsupported channel.');
+                }
+            }
+            $normalized = [];
+            foreach (CouponActivity::ALL_CHANNELS as $channel) {
+                if (in_array($channel, $channels, true)) {
+                    $normalized[] = $channel;
+                }
+            }
+            $data['issuanceChannels'] = $normalized;
+        }
 
         $name = array_key_exists('name', $data) ? $data['name'] : $object->getName();
         if (!is_string($name) || $name === '') {

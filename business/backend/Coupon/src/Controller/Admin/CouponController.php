@@ -13,6 +13,8 @@ use App\Core\View\ListApiViewMixin;
 use App\Core\View\UpdateApiViewMixin;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
+use NsUltimate\Business\Coupon\Contract\CouponUsageGuardInterface;
+use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 use NsUltimate\Business\Coupon\Entity\Coupon;
 use NsUltimate\Business\Coupon\Entity\CouponActivity;
 use NsUltimate\Business\Coupon\Entity\UserCoupon;
@@ -38,11 +40,14 @@ final class CouponController extends RestController
     /** @var list<string> */
     protected array $acceptedUpdateProperties = ['name', 'description', 'type', 'config', 'storeCode', 'enabled', 'validDays', 'validUntil'];
 
+    /** @param iterable<CouponUsageGuardInterface> $usageGuards */
     public function __construct(
         protected readonly CouponService $service,
         private readonly CouponPresenter $presenter,
         private readonly CouponTypeRegistry $types,
         private readonly EntityManagerInterface $em,
+        #[AutowireIterator('ns.coupon.usage_guard')]
+        private readonly iterable $usageGuards = [],
     ) {
     }
 
@@ -82,6 +87,13 @@ final class CouponController extends RestController
         }
         if ($entity instanceof Coupon && $this->em->getRepository(CouponActivity::class)->count(['coupon' => $entity]) > 0) {
             return $this->warning('coupon_has_activities', 409, '', 409);
+        }
+        if ($entity instanceof Coupon) {
+            foreach ($this->usageGuards as $guard) {
+                if ($guard instanceof CouponUsageGuardInterface && ($warning = $guard->couponDeletionWarning($entity)) !== null) {
+                    return $this->warning($warning, 409, '', 409);
+                }
+            }
         }
         return null;
     }

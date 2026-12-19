@@ -64,6 +64,8 @@ final class CouponActivityClaimer
             $reason = null;
             if (!$activity->isEnabled()) {
                 $reason = 'coupon_activity_disabled';
+            } elseif (!$activity->allowsIssuanceChannel(CouponActivity::CHANNEL_SELF_CLAIM)) {
+                $reason = 'coupon_activity_self_claim_disabled';
             } elseif (!$coupon instanceof Coupon || !$coupon->isEnabled()) {
                 $reason = 'coupon_definition_disabled';
             } elseif ($coupon->getValidUntil() !== null && $now > $coupon->getValidUntil()) {
@@ -143,6 +145,9 @@ final class CouponActivityClaimer
             if (!$locked->isEnabled()) {
                 throw new CouponException('coupon_activity_disabled');
             }
+            if (!$locked->allowsIssuanceChannel(CouponActivity::CHANNEL_ADMIN)) {
+                throw new CouponException('coupon_activity_admin_issue_disabled');
+            }
             $coupon = $locked->getCoupon();
             if ($coupon === null) {
                 throw new CouponException('coupon_activity_coupon_missing');
@@ -185,6 +190,117 @@ final class CouponActivityClaimer
                     true,
                 );
                 $this->em->persist(new CouponActivityClaim($locked, $user, '', $userCoupon->getUuid(), $now, 'admin'));
+                $issued[] = $userCoupon;
+            }
+            $this->em->flush();
+            return $issued;
+        });
+    }
+
+    /**
+     * Non-mutating lottery availability check used during draw eligibility evaluation.
+     *
+     * @return array{available: bool, reason: ?string}
+     */
+    public function lotteryEligibility(CouponActivity $activity, User $user, int $quantity, ?\DateTimeImmutable $now = null): array
+    {
+        if ($quantity < 1) {
+            throw new \InvalidArgumentException('Coupon lottery quantity must be positive.');
+        }
+        $now ??= new \DateTimeImmutable();
+        $reason = null;
+        $coupon = $activity->getCoupon();
+        if (!$activity->isEnabled()) {
+            $reason = 'coupon_activity_disabled';
+        } elseif (!$coupon instanceof Coupon || !$coupon->isEnabled()) {
+            $reason = 'coupon_definition_disabled';
+        } elseif ($coupon->getValidUntil() !== null && $now > $coupon->getValidUntil()) {
+            $reason = 'coupon_definition_expired';
+        } elseif ($activity->getStartTime() !== null && $now < $activity->getStartTime()) {
+            $reason = 'coupon_activity_not_started';
+        } elseif ($activity->getEndTime() !== null && $now > $activity->getEndTime()) {
+            $reason = 'coupon_activity_ended';
+        } elseif (!$activity->allowsIssuanceChannel(CouponActivity::CHANNEL_LOTTERY)) {
+            $reason = 'coupon_activity_lottery_disabled';
+        } else {
+            $counts = $this->claimCounts([$activity], $user, null)[$activity->getUuid()]
+                ?? ['claimedCount' => 0, 'userClaimedCount' => 0];
+            if ($activity->getTotalLimit() !== null && $counts['claimedCount'] + $quantity > $activity->getTotalLimit()) {
+                $reason = 'coupon_activity_total_limit_reached';
+            } elseif ($activity->getPerUserLimit() !== null && ($counts['userClaimedCount'] ?? 0) + $quantity > $activity->getPerUserLimit()) {
+                $reason = 'coupon_activity_user_limit_reached';
+            }
+        }
+        return ['available' => $reason === null, 'reason' => $reason];
+    }
+
+    /**
+     * Issue one or more coupons for a lottery award through the activity's shared limits.
+     * The caller may already own a transaction; this method then participates in it and
+     * leaves commit/rollback to the outer draw transaction.
+     *
+     * @return list<UserCoupon>
+     */
+    public function issueForLottery(
+        CouponActivity $activity,
+        User $user,
+        int $quantity,
+        string $sourceReference,
+        ?\DateTimeImmutable $now = null,
+    ): array {
+        if ($quantity < 1 || $quantity > 100) {
+            throw new \InvalidArgumentException('Coupon lottery quantity must be between 1 and 100.');
+        }
+        if ($sourceReference === '' || strlen($sourceReference) > 100) {
+            throw new \InvalidArgumentException('Coupon lottery source reference must be 1-100 bytes.');
+        }
+        $now ??= new \DateTimeImmutable();
+        return $this->inTransaction(function () use ($activity, $user, $quantity, $sourceReference, $now): array {
+            $locked = $this->lockedActivity($activity->getUuid());
+            if (!$locked->isEnabled()) {
+                throw new CouponException('coupon_activity_disabled');
+            }
+            if (!$locked->allowsIssuanceChannel(CouponActivity::CHANNEL_LOTTERY)) {
+                throw new CouponException('coupon_activity_lottery_disabled');
+            }
+            $coupon = $locked->getCoupon();
+            if ($coupon === null) {
+                throw new CouponException('coupon_activity_coupon_missing');
+            }
+            if (!$coupon->isEnabled()) {
+                throw new CouponException('coupon_definition_disabled');
+            }
+            if ($coupon->getValidUntil() !== null && $now > $coupon->getValidUntil()) {
+                throw new CouponException('coupon_definition_expired');
+            }
+            if ($locked->getStartTime() !== null && $now < $locked->getStartTime()) {
+                throw new CouponException('coupon_activity_not_started');
+            }
+            if ($locked->getEndTime() !== null && $now > $locked->getEndTime()) {
+                throw new CouponException('coupon_activity_ended');
+            }
+            $counts = $this->claimCounts([$locked], $user, null)[$locked->getUuid()]
+                ?? ['claimedCount' => 0, 'userClaimedCount' => 0];
+            if ($locked->getTotalLimit() !== null && $counts['claimedCount'] + $quantity > $locked->getTotalLimit()) {
+                throw new CouponException('coupon_activity_total_limit_reached');
+            }
+            if ($locked->getPerUserLimit() !== null && ($counts['userClaimedCount'] ?? 0) + $quantity > $locked->getPerUserLimit()) {
+                throw new CouponException('coupon_activity_user_limit_reached');
+            }
+            $issued = [];
+            for ($index = 0; $index < $quantity; $index++) {
+                $userCoupon = $this->issuer->issue(
+                    $coupon,
+                    $user,
+                    [
+                        'source' => 'lottery',
+                        'couponActivityUuid' => $locked->getUuid(),
+                        'sourceReference' => $sourceReference,
+                    ],
+                    $now,
+                    true,
+                );
+                $this->em->persist(new CouponActivityClaim($locked, $user, '', $userCoupon->getUuid(), $now, 'lottery', $sourceReference));
                 $issued[] = $userCoupon;
             }
             $this->em->flush();
