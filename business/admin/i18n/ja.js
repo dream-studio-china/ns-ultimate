@@ -1084,5 +1084,12 @@ export default {
   'Optional note': 'メモ（任意）',
   Pending: '未引換',
   'Redeem award': '賞品を引き換える',
-  'Redemption lookup help': '店舗を選択して引換コードを入力し、引換可能な賞品と状態を確認します。'
+  'Redemption lookup help': '店舗を選択して引換コードを入力し、引換可能な賞品と状態を確認します。',
+  'Status available': '利用可能',
+  'Status locked': 'ロック中',
+  'Status redeemed': '利用済み',
+  'Status void': '無効',
+  'Status expired': '期限切れ',
+  'Status released': '解放済み',
+  'Status refunded': '返金済み'
 }

@@ -1275,5 +1275,12 @@ export default {
   'Optional note': '备注（可选）',
   Pending: '待领取',
   'Redeem award': '核销奖品',
-  'Redemption lookup help': '选择门店并输入中奖核销码，查询可核销的奖品与状态。'
+  'Redemption lookup help': '选择门店并输入中奖核销码，查询可核销的奖品与状态。',
+  'Status available': '可用',
+  'Status locked': '已锁定',
+  'Status redeemed': '已核销',
+  'Status void': '已作废',
+  'Status expired': '已过期',
+  'Status released': '已释放',
+  'Status refunded': '已退款'
 }

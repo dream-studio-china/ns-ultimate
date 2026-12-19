@@ -1086,5 +1086,12 @@ export default {
   'Optional note': 'Optional note',
   Pending: 'Pending',
   'Redeem award': 'Redeem award',
-  'Redemption lookup help': 'Redemption lookup help'
+  'Redemption lookup help': 'Redemption lookup help',
+  'Status available': 'Available',
+  'Status locked': 'Locked',
+  'Status redeemed': 'Redeemed',
+  'Status void': 'Void',
+  'Status expired': 'Expired',
+  'Status released': 'Released',
+  'Status refunded': 'Refunded'
 }

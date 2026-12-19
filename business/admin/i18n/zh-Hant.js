@@ -1083,5 +1083,12 @@ export default {
   'Optional note': '備註（選填）',
   Pending: '待領取',
   'Redeem award': '核銷獎品',
-  'Redemption lookup help': '選擇門市並輸入中獎核銷碼，查詢可核銷的獎品與狀態。'
+  'Redemption lookup help': '選擇門市並輸入中獎核銷碼，查詢可核銷的獎品與狀態。',
+  'Status available': '可用',
+  'Status locked': '已鎖定',
+  'Status redeemed': '已核銷',
+  'Status void': '已作廢',
+  'Status expired': '已過期',
+  'Status released': '已釋放',
+  'Status refunded': '已退款'
 }
