@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import { textFilter, dateFromFilter, dateToFilter, campaignSelectFilter, storeSelectFilter } from '../../components/lottery/lottery-filters.mjs'
 import LotteryItemSnapshotDisplay from '../../components/lottery/LotteryItemSnapshotDisplay.vue'
 
 const field = (property, label, extra = {}) => {
@@ -40,6 +41,15 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: readOnly,
+      list_filter: {
+        campaignId: campaignSelectFilter(t('Campaign'), "entity.getAward().getCampaign().getId() == :value"),
+        user: textFilter(t('User'), "entity.getAward().getUser().getUsername() matches ':value'"),
+        storeUuid: storeSelectFilter(t('Store'), "entity.getStore().getUuid() == ':value'"),
+        actorUsername: textFilter(t('Operator'), "entity.getActorUsername() matches ':value'"),
+        note: textFilter(t('Note'), "entity.getNote() matches ':value'"),
+        redeemedFrom: dateFromFilter(t('Redeemed from'), 'entity.getRedeemedAt()'),
+        redeemedTo: dateToFilter(t('Redeemed to'), 'entity.getRedeemedAt()')
+      },
       list_display: [
         field('id', 'ID'),
         field('campaignName', 'Campaign'),

@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import { textFilter, booleanFilter, campaignSelectFilter, prizeSelectFilter, redemptionScopeFilter } from '../../components/lottery/lottery-filters.mjs'
 import LotteryCampaignSelectField from '../../components/lottery/LotteryCampaignSelectField.vue'
 import LotteryPrizeSelectField from '../../components/lottery/LotteryPrizeSelectField.vue'
 import LotteryStoresField from '../../components/lottery/LotteryStoresField.vue'
@@ -47,6 +48,13 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: ['batch_edit'],
+      list_filter: {
+        campaignId: campaignSelectFilter(t('Campaign')),
+        prizeId: prizeSelectFilter(t('Reusable prize')),
+        displayName: textFilter(t('Display name'), "entity.getDisplayName() matches ':value'"),
+        enabled: booleanFilter(t('Enabled')),
+        redemptionScope: redemptionScopeFilter()
+      },
       list_display: [
         field('id', 'ID'),
         field('campaignName', 'Campaign'),

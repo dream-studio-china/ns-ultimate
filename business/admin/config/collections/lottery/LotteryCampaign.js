@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import { textFilter, booleanFilter, choiceFilter, storeSelectFilter, probabilityModeFilter } from '../../components/lottery/lottery-filters.mjs'
 import LotteryStoreField from '../../components/lottery/LotteryStoreField.vue'
 import LotteryTimezoneField from '../../components/lottery/LotteryTimezoneField.vue'
 import LotteryStoresField from '../../components/lottery/LotteryStoresField.vue'
@@ -50,6 +51,14 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: ['batch_edit'],
+      list_filter: {
+        name: textFilter(t('Name'), "entity.getName() matches ':value'"),
+        storeUuid: storeSelectFilter(t('Store'), "entity.getStore().getUuid() == ':value'"),
+        timezone: textFilter(t('Timezone'), "entity.getTimezone() matches ':value'"),
+        enabled: booleanFilter(t('Enabled')),
+        probabilityMode: probabilityModeFilter(),
+        defaultRedemptionMode: choiceFilter(t('Default redemption scope'), "entity.getDefaultRedemptionMode() == ':value'", scopeOptions)
+      },
       list_display: [
         field('id', 'ID'),
         field('name', 'Name'),

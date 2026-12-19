@@ -1047,5 +1047,17 @@ export default {
   'Store UUID': 'Store UUID',
   'Total weight': 'Total weight',
   Weight: 'Weight',
-  'Lottery management': 'Lottery management'
+  'Lottery management': 'Lottery management',
+  'Campaign prizes': 'Campaign prizes',
+  'Created from': 'Created from',
+  'Created to': 'Created to',
+  'Drawn from': 'Drawn from',
+  'Drawn to': 'Drawn to',
+  'Lottery awards': 'Lottery awards',
+  'Lottery campaigns': 'Lottery campaigns',
+  'Lottery draws': 'Lottery draws',
+  'Lottery redemptions': 'Lottery redemptions',
+  No: 'No',
+  'Redeemed from': 'Redeemed from',
+  'Redeemed to': 'Redeemed to'
 }

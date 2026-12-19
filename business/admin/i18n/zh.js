@@ -1237,5 +1237,16 @@ export default {
   'Store UUID': '门店 UUID',
   'Total weight': '总权重',
   Weight: '权重',
-  'Lottery management': '抽奖管理'
+  'Lottery management': '抽奖管理',
+  'Campaign prizes': '活动奖项',
+  'Created to': '创建时间止',
+  'Drawn from': '抽奖时间起',
+  'Drawn to': '抽奖时间止',
+  'Lottery awards': '中奖记录',
+  'Lottery campaigns': '抽奖活动',
+  'Lottery draws': '抽奖记录',
+  'Lottery redemptions': '核销记录',
+  No: '否',
+  'Redeemed from': '核销时间起',
+  'Redeemed to': '核销时间止'
 }

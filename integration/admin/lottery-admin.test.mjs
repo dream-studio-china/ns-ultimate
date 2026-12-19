@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync, existsSync } from 'node:fs'
 import { lotteryMessages } from '../../business/admin/i18n/lottery.js'
+import { awardStatusExpression } from '../../business/admin/config/components/lottery/lottery-filter-expressions.mjs'
 import en from '../../business/admin/i18n/en.js'
 import zh from '../../business/admin/i18n/zh.js'
 import zhHant from '../../business/admin/i18n/zh-Hant.js'
@@ -48,9 +49,21 @@ test('lottery collections use standard entity prefixes and plurals', () => {
   const campaignPrize = read('config/collections/lottery/LotteryCampaignPrize.js')
   assert.match(campaignPrize, /campaignId/)
   assert.match(campaignPrize, /prizeId/)
+  for (const file of ['LotteryCampaign.js', 'LotteryPrize.js', 'LotteryCampaignPrize.js', 'LotteryDraw.js', 'LotteryAward.js', 'LotteryRedemption.js']) {
+    assert.match(read(`config/collections/lottery/${file}`), /list_filter: \{/)
+  }
   for (const readOnly of ['LotteryDraw.js', 'LotteryAward.js', 'LotteryRedemption.js']) {
     assert.match(read(`config/collections/lottery/${readOnly}`), /disabled_actions: readOnly/)
   }
+})
+
+test('award status filter derives all statuses from one UTC timestamp', () => {
+  const expression = awardStatusExpression(new Date('2026-12-19T08:09:10Z'))
+  assert.match(expression, /getHasPhysical\(\) == 0 && ':value' == 'completed'/)
+  assert.match(expression, /getRedeemedAt\(\) && ':value' == 'redeemed'/)
+  assert.match(expression, /getExpiresAt\(\) >= '2026-12-19 08:09:10'/)
+  assert.match(expression, /getExpiresAt\(\) < '2026-12-19 08:09:10'/)
+  assert.equal((expression.match(/:value/g) || []).length, 4)
 })
 
 test('lottery collection and component labels exist in every business locale', () => {
@@ -58,8 +71,9 @@ test('lottery collection and component labels exist in every business locale', (
   for (const file of ['LotteryCampaign.js', 'LotteryPrize.js', 'LotteryCampaignPrize.js', 'LotteryDraw.js', 'LotteryAward.js', 'LotteryRedemption.js']) {
     const source = read(`config/collections/lottery/${file}`)
     for (const match of source.matchAll(/field\('[A-Za-z0-9_]+',\s*'([^']+)'/g)) keys.add(match[1])
+    for (const match of source.matchAll(/\bt\('([^']+)'\)/g)) keys.add(match[1])
   }
-  for (const file of ['LotteryPrizeItemsField.vue', 'LotteryStoreField.vue', 'LotteryStoresField.vue', 'LotteryTimezoneField.vue', 'LotteryCampaignSelectField.vue', 'LotteryPrizeSelectField.vue', 'LotteryGrantsDisplay.vue', 'LotteryItemSnapshotDisplay.vue']) {
+  for (const file of ['lottery-filters.mjs', 'LotteryPrizeItemsField.vue', 'LotteryStoreField.vue', 'LotteryStoresField.vue', 'LotteryTimezoneField.vue', 'LotteryCampaignSelectField.vue', 'LotteryPrizeSelectField.vue', 'LotteryGrantsDisplay.vue', 'LotteryItemSnapshotDisplay.vue']) {
     const source = read(`config/components/lottery/${file}`)
     for (const match of source.matchAll(/(?:\$t|\bt)\(['"]([^'"]+)['"]/g)) keys.add(match[1])
   }

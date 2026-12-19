@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import { textFilter, booleanFilter, choiceFilter } from '../../components/lottery/lottery-filters.mjs'
 import LotteryPrizeItemsField from '../../components/lottery/LotteryPrizeItemsField.vue'
 import LotteryPrizeItemsDisplay from '../../components/lottery/LotteryPrizeItemsDisplay.js'
 import LotteryJsonDisplay from '../../components/lottery/LotteryJsonDisplay.vue'
@@ -28,6 +29,14 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: ['batch_edit'],
+      list_filter: {
+        name: textFilter(t('Name'), "entity.getName() matches ':value'"),
+        enabled: booleanFilter(t('Enabled')),
+        rewardType: choiceFilter(t('Reward type'), "entity.getItems().getType() == ':value'", [
+          { value: 'physical', label: t('Physical item') },
+          { value: 'coupon', label: t('Coupon') }
+        ])
+      },
       list_display: [
         field('id', 'ID'),
         field('name', 'Name'),

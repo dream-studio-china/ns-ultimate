@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import { textFilter, dateFromFilter, dateToFilter, campaignSelectFilter, awardStatusFilter, redemptionScopeFilter } from '../../components/lottery/lottery-filters.mjs'
 import LotteryAwardStatusLabel from '../../components/lottery/LotteryAwardStatusLabel.js'
 import LotteryRedemptionScopeLabel from '../../components/lottery/LotteryRedemptionScopeLabel.js'
 import LotteryGrantsDisplay from '../../components/lottery/LotteryGrantsDisplay.vue'
@@ -49,6 +50,16 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: readOnly,
+      list_filter: {
+        campaignId: campaignSelectFilter(t('Campaign')),
+        user: textFilter(t('User'), "entity.getUser().getUsername() matches ':value'"),
+        prizeName: textFilter(t('Prize'), "entity.getPrizeName() matches ':value'"),
+        status: awardStatusFilter(),
+        redemptionScope: redemptionScopeFilter(),
+        redemptionCode: textFilter(t('Redemption code'), "entity.getRedemptionCode() matches ':value'"),
+        createdFrom: dateFromFilter(t('Created from'), 'entity.getCreatedAt()'),
+        createdTo: dateToFilter(t('Created to'), 'entity.getCreatedAt()')
+      },
       list_display: [
         field('id', 'ID'),
         field('campaignName', 'Campaign'),

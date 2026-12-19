@@ -244,6 +244,12 @@ const labels = {
   "Updated at": ["Updated at", "更新时间", "更新時間", "更新日時"],
   "Failed to load stores": ["Failed to load stores", "加载门店失败。", "載入門市失敗。", "店舗の読み込みに失敗しました。"],
   "Failed to load coupon activities": ["Failed to load coupon activities", "加载优惠券活动失败。", "載入優惠券活動失敗。", "クーポン活動の読み込みに失敗しました。"],
+  "Created from": ["Created from", "创建时间起", "建立時間起", "作成日時（開始）"],
+  "Created to": ["Created to", "创建时间止", "建立時間止", "作成日時（終了）"],
+  "Drawn from": ["Drawn from", "抽奖时间起", "抽獎時間起", "抽選日時（開始）"],
+  "Drawn to": ["Drawn to", "抽奖时间止", "抽獎時間止", "抽選日時（終了）"],
+  "Redeemed from": ["Redeemed from", "核销时间起", "核銷時間起", "引換日時（開始）"],
+  "Redeemed to": ["Redeemed to", "核销时间止", "核銷時間止", "引換日時（終了）"],
 }
 
 export const lotteryMessages = locale => Object.fromEntries(

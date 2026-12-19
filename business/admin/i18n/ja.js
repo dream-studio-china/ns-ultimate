@@ -1045,5 +1045,17 @@ export default {
   'Store UUID': '店舗 UUID',
   'Total weight': '総重み',
   Weight: '重み',
-  'Lottery management': '抽選管理'
+  'Lottery management': '抽選管理',
+  'Campaign prizes': 'キャンペーン賞',
+  'Created from': '作成日時（開始）',
+  'Created to': '作成日時（終了）',
+  'Drawn from': '抽選日時（開始）',
+  'Drawn to': '抽選日時（終了）',
+  'Lottery awards': '当選記録',
+  'Lottery campaigns': '抽選キャンペーン',
+  'Lottery draws': '抽選記録',
+  'Lottery redemptions': '引換記録',
+  No: 'いいえ',
+  'Redeemed from': '引換日時（開始）',
+  'Redeemed to': '引換日時（終了）'
 }

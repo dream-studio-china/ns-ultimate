@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import { textFilter, choiceFilter, dateFromFilter, dateToFilter, campaignSelectFilter, storeSelectFilter, probabilityModeFilter } from '../../components/lottery/lottery-filters.mjs'
 import LotteryDrawResultLabel from '../../components/lottery/LotteryDrawResultLabel.js'
 import LotteryModeLabel from '../../components/lottery/LotteryModeLabel.js'
 
@@ -43,6 +44,19 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: readOnly,
+      list_filter: {
+        campaignId: campaignSelectFilter(t('Campaign')),
+        user: textFilter(t('User'), "entity.getUser().getUsername() matches ':value'"),
+        result: choiceFilter(t('Result'), "entity.getResult() == ':value'", [
+          { value: 'prize', label: t('Prize') },
+          { value: 'no_prize', label: t('No prize') }
+        ]),
+        probabilityMode: probabilityModeFilter(),
+        storeUuid: storeSelectFilter(t('Store'), "entity.getStoreUuid() == ':value'"),
+        businessDate: textFilter(t('Business date'), "entity.getBusinessDate() matches ':value'"),
+        drawnFrom: dateFromFilter(t('Drawn from'), 'entity.getDrawnAt()'),
+        drawnTo: dateToFilter(t('Drawn to'), 'entity.getDrawnAt()')
+      },
       list_display: [
         field('id', 'ID'),
         field('campaignName', 'Campaign'),
