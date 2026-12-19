@@ -1057,5 +1057,19 @@ export default {
   'Lottery redemptions': '引換記録',
   No: 'いいえ',
   'Redeemed from': '引換日時（開始）',
-  'Redeemed to': '引換日時（終了）'
+  'Redeemed to': '引換日時（終了）',
+  'Awarded / total': '発行済 / 上限',
+  Awards: '当選記録',
+  'Campaign statistics': 'キャンペーン統計',
+  'Configured probability': '設定確率',
+  'Daily awarded / limit': '本日発行済 / 日次上限',
+  Draws: '抽選回数',
+  Loading: '読み込み中…',
+  'No data': 'データがありません',
+  'No-prize draws': 'はずれ回数',
+  'No-prize probability': 'はずれ確率',
+  'Online only awards': 'オンラインのみ当選',
+  'Prize draws': '当選回数',
+  'Probability preview': '確率プレビュー',
+  'Probability preview help': '設定済みの重みで計算した目安です。実際の抽選では無効・上限到達・期間外・クーポン発行不可の賞を除外します。'
 }

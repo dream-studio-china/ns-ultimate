@@ -72,7 +72,8 @@ The composed admin adds a Lottery management menu using the same standard Core c
 
 - Collections under `business/admin/config/collections/lottery/`: `LotteryCampaign`, `LotteryPrize`, `LotteryCampaignPrize`, `LotteryDraw`, `LotteryAward` and `LotteryRedemption`. Every list defines Core `list_filter` controls (text, select, boolean, campaign/prize/store option filters and date ranges) driven by standard `@filter` expressions; award status is derived from physical/redemption/expiry columns with a UTC timestamp. Routes are generated with the Coupon-style `...r(...)` entries in `business/admin/router.js`; writable collections open standard list/detail/create/edit/delete pages and the three history collections have all mutating actions disabled.
 - Custom fields and displays under `business/admin/config/components/lottery/`: single-store and store multi-select pickers, timezone input, campaign/prize selectors, combination reward-item editor, mode/scope/status/result labels, grant table, item snapshot table and JSON configuration display.
-- No custom Lottery feature panels, custom admin endpoints or nested campaign-prize routes remain. The admin does not offer points, redemption confirmation or award mutation.
+- The campaign list toolbar provides standard action components for campaign statistics (calling the summary API) and a configured-weight probability/no-prize preview dialog (pure helper `lottery-preview.mjs`).
+- No custom Lottery feature panels, custom admin endpoints or nested campaign-prize routes remain. The admin does not offer points or award mutation.
 - Coupon activity forms expose the issuance-channel field through `business/admin/config/components/coupon/CouponIssuanceChannelsField.vue`.
 
 ## Concurrency and limitations

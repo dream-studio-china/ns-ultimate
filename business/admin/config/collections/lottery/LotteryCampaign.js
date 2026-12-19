@@ -6,6 +6,8 @@ import LotteryTimezoneField from '../../components/lottery/LotteryTimezoneField.
 import LotteryStoresField from '../../components/lottery/LotteryStoresField.vue'
 import LotteryModeLabel from '../../components/lottery/LotteryModeLabel.js'
 import LotteryRedemptionScopeLabel from '../../components/lottery/LotteryRedemptionScopeLabel.js'
+import LotteryCampaignSummaryAction from '../../components/lottery/LotteryCampaignSummaryAction.vue'
+import LotteryProbabilityPreviewAction from '../../components/lottery/LotteryProbabilityPreviewAction.vue'
 
 const field = (property, label, extra = {}) => {
   const { field_options: fieldOptions = {}, ...rest } = extra
@@ -51,6 +53,10 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: ['batch_edit'],
+      actions: [
+        { name: 'lottery-campaign-statistics', position: 'top', component: LotteryCampaignSummaryAction },
+        { name: 'lottery-probability-preview', position: 'top', component: LotteryProbabilityPreviewAction }
+      ],
       list_filter: {
         name: textFilter(t('Name'), "entity.getName() matches ':value'"),
         storeUuid: storeSelectFilter(t('Store'), "entity.getStore().getUuid() == ':value'"),

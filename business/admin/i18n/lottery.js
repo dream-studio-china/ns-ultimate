@@ -250,6 +250,9 @@ const labels = {
   "Drawn to": ["Drawn to", "抽奖时间止", "抽獎時間止", "抽選日時（終了）"],
   "Redeemed from": ["Redeemed from", "核销时间起", "核銷時間起", "引換日時（開始）"],
   "Redeemed to": ["Redeemed to", "核销时间止", "核銷時間止", "引換日時（終了）"],
+  "Loading": ["Loading", "加载中…", "載入中…", "読み込み中…"],
+  "No data": ["No data", "暂无数据", "暫無資料", "データがありません"],
+  "Close": ["Close", "关闭", "關閉", "閉じる"],
 }
 
 export const lotteryMessages = locale => Object.fromEntries(

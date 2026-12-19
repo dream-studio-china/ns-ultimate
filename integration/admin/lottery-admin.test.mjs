@@ -3,6 +3,7 @@ import test from 'node:test'
 import { readFileSync, existsSync } from 'node:fs'
 import { lotteryMessages } from '../../business/admin/i18n/lottery.js'
 import { awardStatusExpression } from '../../business/admin/config/components/lottery/lottery-filter-expressions.mjs'
+import { formatProbability, probabilityPreview } from '../../business/admin/config/components/lottery/lottery-preview.mjs'
 import en from '../../business/admin/i18n/en.js'
 import zh from '../../business/admin/i18n/zh.js'
 import zhHant from '../../business/admin/i18n/zh-Hant.js'
@@ -57,6 +58,34 @@ test('lottery collections use standard entity prefixes and plurals', () => {
   }
 })
 
+test('configured probability preview covers fixed and weighted formulas', () => {
+  const fixed = probabilityPreview({ probabilityMode: 'fixed' }, [
+    { displayName: 'First', weight: 500000 },
+    { displayName: 'Second', weight: 250000 }
+  ])
+  assert.equal(fixed.mode, 'fixed')
+  assert.equal(fixed.totalWeight, 1000000)
+  assert.deepEqual(fixed.rows.map(row => row.probability), [0.5, 0.25])
+  assert.equal(fixed.noPrizeProbability, 0.25)
+  assert.equal(formatProbability(fixed.rows[0].probability), '50%')
+  assert.equal(formatProbability(fixed.noPrizeProbability), '25%')
+
+  const weighted = probabilityPreview({ probabilityMode: 'weighted', noPrizeWeight: 5 }, [
+    { displayName: 'First', weight: 2 },
+    { displayName: 'Second', weight: 3 }
+  ])
+  assert.equal(weighted.mode, 'weighted')
+  assert.equal(weighted.totalWeight, 10)
+  assert.deepEqual(weighted.rows.map(row => row.probability), [0.2, 0.3])
+  assert.equal(weighted.noPrizeProbability, 0.5)
+  assert.equal(formatProbability(0.000001), '0.0001%')
+  assert.equal(formatProbability(0), '0%')
+
+  const empty = probabilityPreview({ probabilityMode: 'weighted', noPrizeWeight: 0 }, [])
+  assert.equal(empty.noPrizeProbability, 0)
+  assert.deepEqual(empty.rows, [])
+})
+
 test('award status filter derives all statuses from one UTC timestamp', () => {
   const expression = awardStatusExpression(new Date('2026-12-19T08:09:10Z'))
   assert.match(expression, /getHasPhysical\(\) == 0 && ':value' == 'completed'/)
@@ -73,7 +102,7 @@ test('lottery collection and component labels exist in every business locale', (
     for (const match of source.matchAll(/field\('[A-Za-z0-9_]+',\s*'([^']+)'/g)) keys.add(match[1])
     for (const match of source.matchAll(/\bt\('([^']+)'\)/g)) keys.add(match[1])
   }
-  for (const file of ['lottery-filters.mjs', 'LotteryPrizeItemsField.vue', 'LotteryStoreField.vue', 'LotteryStoresField.vue', 'LotteryTimezoneField.vue', 'LotteryCampaignSelectField.vue', 'LotteryPrizeSelectField.vue', 'LotteryGrantsDisplay.vue', 'LotteryItemSnapshotDisplay.vue']) {
+  for (const file of ['lottery-filters.mjs', 'LotteryPrizeItemsField.vue', 'LotteryStoreField.vue', 'LotteryStoresField.vue', 'LotteryTimezoneField.vue', 'LotteryCampaignSelectField.vue', 'LotteryPrizeSelectField.vue', 'LotteryGrantsDisplay.vue', 'LotteryItemSnapshotDisplay.vue', 'LotteryCampaignSummaryAction.vue', 'LotteryProbabilityPreviewAction.vue']) {
     const source = read(`config/components/lottery/${file}`)
     for (const match of source.matchAll(/(?:\$t|\bt)\(['"]([^'"]+)['"]/g)) keys.add(match[1])
   }

@@ -1248,5 +1248,19 @@ export default {
   'Lottery redemptions': '核销记录',
   No: '否',
   'Redeemed from': '核销时间起',
-  'Redeemed to': '核销时间止'
+  'Redeemed to': '核销时间止',
+  'Awarded / total': '已发放 / 总量',
+  Awards: '中奖记录',
+  'Campaign statistics': '活动统计',
+  'Configured probability': '配置概率',
+  'Daily awarded / limit': '今日已发 / 每日上限',
+  Draws: '抽奖次数',
+  Loading: '加载中…',
+  'No data': '暂无数据',
+  'No-prize draws': '未中奖次数',
+  'No-prize probability': '未中奖概率',
+  'Online only awards': '纯线上中奖',
+  'Prize draws': '中奖次数',
+  'Probability preview': '概率预览',
+  'Probability preview help': '预览按已配置权重计算；实际抽奖时会排除停用、超限、不在时间窗或优惠券不可发放的奖项。'
 }

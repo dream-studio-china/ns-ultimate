@@ -1059,5 +1059,19 @@ export default {
   'Lottery redemptions': 'Lottery redemptions',
   No: 'No',
   'Redeemed from': 'Redeemed from',
-  'Redeemed to': 'Redeemed to'
+  'Redeemed to': 'Redeemed to',
+  'Awarded / total': 'Awarded / total',
+  Awards: 'Awards',
+  'Campaign statistics': 'Campaign statistics',
+  'Configured probability': 'Configured probability',
+  'Daily awarded / limit': 'Daily awarded / limit',
+  Draws: 'Draws',
+  Loading: 'Loading',
+  'No data': 'No data',
+  'No-prize draws': 'No-prize draws',
+  'No-prize probability': 'No-prize probability',
+  'Online only awards': 'Online only awards',
+  'Prize draws': 'Prize draws',
+  'Probability preview': 'Probability preview',
+  'Probability preview help': 'Probability preview help'
 }

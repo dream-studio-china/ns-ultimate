@@ -1056,5 +1056,19 @@ export default {
   'Lottery redemptions': '核銷記錄',
   No: '否',
   'Redeemed from': '核銷時間起',
-  'Redeemed to': '核銷時間止'
+  'Redeemed to': '核銷時間止',
+  'Awarded / total': '已發放 / 總量',
+  Awards: '中獎記錄',
+  'Campaign statistics': '活動統計',
+  'Configured probability': '設定機率',
+  'Daily awarded / limit': '今日已發 / 每日上限',
+  Draws: '抽獎次數',
+  Loading: '載入中…',
+  'No data': '暫無資料',
+  'No-prize draws': '未中獎次數',
+  'No-prize probability': '未中獎機率',
+  'Online only awards': '純線上中獎',
+  'Prize draws': '中獎次數',
+  'Probability preview': '機率預覽',
+  'Probability preview help': '預覽按已設定權重計算；實際抽獎時會排除停用、超限、不在時間窗或優惠券不可發放的獎項。'
 }
