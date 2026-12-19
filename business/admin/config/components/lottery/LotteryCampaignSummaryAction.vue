@@ -1,5 +1,5 @@
 <template>
-  <el-button type="primary" plain icon="el-icon-data-analysis" @click="open">
+  <el-button type="primary" plain icon="el-icon-s-order" @click="open">
     {{ $t('Campaign statistics') }}
   </el-button>
   <el-dialog

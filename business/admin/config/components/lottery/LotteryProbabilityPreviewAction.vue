@@ -1,5 +1,5 @@
 <template>
-  <el-button type="primary" plain icon="el-icon-pie-chart" @click="open">
+  <el-button type="primary" plain icon="el-icon-view" @click="open">
     {{ $t('Probability preview') }}
   </el-button>
   <el-dialog

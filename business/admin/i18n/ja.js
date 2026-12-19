@@ -1071,5 +1071,18 @@ export default {
   'Online only awards': 'オンラインのみ当選',
   'Prize draws': '当選回数',
   'Probability preview': '確率プレビュー',
-  'Probability preview help': '設定済みの重みで計算した目安です。実際の抽選では無効・上限到達・期間外・クーポン発行不可の賞を除外します。'
+  'Probability preview help': '設定済みの重みで計算した目安です。実際の抽選では無効・上限到達・期間外・クーポン発行不可の賞を除外します。',
+  'Award cannot be redeemed': 'この賞品は現在引き換えできません。',
+  'Award is redeemable': 'この賞品は現在の店舗で引き換えできます。',
+  'Award redeemed': '引き換えました',
+  'Confirm redemption': '引換を確定',
+  'Enter redemption code': '引換コードを入力',
+  'Failed to lookup redemption code': '引換コードの照会に失敗しました。',
+  'Failed to redeem award': '引き換えに失敗しました。',
+  Granted: '付与済み',
+  'Lookup code': '引換コードを照会',
+  'Optional note': 'メモ（任意）',
+  Pending: '未引換',
+  'Redeem award': '賞品を引き換える',
+  'Redemption lookup help': '店舗を選択して引換コードを入力し、引換可能な賞品と状態を確認します。'
 }

@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import LotteryRedemptionAction from '../../components/lottery/LotteryRedemptionAction.vue'
 import { textFilter, dateFromFilter, dateToFilter, campaignSelectFilter, storeSelectFilter } from '../../components/lottery/lottery-filters.mjs'
 import LotteryItemSnapshotDisplay from '../../components/lottery/LotteryItemSnapshotDisplay.vue'
 
@@ -41,6 +42,7 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: readOnly,
+      actions: [{ name: 'lottery-redemption-redeem', position: 'top', component: LotteryRedemptionAction }],
       list_filter: {
         campaignId: campaignSelectFilter(t('Campaign'), "entity.getAward().getCampaign().getId() == :value"),
         user: textFilter(t('User'), "entity.getAward().getUser().getUsername() matches ':value'"),

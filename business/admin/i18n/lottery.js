@@ -253,6 +253,19 @@ const labels = {
   "Loading": ["Loading", "加载中…", "載入中…", "読み込み中…"],
   "No data": ["No data", "暂无数据", "暫無資料", "データがありません"],
   "Close": ["Close", "关闭", "關閉", "閉じる"],
+  "Redeem award": ["Redeem award", "核销奖品", "核銷獎品", "賞品を引き換える"],
+  "Enter redemption code": ["Enter redemption code", "输入核销码", "輸入核銷碼", "引換コードを入力"],
+  "Lookup code": ["Lookup code", "查询核销码", "查詢核銷碼", "引換コードを照会"],
+  "Redemption lookup help": ["Redemption lookup help", "选择门店并输入中奖核销码，查询可核销的奖品与状态。", "選擇門市並輸入中獎核銷碼，查詢可核銷的獎品與狀態。", "店舗を選択して引換コードを入力し、引換可能な賞品と状態を確認します。"],
+  "Award is redeemable": ["Award is redeemable", "该奖品可在当前门店核销。", "該獎品可在目前門市核銷。", "この賞品は現在の店舗で引き換えできます。"],
+  "Award cannot be redeemed": ["Award cannot be redeemed", "当前无法核销该奖品。", "目前無法核銷該獎品。", "この賞品は現在引き換えできません。"],
+  "Confirm redemption": ["Confirm redemption", "确认核销", "確認核銷", "引換を確定"],
+  "Award redeemed": ["Award redeemed", "核销成功", "核銷成功", "引き換えました"],
+  "Optional note": ["Optional note", "备注（可选）", "備註（選填）", "メモ（任意）"],
+  "Granted": ["Granted", "已发放", "已發放", "付与済み"],
+  "Pending": ["Pending", "待领取", "待領取", "未引換"],
+  "Failed to lookup redemption code": ["Failed to lookup redemption code", "查询核销码失败。", "查詢核銷碼失敗。", "引換コードの照会に失敗しました。"],
+  "Failed to redeem award": ["Failed to redeem award", "核销失败。", "核銷失敗。", "引き換えに失敗しました。"],
 }
 
 export const lotteryMessages = locale => Object.fromEntries(

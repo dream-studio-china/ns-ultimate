@@ -1070,5 +1070,18 @@ export default {
   'Online only awards': '純線上中獎',
   'Prize draws': '中獎次數',
   'Probability preview': '機率預覽',
-  'Probability preview help': '預覽按已設定權重計算；實際抽獎時會排除停用、超限、不在時間窗或優惠券不可發放的獎項。'
+  'Probability preview help': '預覽按已設定權重計算；實際抽獎時會排除停用、超限、不在時間窗或優惠券不可發放的獎項。',
+  'Award cannot be redeemed': '目前無法核銷該獎品。',
+  'Award is redeemable': '該獎品可在目前門市核銷。',
+  'Award redeemed': '核銷成功',
+  'Confirm redemption': '確認核銷',
+  'Enter redemption code': '輸入核銷碼',
+  'Failed to lookup redemption code': '查詢核銷碼失敗。',
+  'Failed to redeem award': '核銷失敗。',
+  Granted: '已發放',
+  'Lookup code': '查詢核銷碼',
+  'Optional note': '備註（選填）',
+  Pending: '待領取',
+  'Redeem award': '核銷獎品',
+  'Redemption lookup help': '選擇門市並輸入中獎核銷碼，查詢可核銷的獎品與狀態。'
 }

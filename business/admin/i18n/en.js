@@ -1073,5 +1073,18 @@ export default {
   'Online only awards': 'Online only awards',
   'Prize draws': 'Prize draws',
   'Probability preview': 'Probability preview',
-  'Probability preview help': 'Probability preview help'
+  'Probability preview help': 'Probability preview help',
+  'Award cannot be redeemed': 'Award cannot be redeemed',
+  'Award is redeemable': 'Award is redeemable',
+  'Award redeemed': 'Award redeemed',
+  'Confirm redemption': 'Confirm redemption',
+  'Enter redemption code': 'Enter redemption code',
+  'Failed to lookup redemption code': 'Failed to lookup redemption code',
+  'Failed to redeem award': 'Failed to redeem award',
+  Granted: 'Granted',
+  'Lookup code': 'Lookup code',
+  'Optional note': 'Optional note',
+  Pending: 'Pending',
+  'Redeem award': 'Redeem award',
+  'Redemption lookup help': 'Redemption lookup help'
 }

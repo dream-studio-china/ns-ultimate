@@ -411,4 +411,177 @@ final class LotteryRedemptionTest extends LotteryTestSupport
             'storeUuid' => $this->storeB->getUuid(),
         ], 'customer'), 400, 'lottery_campaign_disabled');
     }
+
+    public function testAdminManagementRedemptionLookupConfirmScopeAndIdempotency(): void
+    {
+        $campaign = $this->createCampaign([
+            'name' => 'Admin redemption campaign',
+            'storeUuid' => $this->storeA->getUuid(),
+            'defaultRedemptionMode' => 'issuer_store',
+        ]);
+        $prize = $this->createPrize('Admin redemption prize', [[
+            'type' => 'physical',
+            'config' => ['name' => 'Admin item', 'quantity' => 1],
+        ]]);
+        $this->createEntry($campaign['id'], $prize['id'], [
+            'weight' => 1_000_000,
+            'redemptionScope' => 'issuer_store',
+            'redeemValidDays' => 7,
+        ]);
+        $draw = $this->data($this->request('POST', '/api/v1/app/lottery-campaigns/'.$campaign['uuid'].'/draw', [
+            'commandUuid' => $this->commandUuid(),
+            'storeUuid' => $this->storeA->getUuid(),
+        ], 'customer'));
+        $code = $draw['award']['redemptionCode'];
+        self::assertIsString($code);
+
+        $lookupPath = '/api/v1/manage/lottery-redemptions/lookup';
+        $confirmPath = '/api/v1/manage/lottery-redemptions/confirm';
+
+        // Management redemption endpoints are administrator-only.
+        self::assertSame(403, $this->request('POST', $lookupPath, ['storeUuid' => $this->storeA->getUuid(), 'code' => $code], 'customer')->getStatusCode());
+        self::assertSame(403, $this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => $code,
+            'commandUuid' => $this->commandUuid(),
+        ], 'staffA')->getStatusCode());
+
+        // Request validation and unknown/inactive store handling.
+        $this->assertError($this->request('POST', $lookupPath, ['code' => $code], 'admin'), 400, 'invalid_fields');
+        $this->assertError($this->request('POST', $lookupPath, ['storeUuid' => $this->storeA->getUuid()], 'admin'), 400, 'invalid_fields');
+        $this->assertError($this->request('POST', $lookupPath, ['storeUuid' => 'not-a-uuid', 'code' => $code], 'admin'), 400, 'invalid_fields');
+        $this->assertError($this->request('POST', $lookupPath, [
+            'storeUuid' => '99999999-9999-4999-8999-999999999999',
+            'code' => $code,
+        ], 'admin'), 400, 'lottery_store_unavailable');
+        $this->assertError($this->request('POST', $confirmPath, [], 'admin'), 400, 'invalid_fields');
+        $this->assertError($this->request('POST', $confirmPath, ['storeUuid' => $this->storeA->getUuid()], 'admin'), 400, 'invalid_fields');
+
+        $wrongStoreLookup = $this->request('POST', $lookupPath, [
+            'storeUuid' => $this->storeB->getUuid(),
+            'code' => $code,
+        ], 'admin');
+        self::assertSame(200, $wrongStoreLookup->getStatusCode(), $wrongStoreLookup->getContent());
+        $wrongStoreData = $this->data($wrongStoreLookup);
+        self::assertFalse($wrongStoreData['canRedeem']);
+        self::assertSame('lottery_redemption_store_not_allowed', $wrongStoreData['reason']);
+        self::assertSame($this->storeB->getUuid(), $wrongStoreData['storeUuid']);
+        self::assertSame('Store B', $wrongStoreData['storeName']);
+        $this->assertError($this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeB->getUuid(),
+            'code' => $code,
+            'commandUuid' => $this->commandUuid(),
+        ], 'admin'), 409, 'lottery_redemption_store_not_allowed');
+
+        $inactiveLookup = $this->request('POST', $lookupPath, [
+            'storeUuid' => $this->storeClosed->getUuid(),
+            'code' => $code,
+        ], 'admin');
+        self::assertSame(200, $inactiveLookup->getStatusCode(), $inactiveLookup->getContent());
+        self::assertFalse($this->data($inactiveLookup)['canRedeem']);
+        self::assertSame('lottery_store_unavailable', $this->data($inactiveLookup)['reason']);
+        $this->assertError($this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeClosed->getUuid(),
+            'code' => $code,
+            'commandUuid' => $this->commandUuid(),
+        ], 'admin'), 409, 'lottery_store_unavailable');
+        self::assertSame(0, $this->em->getRepository(LotteryRedemption::class)->count([]));
+
+        $lookup = $this->request('POST', $lookupPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => strtolower($code),
+        ], 'admin');
+        self::assertSame(200, $lookup->getStatusCode(), $lookup->getContent());
+        $lookupData = $this->data($lookup);
+        self::assertTrue($lookupData['canRedeem']);
+        self::assertNull($lookupData['reason']);
+        self::assertSame('pending_redemption', $lookupData['status']);
+        self::assertSame($this->storeA->getUuid(), $lookupData['storeUuid']);
+        self::assertSame('Store A', $lookupData['storeName']);
+        self::assertSame($draw['award']['uuid'], $lookupData['awardUuid']);
+        self::assertSame('Admin item × 1', $lookupData['items'][0]['description']);
+        self::assertSame('pending', $lookupData['items'][0]['status']);
+        self::assertNull($lookupData['redemption']);
+        self::assertSame(0, $this->em->getRepository(LotteryRedemption::class)->count([]));
+
+        $this->assertError($this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => $code,
+        ], 'admin'), 400, 'invalid_fields');
+        $this->assertError($this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => $code,
+            'commandUuid' => $this->commandUuid(),
+            'extra' => true,
+        ], 'admin'), 400, 'invalid_fields');
+        $this->assertError($this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => 'UNKNOWNCODE',
+            'commandUuid' => $this->commandUuid(),
+        ], 'admin'), 404, 'lottery_award_not_found');
+
+        $command = $this->commandUuid();
+        $confirm = $this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => $code,
+            'commandUuid' => $command,
+            'note' => 'Admin handed over',
+        ], 'admin');
+        self::assertSame(200, $confirm->getStatusCode(), $confirm->getContent());
+        $receipt = $this->data($confirm);
+        self::assertSame('redeemed', $receipt['status']);
+        self::assertSame($this->storeA->getUuid(), $receipt['storeUuid']);
+        self::assertSame($this->admin->getUuid(), $receipt['operatorUuid']);
+        self::assertSame('lottery-admin', $receipt['operatorUsername']);
+        self::assertSame('Admin handed over', $receipt['note']);
+        self::assertCount(1, $receipt['items']);
+        self::assertSame(1, $this->em->getRepository(LotteryRedemption::class)->count([]));
+        $award = $this->em->getRepository(LotteryAward::class)->findOneBy(['uuid' => $draw['award']['uuid']]);
+        self::assertNotNull($award->getRedeemedAt());
+        self::assertSame(LotteryRewardGrant::STATUS_REDEEMED, $this->em->getRepository(LotteryRewardGrant::class)->findOneBy(['award' => $award])->getStatus());
+        $adminRedemption = $this->data($this->request('GET', '/api/v1/manage/lottery-redemptions', null, 'admin'));
+        self::assertSame($this->admin->getUuid(), $adminRedemption[0]['actorUuid']);
+        self::assertSame('lottery-admin', $adminRedemption[0]['actorUsername']);
+        self::assertSame('redeemed', $this->data($this->request('GET', '/api/v1/manage/lottery-awards/'.$award->getId(), null, 'admin'))['status']);
+        $redeemedLookup = $this->request('POST', $lookupPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => $code,
+        ], 'admin');
+        self::assertSame(200, $redeemedLookup->getStatusCode(), $redeemedLookup->getContent());
+        $redeemedLookupData = $this->data($redeemedLookup);
+        self::assertFalse($redeemedLookupData['canRedeem']);
+        self::assertSame('lottery_award_already_redeemed', $redeemedLookupData['reason']);
+        self::assertSame($receipt['redemptionUuid'], $redeemedLookupData['redemption']['uuid']);
+
+        $replay = $this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => $code,
+            'commandUuid' => $command,
+        ], 'admin');
+        self::assertSame(200, $replay->getStatusCode(), $replay->getContent());
+        self::assertSame($receipt['redemptionUuid'], $this->data($replay)['redemptionUuid']);
+        self::assertSame(1, $this->em->getRepository(LotteryRedemption::class)->count([]));
+        $this->assertError($this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => $code,
+            'commandUuid' => $this->commandUuid(),
+        ], 'admin'), 409, 'lottery_award_already_redeemed');
+
+        $secondDraw = $this->data($this->request('POST', '/api/v1/app/lottery-campaigns/'.$campaign['uuid'].'/draw', [
+            'commandUuid' => $this->commandUuid(),
+            'storeUuid' => $this->storeA->getUuid(),
+        ], 'other'));
+        $this->assertError($this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => $secondDraw['award']['redemptionCode'],
+            'commandUuid' => $command,
+        ], 'admin'), 409, 'lottery_redemption_command_conflict');
+        $secondConfirm = $this->request('POST', $confirmPath, [
+            'storeUuid' => $this->storeA->getUuid(),
+            'code' => $secondDraw['award']['redemptionCode'],
+            'commandUuid' => $this->commandUuid(),
+        ], 'admin');
+        self::assertSame(200, $secondConfirm->getStatusCode(), $secondConfirm->getContent());
+        self::assertSame(2, $this->em->getRepository(LotteryRedemption::class)->count([]));
+    }
 }

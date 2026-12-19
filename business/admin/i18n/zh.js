@@ -1262,5 +1262,18 @@ export default {
   'Online only awards': '纯线上中奖',
   'Prize draws': '中奖次数',
   'Probability preview': '概率预览',
-  'Probability preview help': '预览按已配置权重计算；实际抽奖时会排除停用、超限、不在时间窗或优惠券不可发放的奖项。'
+  'Probability preview help': '预览按已配置权重计算；实际抽奖时会排除停用、超限、不在时间窗或优惠券不可发放的奖项。',
+  'Award cannot be redeemed': '当前无法核销该奖品。',
+  'Award is redeemable': '该奖品可在当前门店核销。',
+  'Award redeemed': '核销成功',
+  'Confirm redemption': '确认核销',
+  'Enter redemption code': '输入核销码',
+  'Failed to lookup redemption code': '查询核销码失败。',
+  'Failed to redeem award': '核销失败。',
+  Granted: '已发放',
+  'Lookup code': '查询核销码',
+  'Optional note': '备注（可选）',
+  Pending: '待领取',
+  'Redeem award': '核销奖品',
+  'Redemption lookup help': '选择门店并输入中奖核销码，查询可核销的奖品与状态。'
 }

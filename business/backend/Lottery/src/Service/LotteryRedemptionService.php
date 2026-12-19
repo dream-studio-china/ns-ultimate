@@ -35,6 +35,8 @@ final class LotteryRedemptionService
         $redemption = $this->em->getRepository(LotteryRedemption::class)->findOneBy(['award' => $award]);
         $reason = $this->unavailableReason($award, $store, $now, $redemption instanceof LotteryRedemption);
         return [
+            'storeUuid' => $store->getUuid(),
+            'storeName' => $store->getName(),
             'awardUuid' => $award->getUuid(),
             'campaignName' => $award->getCampaign()->getName(),
             'prizeName' => $award->getPrizeName(),
@@ -46,6 +48,7 @@ final class LotteryRedemptionService
             'reason' => $reason,
             'redeemedAt' => $this->presenter->date($award->getRedeemedAt()),
             'redemption' => $redemption instanceof LotteryRedemption ? [
+                'uuid' => $redemption->getUuid(),
                 'storeUuid' => $redemption->getStore()->getUuid(),
                 'storeName' => $redemption->getStore()->getName(),
                 'redeemedAt' => $this->presenter->date($redemption->getRedeemedAt()),

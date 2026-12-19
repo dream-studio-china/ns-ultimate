@@ -56,6 +56,8 @@ test('lottery collections use standard entity prefixes and plurals', () => {
   for (const readOnly of ['LotteryDraw.js', 'LotteryAward.js', 'LotteryRedemption.js']) {
     assert.match(read(`config/collections/lottery/${readOnly}`), /disabled_actions: readOnly/)
   }
+  assert.match(read('config/collections/lottery/LotteryAward.js'), /LotteryRedemptionAction/)
+  assert.match(read('config/collections/lottery/LotteryRedemption.js'), /LotteryRedemptionAction/)
 })
 
 test('configured probability preview covers fixed and weighted formulas', () => {
@@ -102,7 +104,7 @@ test('lottery collection and component labels exist in every business locale', (
     for (const match of source.matchAll(/field\('[A-Za-z0-9_]+',\s*'([^']+)'/g)) keys.add(match[1])
     for (const match of source.matchAll(/\bt\('([^']+)'\)/g)) keys.add(match[1])
   }
-  for (const file of ['lottery-filters.mjs', 'LotteryPrizeItemsField.vue', 'LotteryStoreField.vue', 'LotteryStoresField.vue', 'LotteryTimezoneField.vue', 'LotteryCampaignSelectField.vue', 'LotteryPrizeSelectField.vue', 'LotteryGrantsDisplay.vue', 'LotteryItemSnapshotDisplay.vue', 'LotteryCampaignSummaryAction.vue', 'LotteryProbabilityPreviewAction.vue']) {
+  for (const file of ['lottery-filters.mjs', 'LotteryPrizeItemsField.vue', 'LotteryStoreField.vue', 'LotteryStoresField.vue', 'LotteryTimezoneField.vue', 'LotteryCampaignSelectField.vue', 'LotteryPrizeSelectField.vue', 'LotteryGrantsDisplay.vue', 'LotteryItemSnapshotDisplay.vue', 'LotteryCampaignSummaryAction.vue', 'LotteryProbabilityPreviewAction.vue', 'LotteryRedemptionAction.vue']) {
     const source = read(`config/components/lottery/${file}`)
     for (const match of source.matchAll(/(?:\$t|\bt)\(['"]([^'"]+)['"]/g)) keys.add(match[1])
   }
