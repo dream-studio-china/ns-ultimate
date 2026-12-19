@@ -123,13 +123,14 @@ Order and payment-state failures:
 | 401 | authentication required | Missing or invalid customer authentication. |
 | 403 | `order_not_owned` | The authenticated user does not own the order. |
 | 404 | `order_not_found` | Unknown order UUID or missing/inactive trusted Store scope. |
-| 409 | `order_not_repriceable` | Order is not a confirmed unpaid order (paid, cancelled, merged, refunded, draft, pending or otherwise ineligible). |
+| 409 | `order_not_repriceable` | Order is not confirmed and unpaid, is a merge source, or lacks a valid required inventory reservation. |
+| 409 | `order_coupon_conflict` | A deadlock or lock timeout interrupted the change. Reload the order before retrying. |
 | 409 | `order_item_not_repriceable` | Persisted order items cannot be rebuilt for pricing (for example missing specification UUID). |
 | 409 | `order_item_unavailable` | A persisted item's specification/product cannot be resolved under current pricing rules. |
 | 409 | `order_payment_in_progress` | The order has a paying Invoice, a pending Invoice already carrying a payment marker, or an active/unresolved payment attempt; reload and wait for or reconcile payment state. |
 | 409 | `payment_already_settled` | Settlement or refund evidence already exists on an Invoice. |
 | 409 | `order_payment_conflict` | The linked Invoice pointer is missing or inconsistent with the order source. |
-| 409 | `coupon_locked_by_order` | The selected coupon is locked to another order (or a lock conflict occurred); no order amount change was committed. |
+| 409 | `coupon_locked_by_order` | The selected coupon is locked to another order; no order amount change was committed. |
 | 409 | `coupon_not_available` | A concurrent state change made the selected coupon unavailable during locking; no order amount change was committed. |
 
 ### Verification

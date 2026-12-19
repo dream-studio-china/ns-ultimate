@@ -13,15 +13,17 @@ use App\Trade\Entity\Order;
 use App\Trade\Entity\OrderItem;
 use App\Trade\Entity\OrderStoreLifecycle;
 use App\Trade\Exception\SpecificationNotFoundException;
-use App\Trade\Repository\OrderRepository;
 use App\Trade\Service\OrderServiceInterface;
+use Doctrine\DBAL\Exception\RetryableException;
 use Doctrine\DBAL\LockMode;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Query;
+use NsUltimate\Business\Counter\Entity\OrderMerge;
 use NsUltimate\Business\Coupon\Entity\CouponRedemption;
 use NsUltimate\Business\Coupon\Entity\UserCoupon;
 use NsUltimate\Business\Coupon\Exception\CouponException;
+use NsUltimate\Business\Inventory\Service\OrderInventoryAvailability;
 use NsUltimate\Business\Payment\Contract\InvoiceRepricingGuardInterface;
 use NsUltimate\Business\Promotion\Service\OrderPromotionSnapshot;
 use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
@@ -41,6 +43,7 @@ final class OrderCouponRepricingService
         private readonly EntityManagerInterface $em,
         private readonly OrderServiceInterface $orders,
         private readonly InvoiceServiceInterface $invoices,
+        private readonly OrderInventoryAvailability $inventory,
         #[AutowireIterator('ns.payment.repricing_guard')]
         private readonly iterable $repricingGuards = [],
     ) {}
@@ -96,8 +99,12 @@ final class OrderCouponRepricingService
             }
             try {
                 $result = $this->orders->calculatePrices($this->pricingInput($items), $order->getCurrency(), $storeCode, $meta);
-            } catch (SpecificationNotFoundException) {
-                throw new HttpException(409, 'order_item_unavailable');
+            } catch (SpecificationNotFoundException|\InvalidArgumentException $error) {
+                // OrderPricingErrorAdapter wraps unavailable specifications, but coupon errors must pass through.
+                if (!$error instanceof SpecificationNotFoundException && !$error->getPrevious() instanceof SpecificationNotFoundException) {
+                    throw $error;
+                }
+                throw new HttpException(409, 'order_item_unavailable', $error);
             }
             if ($result->currency !== $order->getCurrency() || $result->totalAmount < 0) {
                 throw new HttpException(409, 'order_item_unavailable');
@@ -153,6 +160,9 @@ final class OrderCouponRepricingService
             if ($connection->isTransactionActive()) {
                 $connection->rollBack();
             }
+            if ($error instanceof RetryableException) {
+                throw new HttpException(409, 'order_coupon_conflict', $error);
+            }
             throw $error;
         }
     }
@@ -167,7 +177,9 @@ final class OrderCouponRepricingService
             throw new HttpException(403, 'order_not_owned');
         }
         if ($order->getStatus() !== Order::STATUS_CONFIRMED
-            || $order->getPaidAt() !== null || $order->getRefundedAt() !== null || $order->getCancelledAt() !== null) {
+            || $order->getPaidAt() !== null || $order->getRefundedAt() !== null || $order->getCancelledAt() !== null
+            || $this->em->getRepository(OrderMerge::class)->findOneBy(['sourceOrderUuid' => $order->getUuid()]) !== null
+            || !$this->inventory->hasValidInventory($order)) {
             throw new HttpException(409, 'order_not_repriceable');
         }
 

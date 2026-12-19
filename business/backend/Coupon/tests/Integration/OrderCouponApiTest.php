@@ -7,20 +7,27 @@ namespace NsUltimate\Business\Coupon\Tests\Integration;
 use App\Core\Utils\UUID;
 use App\Identity\Entity\User;
 use App\Identity\Security\TokenManager;
+use App\Inventory\Entity\Reservation;
 use App\Payment\Entity\Invoice;
+use App\Payment\Service\InvoiceServiceInterface;
 use App\Promotion\Entity\Promotion;
 use App\Promotion\Service\PromotionTemplateServiceInterface;
 use App\Store\Entity\Product;
 use App\Store\Entity\Specification;
 use App\Store\Entity\Store;
+use App\Store\Entity\StoreOrder;
 use App\Trade\Entity\Order;
 use App\Trade\Entity\OrderItem;
+use App\Trade\Service\OrderServiceInterface;
+use Doctrine\DBAL\Exception\RetryableException;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
+use NsUltimate\Business\Counter\Entity\OrderMerge;
 use NsUltimate\Business\Coupon\Entity\Coupon;
 use NsUltimate\Business\Coupon\Entity\CouponRedemption;
 use NsUltimate\Business\Coupon\Entity\UserCoupon;
 use NsUltimate\Business\Coupon\Service\CouponIssuer;
+use NsUltimate\Business\Coupon\Service\OrderCouponRepricingService;
 use NsUltimate\Business\Coupon\Type\CategoryVoucherHandler;
 use NsUltimate\Business\Coupon\Type\CouponTypeRegistry;
 use NsUltimate\Business\Coupon\Type\FixedReductionHandler;
@@ -28,10 +35,12 @@ use NsUltimate\Business\Coupon\Type\FreeOrderHandler;
 use NsUltimate\Business\Coupon\Type\ProductQuantityHandler;
 use NsUltimate\Business\Coupon\Type\SecondHalfPriceHandler;
 use NsUltimate\Business\HuifuFin\Entity\HuifuPaymentAttempt;
+use NsUltimate\Business\Inventory\Service\OrderInventoryAvailability;
 use NsUltimate\Integration\Backend\Kernel;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 final class OrderCouponApiTest extends KernelTestCase
 {
@@ -445,6 +454,90 @@ final class OrderCouponApiTest extends KernelTestCase
         $response = $this->couponRequest('POST', $paidTimestampOrder['uuid'], ['userCouponUuid' => $coupon]);
         self::assertSame(409, $response->getStatusCode(), $response->getContent());
         self::assertStringContainsString('order_not_repriceable', $response->getContent());
+    }
+
+    public function testConfirmedMergeSourceCannotLockCoupon(): void
+    {
+        $uuid = $this->createConfirmedOrder()['uuid'];
+        $this->em->persist(new OrderMerge($uuid, UUID::v4()));
+        $this->em->flush();
+        $coupon = $this->issueCoupon($this->customer, 'fixed_reduction', ['amount' => 1500, 'min_spend' => 0]);
+        $response = $this->couponRequest('POST', $uuid, ['userCouponUuid' => $coupon]);
+        self::assertSame(409, $response->getStatusCode(), $response->getContent());
+        self::assertStringContainsString('order_not_repriceable', $response->getContent());
+        $this->em->clear();
+        self::assertSame(UserCoupon::STATUS_AVAILABLE, $this->userCoupon($coupon)->getStatus());
+    }
+
+    public function testExpiredRequiredReservationBlocksRepricing(): void
+    {
+        $this->store->setSettings(['order' => ['requireAcceptance' => false, 'requireInventory' => true]]);
+        $this->em->flush();
+        $uuid = $this->createConfirmedOrder()['uuid'];
+        $store = $this->em->find(Store::class, $this->store->getId());
+        $storeOrder = new StoreOrder($store, $uuid, $store->getCode(), $store->getName(), null, 'CNY', 20000, []);
+        $id = UUID::v4();
+        $storeOrder->awaitInventory($id);
+        $reservation = new Reservation($id, $store->getUuid(), $uuid, $storeOrder->getUuid(), str_repeat('a', 64), new \DateTimeImmutable('+30 minutes'));
+        $reservation->confirm();
+        $this->em->persist($storeOrder);
+        $this->em->persist($reservation);
+        $this->em->flush();
+        $inventory = new OrderInventoryAvailability($this->em, true);
+        self::assertTrue($inventory->hasValidInventory($this->order($uuid)));
+        $this->em->getConnection()->executeStatement('UPDATE inventory_reservation SET expires_at = ? WHERE reservation_id = ?', ['2000-01-01 00:00:00', $id]);
+        self::assertFalse($inventory->hasValidInventory($this->order($uuid)));
+        $coupon = $this->issueCoupon($this->customer, 'fixed_reduction', ['amount' => 1500, 'min_spend' => 0]);
+        $service = new OrderCouponRepricingService($this->em, $this->createStub(OrderServiceInterface::class), $this->createStub(InvoiceServiceInterface::class), $inventory);
+        try {
+            $service->apply($uuid, $this->customer, $coupon);
+            self::fail('Expired reservation allowed repricing.');
+        } catch (HttpException $error) {
+            self::assertSame(409, $error->getStatusCode());
+            self::assertSame('order_not_repriceable', $error->getMessage());
+        }
+        $this->em->clear();
+        self::assertSame(20000, $this->order($uuid)->getTotalAmount());
+        self::assertSame(UserCoupon::STATUS_AVAILABLE, $this->userCoupon($coupon)->getStatus());
+    }
+
+    public function testUnavailableSpecificationPreservesExistingCouponAndInvoice(): void
+    {
+        $uuid = $this->createConfirmedOrder()['uuid'];
+        $coupon = $this->issueCoupon($this->customer, 'fixed_reduction', ['amount' => 1500, 'min_spend' => 0]);
+        self::assertSame(200, $this->couponRequest('POST', $uuid, ['userCouponUuid' => $coupon])->getStatusCode());
+        $invoice = $this->attachInvoice($uuid, Invoice::STATUS_PENDING);
+        $this->em->find(Specification::class, $this->specificationId)->setStatus(Specification::STATUS_INACTIVE);
+        $this->em->flush();
+        $response = $this->couponRequest('DELETE', $uuid, null);
+        self::assertSame(409, $response->getStatusCode(), $response->getContent());
+        self::assertStringContainsString('order_item_unavailable', $response->getContent());
+        $this->em->clear();
+        self::assertSame(18500, $this->order($uuid)->getTotalAmount());
+        self::assertSame(UserCoupon::STATUS_LOCKED, $this->userCoupon($coupon)->getStatus());
+        self::assertSame(Invoice::STATUS_PENDING, $this->invoice($invoice)->getStatus());
+    }
+
+    public function testRetryableDatabaseFailureRollsBackAndReturnsConflict(): void
+    {
+        $uuid = $this->createConfirmedOrder()['uuid'];
+        $coupon = $this->issueCoupon($this->customer, 'fixed_reduction', ['amount' => 1500, 'min_spend' => 0]);
+        $orders = $this->createStub(OrderServiceInterface::class);
+        $failure = new class extends \RuntimeException implements RetryableException {};
+        $orders->method('calculatePrices')->willThrowException($failure);
+        $service = new OrderCouponRepricingService($this->em, $orders, $this->createStub(InvoiceServiceInterface::class), new OrderInventoryAvailability($this->em, false));
+        try {
+            $service->apply($uuid, $this->customer, $coupon);
+            self::fail('Expected a retryable conflict.');
+        } catch (HttpException $error) {
+            self::assertSame(409, $error->getStatusCode());
+            self::assertSame('order_coupon_conflict', $error->getMessage());
+            self::assertSame($failure, $error->getPrevious());
+        }
+        self::assertFalse($this->em->getConnection()->isTransactionActive());
+        $this->em->clear();
+        self::assertSame(UserCoupon::STATUS_AVAILABLE, $this->userCoupon($coupon)->getStatus());
+        self::assertCount(0, $this->redemptions($uuid));
     }
 
     public function testRepricingUsesCurrentServerPriceAndPromotionRules(): void
