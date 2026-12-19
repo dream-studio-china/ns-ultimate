@@ -10,7 +10,6 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity]
 #[ORM\Table(name: 'coupon_redemption')]
 #[ORM\UniqueConstraint(name: 'uniq_coupon_redemption_uuid', columns: ['uuid'])]
-#[ORM\UniqueConstraint(name: 'uniq_coupon_redemption_coupon_order', columns: ['user_coupon_id', 'order_uuid'])]
 #[ORM\Index(name: 'idx_coupon_redemption_order', columns: ['order_uuid', 'status'])]
 class CouponRedemption
 {

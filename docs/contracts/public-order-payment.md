@@ -2,7 +2,7 @@
 
 ## Scope and ownership
 
-`GET /api/v1/public/orders/{orderUuid}/payment` is implemented by the business Store module's [public controller](../../business/backend/Store/src/Controller/Public/OrderPaymentController.php). Huifu channel configuration is projected by [HuifuProfileResolver](../../business/backend/HuifuFin/src/Service/Configuration/HuifuProfileResolver.php). No Core routes or authentication policies are changed.
+`GET /api/v1/public/orders/{orderUuid}/payment` is implemented by the business Store module's [public controller](../../business/backend/Store/src/Controller/Public/OrderPaymentController.php) using the shared [OrderPaymentProjection](../../business/backend/Store/src/Service/OrderPaymentProjection.php), which is also used by the existing-order coupon repricing response. Huifu channel configuration is projected by [HuifuProfileResolver](../../business/backend/HuifuFin/src/Service/Configuration/HuifuProfileResolver.php). No Core routes or authentication policies are changed.
 
 This is an anonymous, read-only payment-page summary. Possession of an order UUID permits reading the fields below, including items and payment status, regardless of the caller's relationship to the payer. UUIDs are not access tokens: deployments must treat links containing them as sensitive and apply appropriate edge rate limits. This release does not add signed checkout tokens or application-level rate limiting. No list/search or numeric-ID lookup is provided.
 
@@ -17,6 +17,7 @@ Successful responses use `code: 0`, `message: SUCCESS`, and the following `data`
   "store": { "uuid": "<store-uuid>", "name": "Example Store" },
   "currency": "CNY",
   "amount": 2400,
+  "totalAmount": 2400,
   "items": [
     { "name": "Lunch", "specification": "Regular", "quantity": 2, "unitPrice": 1200, "amount": 2400 }
   ],
@@ -36,7 +37,7 @@ Successful responses use `code: 0`, `message: SUCCESS`, and the following `data`
 }
 ```
 
-Amounts are stored integer minor units, not floating-point values. Item prices and names come from persisted order lines/snapshots, not a new catalog quotation. Order-level discounts can make the order amount differ from the sum of item amounts. `discounts` entries are `{ name, type, amount }` and attribute recorded promotions separately from a coupon snapshot (`type: "coupon"`). Missing legacy item names/specification titles are empty strings. `paidAt` is an ISO-8601 timestamp or null; `payment` may be null before initiation.
+Amounts are stored integer minor units, not floating-point values. `amount` is the payable total and `totalAmount` is an additive alias equal to it. Item prices and names come from persisted order lines/snapshots, not a new catalog quotation. Order-level discounts can make the order amount differ from the sum of item amounts. `discounts` entries are `{ name, type, amount }` and attribute recorded promotions separately from a coupon snapshot (`type: "coupon"`). Missing legacy item names/specification titles are empty strings. `paidAt` is an ISO-8601 timestamp or null; `payment` may be null before initiation.
 
 `invoice` is null if the order has no linked Invoice. Otherwise it describes only the currently linked Invoice, not every historical Invoice or the latest successful one. Its `payment` is the Invoice's recorded method, not a promise that the order was paid through Huifu. The top-level `provider` identifies the channel configuration source; it remains `huifu` even when no Huifu channels are enabled.
 
@@ -75,4 +76,10 @@ Store ownership comes from the trusted `OrderStoreLifecycle`, never from `metada
 
 ## Validation
 
-[PublicOrderPaymentApiTest](../../business/backend/Store/tests/Integration/PublicOrderPaymentApiTest.php) exercises anonymous access, the exact public projection, existing/no Invoice, current versus historical Invoice selection, stored status reads, rejected numeric/unknown IDs, lifecycle visibility, inactive Stores, conflicting Invoice ownership/amounts, channel intersection/default fallback, disabled/revoked configuration, no credential decryption, and repeated GET/POST rejection without payment creation. Tests run through the composed Kernel with an isolated SQLite schema. Real provider launch behavior, production rate limiting, browser identity and MySQL concurrency are not established by these tests.
+[PublicOrderPaymentApiTest](../../business/backend/Store/tests/Integration/PublicOrderPaymentApiTest.php) exercises anonymous access, the exact public projection including `totalAmount`, existing/no Invoice, current versus historical Invoice selection, stored status reads, rejected numeric/unknown IDs, lifecycle visibility, inactive Stores, conflicting Invoice ownership/amounts, channel intersection/default fallback, disabled/revoked configuration, no credential decryption, and repeated GET/POST rejection without payment creation. [OrderCouponApiTest](../../business/backend/Coupon/tests/Integration/OrderCouponApiTest.php) verifies that coupon repricing returns the same projection as this route and that pending/failed Invoice cancellation and unlinking keep the projection consistent. Tests run through the composed Kernel with an isolated SQLite schema. Real provider launch behavior, production rate limiting, browser identity and MySQL concurrency are not established by these tests.
+
+## Consistency with existing-order coupon repricing (implemented)
+
+The [existing-order coupon repricing contract](coupon.md#existing-order-coupon-repricing-issue-174) lets an authenticated owner apply, replace or remove a coupon on an already-created confirmed unpaid order through a separate Coupon route. Payment initiation remains unchanged and never accepts coupon parameters.
+
+The new route and `GET /api/v1/public/orders/{orderUuid}/payment` share the `OrderPaymentProjection` read projection composer and expose identical `data` fields, including the additive `totalAmount` field equal to `amount`. After a successful coupon change or removal, pending or failed Invoices are cancelled and unlinked from the order, so this projection reflects the repriced `amount`/`totalAmount`, `originalAmount`, `discounts` (with `type: "coupon"` for an applied coupon) and `invoice: null` without returning `order_payment_conflict`; the next payment initiation creates a fresh Invoice for the new amount. If a paying Invoice, settled payment or active/unresolved provider attempt exists, the repricing route returns a conflict and this projection continues to expose the unchanged order and Invoice state.
