@@ -139,7 +139,12 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
       if (method === 'POST') { specifications.push({ uuid: specId, name: String(body!.name), price: Number(body!.price), status: String(body!.status), sort: Number(body!.sort) }); return respond(specifications.at(-1)) }
       return respond(specifications, true)
     }
-    if (path.endsWith(`/specifications/${specId}`) && method === 'PUT') { specifications = specifications.map((item) => ({ ...item, ...body })); return respond(specifications[0]) }
+    const specificationRecord = path.match(new RegExp(`^/api/v1/store/${storeId}/products/[0-9a-f-]{36}/specifications/([0-9a-f-]{36})$`))
+    if (specificationRecord) {
+      const index = specifications.findIndex((item) => item.uuid === specificationRecord[1])
+      if (index < 0) return route.fulfill({ status: 404, json: { code: 404 } })
+      if (method === 'PUT') { specifications[index] = { ...specifications[index]!, ...body }; return respond(specifications[index]) }
+    }
     if (path.endsWith('/product-categories')) {
       if (method === 'POST') { categories.push({ uuid: categoryId, name: String(body!.name), slug: String(body!.slug), sortOrder: Number(body!.sortOrder), enabled: Boolean(body!.enabled) }); return respond(categories.at(-1)) }
       return respond(categories, true)
@@ -458,6 +463,36 @@ test('kitchen product card toggles availability directly and shows every specifi
     await page.setViewportSize({ width, height: 800 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
+})
+
+test('kitchen multi-spec products can unlist and relist one specification independently', async ({ page }) => {
+  const smallSpecId = '00000000-0000-4000-8000-000000000008'
+  const largeSpecId = '00000000-0000-4000-8000-000000000009'
+  const requests = await mockApi(page, { specifications: [
+    { uuid: largeSpecId, name: '大份', price: 1690, status: 'active', sort: 0 },
+    { uuid: smallSpecId, name: '小份', price: 1290, status: 'active', sort: 1 },
+  ] })
+  await login(page, '/?view=kitchen')
+  const card = page.locator('.catalog-product-card')
+  const small = card.locator('.catalog-product-price').filter({ hasText: '小份' })
+  const large = card.locator('.catalog-product-price').filter({ hasText: '大份' })
+  await expect(small.getByRole('button', { name: '下架 小份', exact: true })).toBeVisible()
+  await expect(large.getByRole('button', { name: '下架 大份', exact: true })).toBeVisible()
+
+  await small.getByRole('button', { name: '下架 小份', exact: true }).click()
+  await expect(small).toHaveClass(/is-inactive/)
+  await expect(small.getByText('已下架', { exact: true })).toBeVisible()
+  await expect(small.getByRole('button', { name: '恢复上架 小份', exact: true })).toBeVisible()
+  await expect(large).not.toHaveClass(/is-inactive/)
+  await expect(large.getByRole('button', { name: '下架 大份', exact: true })).toBeVisible()
+  expect(requests.filter((request) => request.method === 'PUT' && request.path.endsWith(`/specifications/${smallSpecId}`)).map((request) => request.body)).toEqual([{ status: 'inactive' }])
+
+  await small.getByRole('button', { name: '恢复上架 小份', exact: true }).click()
+  await expect(small).not.toHaveClass(/is-inactive/)
+  await expect(small.getByText('已下架', { exact: true })).toHaveCount(0)
+  await expect(small.getByRole('button', { name: '下架 小份', exact: true })).toBeVisible()
+  expect(requests.filter((request) => request.method === 'PUT' && request.path.endsWith(`/specifications/${smallSpecId}`)).map((request) => request.body)).toEqual([{ status: 'inactive' }, { status: 'active' }])
+  expect(requests.some((request) => request.method === 'PUT' && request.path.endsWith(`/specifications/${largeSpecId}`))).toBe(false)
 })
 
 test('unlisted kitchen products show a top-right stamp, sort last, and filter from the toolbar', async ({ page }) => {

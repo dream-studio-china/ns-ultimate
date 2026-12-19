@@ -378,6 +378,7 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
   const [collectOrder, setCollectOrder] = useState<{ table: CounterSessionView; order: SessionOrder } | null>(null)
   const [printOrder, setPrintOrder] = useState<SessionOrder | null>(null)
   const [reduceOrder, setReduceOrder] = useState<{ table: CounterSessionView; order: SessionOrder } | null>(null)
+  const [singleCancelOrder, setSingleCancelOrder] = useState<{ table: CounterSessionView; order: SessionOrder } | null>(null)
   const [cancelMode, setCancelMode] = useState(false)
   const [cancelSelection, setCancelSelection] = useState<Set<string>>(() => new Set())
   const [releaseFeedback, setReleaseFeedback] = useState<'releasing' | 'released' | 'alreadyPaid' | 'unconfirmed' | 'failed' | null>(null)
@@ -495,7 +496,7 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
             {cancelMode && !diningOrderCanCancel(order) && <p className="dining-cancel-unavailable" role="status">{cancelBlockedMessage(order, t)}</p>}
             {order.status === 'pending' && permitted(access, 'confirm') && <ConfirmPendingOrder api={api} table={table} order={order} onDone={() => { detail.reload(); changed() }} />}
             {(permitted(access, 'replace') || canManuallyPrintOrderStatus(order.status) || (confirmedOrderCanCollect(order) && !failedInvoiceNeedsRelease(order) && !paymentAlreadyConfirmed.has(order.tradeOrderUuid))) && <div className="dining-round-actions">
-              {permitted(access, 'replace') && <Button disabled={order.status !== 'confirmed' || !order.canReplace} aria-label={order.status === 'confirmed' && order.canReplace ? t('reduceProducts') : t('reduceProductsUnavailable')} onClick={() => setReduceOrder({ table, order })}><Minus size={16} />{t('reduceProducts')}</Button>}
+              {permitted(access, 'replace') && <Button disabled={order.status !== 'confirmed' || !order.canReplace} aria-label={order.status === 'confirmed' && order.canReplace ? t('reduceProducts') : t('reduceProductsUnavailable')} onClick={() => orderTotalQuantity(order) === 1 ? setSingleCancelOrder({ table, order }) : setReduceOrder({ table, order })}><Minus size={16} />{t('reduceProducts')}</Button>}
               {can(access, 'order', 'print') && canManuallyPrintOrderStatus(order.status) && <ManualPrintButton label="manualPrintAction" onClick={() => setPrintOrder(order)} />}
               {confirmedOrderCanCollect(order) && !failedInvoiceNeedsRelease(order) && !paymentAlreadyConfirmed.has(order.tradeOrderUuid) && <Button className="dining-collect-payment" color="primary" fill="outline" onClick={() => setCollectOrder({ table, order })}><CreditCard size={16} />{t('collectPayment')}</Button>}
             </div>}
@@ -510,7 +511,70 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
     </section>})}{replaceOrder && <DiningEditor api={api} access={access} mode="replace" table={replaceOrder.table} order={replaceOrder.order} onClose={() => setReplaceOrder(null)} done={done} />}
     {collectOrder && <OrderPaymentSheet api={api} access={access} table={collectOrder.table} order={collectOrder.order} onClose={() => setCollectOrder(null)} onSettled={() => { detail.reload(); changed() }} />}
     {printOrder && <ManualPrintSheet api={api} access={access} tradeOrderUuid={printOrder.tradeOrderUuid} orderLabel={`#${printOrder.uuid.slice(0, 8).toUpperCase()}`} purpose="reprint" onClose={() => setPrintOrder(null)} />}
+    {singleCancelOrder && <CancelSingleOrderSheet api={api} access={access} legacy={legacy} table={singleCancelOrder.table} order={singleCancelOrder.order} onClose={() => setSingleCancelOrder(null)} onDone={() => { setSingleCancelOrder(null); detail.reload(); changed(); onClose() }} />}
     {reduceOrder && <OrderReductionSheet api={api} access={access} table={reduceOrder.table} order={reduceOrder.order} onClose={() => setReduceOrder(null)} onDone={() => { setReduceOrder(null); detail.reload(); changed() }} />}</>
+}
+
+function orderTotalQuantity(order: SessionOrder): number {
+  return order.items.reduce((total, item) => total + item.quantity, 0)
+}
+
+function CancelSingleOrderSheet({ api, access, legacy, table, order, onClose, onDone }: {
+  api: StoreApi
+  access: StoreAccess
+  legacy: boolean
+  table: CounterSessionView
+  order: SessionOrder
+  onClose: () => void
+  onDone: () => void
+}) {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const lock = useRef(false)
+  const commandUuids = useRef(new Map<string, string>())
+  const canCancel = permitted(access, 'cancel')
+
+  const submit = async () => {
+    if (lock.current) return
+    if (!navigator.onLine) { setError(t('networkFailed')); return }
+    if (!canCancel) { setError(t('cancelOrderPermissionRequired')); return }
+    lock.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await cancelDiningOrder({
+        api,
+        access,
+        legacy,
+        table,
+        target: order,
+        commandUuids: commandUuids.current,
+        reason: t('cancelConfirmedReason'),
+        t,
+      })
+      if (!result.ok) {
+        setError(result.detail)
+        return
+      }
+      onDone()
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  return <LiveSheet
+    open
+    title={t('reduceProductsSingleConfirm')}
+    className="dining-batch-cancel-confirm"
+    onClose={() => { if (!busy) onClose() }}
+    footer={<div className="dining-confirm-bar"><Button disabled={busy} onClick={onClose}>{t('cancel')}</Button><Button block color="danger" loading={busy} disabled={busy || !canCancel} onClick={() => void submit()}>{t('cancelPendingConfirm')}</Button></div>}
+  >
+    <Notice>{t('orderCancelHint')}</Notice>
+    {!canCancel && <Notice>{t('cancelOrderPermissionRequired')}</Notice>}
+    {error && <div role="alert"><Notice>{error}</Notice></div>}
+  </LiveSheet>
 }
 
 interface OrderReductionLine {
@@ -709,9 +773,6 @@ function CancelSelectedOrders({ api, access, legacy, table, selectedOrders, onDo
   const commandUuids = useRef(new Map<string, string>())
   const amount = selectedOrders.reduce((total, order) => total + order.totalAmount, 0)
   const formattedAmount = new Intl.NumberFormat(locale, { style: 'currency', currency: selectedOrders[0]?.currency ?? table.currency }).format(amount / 100)
-  const loadTable = async () => legacy
-    ? loadLegacyCounterSession(api, access, table.counter.uuid)
-    : loadCounterSession(api, access, table.counter.uuid)
   const cancelSelected = async () => {
     if (busy || !selectedOrders.length) return
     if (!navigator.onLine) {
@@ -724,38 +785,20 @@ function CancelSelectedOrders({ api, access, legacy, table, selectedOrders, onDo
     const failures: string[] = []
     try {
       for (const target of selectedOrders) {
-        const orderLabel = `#${target.uuid.slice(0, 8).toUpperCase()}`
-        try {
-          let current = await loadTable()
-          if (!current.ordersVisible) { failures.push(t('cancelFailureOrderState').replace('{order}', orderLabel)); continue }
-          let order = current.orders.find((entry) => entry.uuid === target.uuid)
-          if (!order) { failures.push(t('cancelFailureOrderMissing').replace('{order}', orderLabel)); continue }
-          if (order.status === 'cancelled') { cancelled += 1; continue }
-          if (!diningOrderCanCancel(order)) { failures.push(`${orderLabel}：${cancelBlockedMessage(order, t)}`); continue }
-          if (order.cancelBlockedReason && order.cancelBlockedReason !== 'payment_started') { failures.push(`${orderLabel}：${cancelBlockedMessage(order, t)}`); continue }
-          if (await releaseInvoiceBeforeCancellation(api, order)) {
-            current = await loadTable()
-            if (!current.ordersVisible) { failures.push(t('cancelFailureOrderState').replace('{order}', orderLabel)); continue }
-            order = current.orders.find((entry) => entry.uuid === target.uuid)
-            if (!order) { failures.push(t('cancelFailureOrderMissing').replace('{order}', orderLabel)); continue }
-            if (order.status === 'cancelled') { cancelled += 1; continue }
-            if (!diningOrderCanCancel(order)) { failures.push(`${orderLabel}：${cancelBlockedMessage(order, t)}`); continue }
-            if (order.cancelBlockedReason && order.cancelBlockedReason !== 'payment_started') { failures.push(`${orderLabel}：${cancelBlockedMessage(order, t)}`); continue }
-          }
-          let commandUuid = commandUuids.current.get(order.uuid)
-          if (!commandUuid) {
-            commandUuid = crypto.randomUUID()
-            commandUuids.current.set(order.uuid, commandUuid)
-          }
-          await api.counterCommand(table.counter.uuid, 'cancel', {
-            version: current.version,
-            orderUuid: order.uuid,
-            reason: t('cancelPendingReason'),
-            commandUuid,
-          })
+        const result = await cancelDiningOrder({
+          api,
+          access,
+          legacy,
+          table,
+          target,
+          commandUuids: commandUuids.current,
+          reason: t('cancelPendingReason'),
+          t,
+        })
+        if (result.ok) {
           cancelled += 1
-        } catch (cause) {
-          failures.push(cancelFailureDetail(orderLabel, cause, t))
+        } else {
+          failures.push(result.detail)
         }
       }
       setResult(failures.length
@@ -775,6 +818,63 @@ function CancelSelectedOrders({ api, access, legacy, table, selectedOrders, onDo
       {result && <div role={result.details.length > 0 ? 'alert' : 'status'}><Notice><p>{result.message}</p>{result.details.length > 0 && <ul>{result.details.map((detail) => <li key={detail}>{detail}</li>)}</ul>}</Notice></div>}
     </LiveSheet>
   </>
+}
+
+type CancelDiningOrderResult = { ok: true } | { ok: false; detail: string }
+
+function cancellationBlocker(order: SessionOrder, t: (key: MessageKey) => string): string | null {
+  if (!diningOrderCanCancel(order)) return cancelBlockedMessage(order, t)
+  if (order.cancelBlockedReason && order.cancelBlockedReason !== 'payment_started') return cancelBlockedMessage(order, t)
+  return null
+}
+
+async function cancelDiningOrder({ api, access, legacy, table, target, commandUuids, reason, t }: {
+  api: StoreApi
+  access: StoreAccess
+  legacy: boolean
+  table: CounterSessionView
+  target: SessionOrder
+  commandUuids: Map<string, string>
+  reason: string
+  t: (key: MessageKey) => string
+}): Promise<CancelDiningOrderResult> {
+  const orderLabel = `#${target.uuid.slice(0, 8).toUpperCase()}`
+  const failed = (detail: string): CancelDiningOrderResult => ({ ok: false, detail })
+  const loadTable = () => legacy
+    ? loadLegacyCounterSession(api, access, table.counter.uuid)
+    : loadCounterSession(api, access, table.counter.uuid)
+  try {
+    let current = await loadTable()
+    if (!current.ordersVisible) return failed(t('cancelFailureOrderState').replace('{order}', orderLabel))
+    let order = current.orders.find((entry) => entry.uuid === target.uuid)
+    if (!order) return failed(t('cancelFailureOrderMissing').replace('{order}', orderLabel))
+    if (order.status === 'cancelled') return { ok: true }
+    const blocker = cancellationBlocker(order, t)
+    if (blocker) return failed(`${orderLabel}：${blocker}`)
+    if (await releaseInvoiceBeforeCancellation(api, order)) {
+      current = await loadTable()
+      if (!current.ordersVisible) return failed(t('cancelFailureOrderState').replace('{order}', orderLabel))
+      order = current.orders.find((entry) => entry.uuid === target.uuid)
+      if (!order) return failed(t('cancelFailureOrderMissing').replace('{order}', orderLabel))
+      if (order.status === 'cancelled') return { ok: true }
+      const reloadedBlocker = cancellationBlocker(order, t)
+      if (reloadedBlocker) return failed(`${orderLabel}：${reloadedBlocker}`)
+    }
+    let commandUuid = commandUuids.get(order.uuid)
+    if (!commandUuid) {
+      commandUuid = crypto.randomUUID()
+      commandUuids.set(order.uuid, commandUuid)
+    }
+    await api.counterCommand(table.counter.uuid, 'cancel', {
+      version: current.version,
+      orderUuid: order.uuid,
+      reason,
+      commandUuid,
+    })
+    return { ok: true }
+  } catch (cause) {
+    return failed(cancelFailureDetail(orderLabel, cause, t))
+  }
 }
 
 function cancelBlockedMessage(order: SessionOrder, t: (key: MessageKey) => string): string {
