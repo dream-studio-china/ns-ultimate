@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFileSync, existsSync } from 'node:fs'
+import { lotteryMessages } from '../../business/admin/i18n/lottery.js'
+import en from '../../business/admin/i18n/en.js'
+import zh from '../../business/admin/i18n/zh.js'
+import zhHant from '../../business/admin/i18n/zh-Hant.js'
+import ja from '../../business/admin/i18n/ja.js'
+
+const root = new URL('../../business/admin/', import.meta.url)
+const read = path => readFileSync(new URL(path, root), 'utf8')
+
+test('lottery admin uses standard collection routes like coupon management', () => {
+  const router = read('router.js')
+  for (const [entity, label] of [
+    ['LotteryCampaign', 'Lottery campaigns'],
+    ['LotteryPrize', 'Prize library'],
+    ['LotteryCampaignPrize', 'Campaign prizes'],
+    ['LotteryDraw', 'Lottery draws'],
+    ['LotteryAward', 'Lottery awards'],
+    ['LotteryRedemption', 'Lottery redemptions']
+  ]) {
+    assert.match(router, new RegExp(`\\.\\.\\.r\\('${entity}', t\\('${label}'\\)\\)`))
+  }
+  assert.doesNotMatch(router, /features\/lottery/)
+  assert.equal(existsSync(new URL('./config/features/lottery', root)), false)
+})
+
+test('lottery collections use standard entity prefixes and plurals', () => {
+  const entities = [
+    ['LotteryCampaign', 'lottery-campaigns'],
+    ['LotteryPrize', 'lottery-prizes'],
+    ['LotteryCampaignPrize', 'lottery-campaign-prizes'],
+    ['LotteryDraw', 'lottery-draws'],
+    ['LotteryAward', 'lottery-awards'],
+    ['LotteryRedemption', 'lottery-redemptions']
+  ]
+  for (const [entity, plural] of entities) {
+    const source = read(`config/collections/lottery/${entity}.js`)
+    assert.match(source, new RegExp(`entity: \\{ name: '${entity}', prefix: '/api/v1/manage', plural: '${plural}' \\}`))
+  }
+  const prize = read('config/collections/lottery/LotteryPrize.js')
+  assert.match(prize, /LotteryPrizeItemsField/)
+  assert.match(prize, /LotteryPrizeItemsDisplay/)
+  assert.match(prize, /field\('rewardItems', 'Reward items'/)
+  assert.doesNotMatch(prize, /field\('items', 'Reward items'/)
+  assert.match(prize, /LotteryJsonDisplay/)
+  const campaignPrize = read('config/collections/lottery/LotteryCampaignPrize.js')
+  assert.match(campaignPrize, /campaignId/)
+  assert.match(campaignPrize, /prizeId/)
+  for (const readOnly of ['LotteryDraw.js', 'LotteryAward.js', 'LotteryRedemption.js']) {
+    assert.match(read(`config/collections/lottery/${readOnly}`), /disabled_actions: readOnly/)
+  }
+})
+
+test('lottery collection and component labels exist in every business locale', () => {
+  const keys = new Set()
+  for (const file of ['LotteryCampaign.js', 'LotteryPrize.js', 'LotteryCampaignPrize.js', 'LotteryDraw.js', 'LotteryAward.js', 'LotteryRedemption.js']) {
+    const source = read(`config/collections/lottery/${file}`)
+    for (const match of source.matchAll(/field\('[A-Za-z0-9_]+',\s*'([^']+)'/g)) keys.add(match[1])
+  }
+  for (const file of ['LotteryPrizeItemsField.vue', 'LotteryStoreField.vue', 'LotteryStoresField.vue', 'LotteryTimezoneField.vue', 'LotteryCampaignSelectField.vue', 'LotteryPrizeSelectField.vue', 'LotteryGrantsDisplay.vue', 'LotteryItemSnapshotDisplay.vue']) {
+    const source = read(`config/components/lottery/${file}`)
+    for (const match of source.matchAll(/(?:\$t|\bt)\(['"]([^'"]+)['"]/g)) keys.add(match[1])
+  }
+  keys.add('Lottery management')
+  for (const [locale, messages] of Object.entries({ en, zh, 'zh-Hant': zhHant, ja })) {
+    for (const key of keys) {
+      assert.equal(typeof messages[key], 'string', `${locale} missing ${key}`)
+      assert.ok(messages[key].length > 0, `${locale} empty ${key}`)
+    }
+    const featureMessages = lotteryMessages(locale)
+    for (const key of keys) {
+      assert.equal(typeof featureMessages[key], 'string', `${locale} feature overlay missing ${key}`)
+    }
+  }
+})

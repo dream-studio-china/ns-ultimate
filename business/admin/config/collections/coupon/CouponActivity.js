@@ -2,6 +2,8 @@ import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
 import CouponActivityIssueAction from '../../components/coupon/CouponActivityIssueAction.vue'
 import CouponSelectField from '../../components/coupon/CouponSelectField.vue'
+import CouponIssuanceChannelsField from '../../components/coupon/CouponIssuanceChannelsField.vue'
+import CouponIssuanceChannels from '../../components/coupon/CouponIssuanceChannels.js'
 
 const field = (property, label, extra = {}) => ({ property, label: t(label), ...extra })
 
@@ -18,7 +20,8 @@ export default {
         field('endTime', 'End time', { type: 'datetime', required: false, help: t('Coupon activity time help') }),
         field('totalLimit', 'Total limit', { type: 'integer', required: false, help: t('Coupon activity limit help') }),
         field('perUserLimit', 'Per-user limit', { type: 'integer', required: false, help: t('Coupon activity limit help') }),
-        field('perIpLimit', 'Per-IP limit', { type: 'integer', required: false, help: t('Coupon activity limit help') })
+        field('perIpLimit', 'Per-IP limit', { type: 'integer', required: false, help: t('Coupon activity limit help') }),
+        field('issuanceChannels', 'Issuance channels', { component: CouponIssuanceChannelsField, required: false })
       ]
     },
     list: {
@@ -35,6 +38,7 @@ export default {
         field('totalLimit', 'Total limit'),
         field('perUserLimit', 'Per-user limit'),
         field('perIpLimit', 'Per-IP limit'),
+        field('issuanceChannels', 'Issuance channels', { component: CouponIssuanceChannels }),
         field('claimedCount', 'Claimed count'),
         field('remaining', 'Remaining'),
         field('createdAt', 'Created at')
@@ -57,6 +61,7 @@ export default {
         field('totalLimit', 'Total limit'),
         field('perUserLimit', 'Per-user limit'),
         field('perIpLimit', 'Per-IP limit'),
+        field('issuanceChannels', 'Issuance channels', { component: CouponIssuanceChannels }),
         field('claimedCount', 'Claimed count'),
         field('remaining', 'Remaining'),
         field('createdAt', 'Created at'),

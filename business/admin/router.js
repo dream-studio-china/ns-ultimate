@@ -219,6 +219,25 @@ export default {
         },
         ...r('OrderCounter', t('Order counter bindings'))
       ]
+    },
+    {
+      path: '/lottery-management',
+      name: 'LotteryManagement',
+      component: Layout,
+      redirect: 'noRedirect',
+      meta: {
+        title: t('Lottery management'),
+        icon: 'el-icon-coin',
+        roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN']
+      },
+      children: [
+        ...r('LotteryCampaign', t('Lottery campaigns')),
+        ...r('LotteryPrize', t('Prize library')),
+        ...r('LotteryCampaignPrize', t('Campaign prizes')),
+        ...r('LotteryDraw', t('Lottery draws')),
+        ...r('LotteryAward', t('Lottery awards')),
+        ...r('LotteryRedemption', t('Lottery redemptions'))
+      ]
     }
   ],
   replace: [{

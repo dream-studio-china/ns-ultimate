@@ -9,7 +9,9 @@ export default defineComponent({
   setup(props) {
     return () => {
       const source = props.record.source
-      const label = source === 'admin' ? t('Admin issue') : (source === 'claim' ? t('Self claim') : String(source || '-'))
+      const label = source === 'admin'
+        ? t('Admin issue')
+        : (source === 'claim' ? t('Self claim') : (source === 'lottery' ? t('Lottery issue') : String(source || '-')))
       return h('span', label)
     }
   }
