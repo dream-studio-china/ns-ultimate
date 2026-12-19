@@ -18,6 +18,7 @@ test('admin AI analysis route is explicitly registered with admin roles and lazy
   assert.match(router, /config\/features\/ai-analysis\/AiAnalysis\.vue/)
   assert.match(router, /roles: \['ROLE_ADMIN', 'ROLE_SUPER_ADMIN'\]/)
   assert.match(router, /t\('AI business analysis'\)/)
+  assert.match(read('integration/admin/config.ts'), /moveRouteAfter\(routes, 'AiAnalysisManage', 'Finance'\)/)
 })
 
 test('AI analysis page and modules are GET-only and reuse the existing assistant provider', () => {

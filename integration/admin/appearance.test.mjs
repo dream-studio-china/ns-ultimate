@@ -90,7 +90,8 @@ test('appearance joins System Options without changing existing routes or role r
   const routes = integration.result.routes
   const financeIndex = routes.findIndex(route => route.name === 'Finance')
   assert.equal(routes[financeIndex].meta.icon, 'el-icon-money')
-  assert.equal(routes[financeIndex + 1].name, 'UserManage')
+  assert.equal(routes[financeIndex + 1].name, 'AiAnalysisManage')
+  assert.equal(routes[financeIndex + 2].name, 'UserManage')
   const parent = routes.find(route => route.name === 'SystemOptionManage')
   assert.equal(parent.path, '/system-option')
   assert.equal(parent.meta, originalSystem.meta)

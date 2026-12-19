@@ -1,5 +1,5 @@
 <template>
-  <el-button type="primary" plain icon="el-icon-view" @click="open">
+  <el-button type="primary" plain :icon="PieChart" @click="open">
     {{ $t('Probability preview') }}
   </el-button>
   <el-dialog
@@ -54,6 +54,7 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { PieChart } from '@element-plus/icons-vue'
 import request from '@/utils/request'
 import { API_PREFIX, apiPath } from '@/api/prefix'
 import { t } from '@/i18n'

@@ -1,5 +1,5 @@
 <template>
-  <el-button type="primary" plain icon="el-icon-edit-outline" @click="open">
+  <el-button type="primary" plain :icon="Check" @click="open">
     {{ $t('Redeem award') }}
   </el-button>
   <el-dialog
@@ -79,6 +79,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { Check } from '@element-plus/icons-vue'
 import request from '@/utils/request'
 import { API_PREFIX, apiPath } from '@/api/prefix'
 import { t } from '@/i18n'

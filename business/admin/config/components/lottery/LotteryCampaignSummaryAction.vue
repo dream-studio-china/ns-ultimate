@@ -1,5 +1,5 @@
 <template>
-  <el-button type="primary" plain icon="el-icon-s-order" @click="open">
+  <el-button type="primary" plain :icon="DataAnalysis" @click="open">
     {{ $t('Campaign statistics') }}
   </el-button>
   <el-dialog
@@ -61,6 +61,7 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { DataAnalysis } from '@element-plus/icons-vue'
 import request from '@/utils/request'
 import { API_PREFIX, apiPath } from '@/api/prefix'
 import { t } from '@/i18n'

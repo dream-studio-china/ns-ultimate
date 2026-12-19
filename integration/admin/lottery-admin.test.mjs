@@ -26,6 +26,20 @@ test('lottery admin uses standard collection routes like coupon management', () 
   }
   assert.doesNotMatch(router, /features\/lottery/)
   assert.equal(existsSync(new URL('./config/features/lottery', root)), false)
+  const config = readFileSync(new URL('./config.ts', import.meta.url), 'utf8')
+  assert.match(config, /moveRouteAfter\(routes, 'LotteryManagement', 'CouponManagement'\)/)
+})
+
+test('lottery admin action buttons use explicit Element Plus icons', () => {
+  const summary = read('config/components/lottery/LotteryCampaignSummaryAction.vue')
+  const preview = read('config/components/lottery/LotteryProbabilityPreviewAction.vue')
+  const redemption = read('config/components/lottery/LotteryRedemptionAction.vue')
+  assert.match(summary, /import \{ DataAnalysis \} from '@element-plus\/icons-vue'/)
+  assert.match(summary, /:icon="DataAnalysis"/)
+  assert.match(preview, /import \{ PieChart \} from '@element-plus\/icons-vue'/)
+  assert.match(preview, /:icon="PieChart"/)
+  assert.match(redemption, /import \{ Check \} from '@element-plus\/icons-vue'/)
+  assert.match(redemption, /:icon="Check"/)
 })
 
 test('lottery collections use standard entity prefixes and plurals', () => {

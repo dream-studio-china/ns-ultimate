@@ -15,17 +15,22 @@ test('positions promotion management directly after orders without nesting or ch
     { name: 'WechatConfiguration' },
     { name: 'HuifuConfiguration' },
     { name: 'HuifuTransactions' },
-    { name: 'PrinterManage' }
+    { name: 'PrinterManage' },
+    { name: 'LotteryManagement', path: '/lottery-management' },
+    { name: 'Finance' },
+    { name: 'AiAnalysisManage', path: '/ai-analysis' }
   ]
   let routes = core
   // Exercise the actual composition order rather than duplicating it in the test.
   for (const [, name, anchor] of source.matchAll(/routes = moveRouteAfter\(routes, '([^']+)', '([^']+)'\)/g)) {
     routes = moveRouteAfter(routes, name, anchor)
   }
-  assert.deepEqual(routes.slice(0, 5).map(route => route.name), ['ProductManage', 'OrderManage', 'PromotionManage', 'CouponManagement', 'CounterManagement'])
+  assert.deepEqual(routes.slice(0, 6).map(route => route.name), ['ProductManage', 'OrderManage', 'PromotionManage', 'CouponManagement', 'LotteryManagement', 'CounterManagement'])
   assert.equal(routes[2], core[4])
   assert.equal(routes[2].path, '/promotion')
   assert.deepEqual(routes[2].children, [{ path: 'simulation' }])
+  assert.equal(routes.findIndex(route => route.name === 'LotteryManagement'), routes.findIndex(route => route.name === 'CouponManagement') + 1)
+  assert.equal(routes.findIndex(route => route.name === 'AiAnalysisManage'), routes.findIndex(route => route.name === 'Finance') + 1)
 })
 
 test('positions store management before product management', () => {
