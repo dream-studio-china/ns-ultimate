@@ -23,3 +23,5 @@ The separate authenticated customer initiation path and its signed notification 
 The independent manual ledger and its authorization, posting, reversal, and reporting guarantees are described in [`accounting.md`](accounting.md).
 
 The standalone coupon definitions, pricing selection, lifecycle locking, display snapshot and administrator/customer API guarantees are described in [`coupon.md`](coupon.md).
+
+The lottery management, customer draw and store redemption boundary is described in [`lottery.md`](lottery.md). The initial scope is implemented under `business/backend/Lottery/` and the business admin UI; see the contract's status for verification limits, especially production MySQL concurrency at scale.
