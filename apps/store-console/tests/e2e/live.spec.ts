@@ -535,7 +535,7 @@ test('pending amount metric toggles the dining board between occupied and all ta
     counter: { uuid: id, name, code: name, capacity: 4, enabled: true },
     session: orders.length ? { uuid: storeId, participantCount: 2, notes: null, startedAt: reportingCreatedAt, revision: 1 } : null,
     ordersVisible: true, orders,
-    openAmount: orders.length ? 1590 : 0, orderedAmount: orders.length ? 1590 : 0, openOrderCount: 0,
+    openAmount: orders.length ? 1590 : 0, orderedAmount: orders.length ? 1590 : 0, openOrderCount: 0, paymentHold: false,
     currency: 'CNY', canEnd: true, version,
   })
   await page.route('**/counter-operations/counters?**', (route) => route.fulfill({

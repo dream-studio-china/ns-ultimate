@@ -129,7 +129,7 @@ export const productSchema = z.object({
   version, isSoldout: z.boolean(), description: z.string().nullable(), sortOrder: z.number().int().nonnegative(), recommendationLevel: z.number().int().nonnegative(), extensionEditable: z.boolean(),
   // Older Store backends omit this setting. Preserve that distinction so the
   // editor only submits a field supported by the connected backend.
-  settings: z.object({ kitchenPrinterEnable: z.boolean(), kitchenTicketDisabled: z.boolean().optional(), startSaleTime: z.string(), endSaleTime: z.string() }).passthrough(),
+  settings: z.object({ kitchenPrinterEnable: z.boolean(), kitchenTicketDisabled: z.boolean().optional(), startSaleTime: z.string(), endSaleTime: z.string(), soldOutSpecificationUuids: z.array(uuid).nullable().optional() }).passthrough(),
   metadata: z.preprocess((value) => Array.isArray(value) && value.length === 0 ? null : value,
     z.object({ cover: z.string().nullable().optional(), subtitle: z.string().nullable().optional() }).nullable().optional()),
 })
