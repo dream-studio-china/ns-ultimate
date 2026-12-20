@@ -1,3 +1,5 @@
+import type { TradeOrderRow } from './adapters/live'
+
 export type ReportRange = 'today' | 'week' | 'month' | 'custom'
 export type ReportPaymentMethod = 'wechat' | 'alipay' | 'cash' | 'other' | 'unrecorded'
 
@@ -16,11 +18,19 @@ export interface ReportTimePreference {
 export interface ReportingOrder {
   uuid: string
   tradeOrderUuid?: string
+  counterUuid?: string
+  counterCode?: string
+  counterName?: string
+  counterSessionUuid?: string | null
+  batchNumber?: string | null
   status: string
   paymentStatus?: string | null
   paymentMethod?: string | null
   paidAt?: string | null
   totalAmount: number
+  originalAmount?: number | null
+  discountAmount?: number | null
+  refundedAmount?: number | null
   currency: string
   createdAt: string
   orderSnapshot?: unknown
@@ -28,11 +38,14 @@ export interface ReportingOrder {
 
 interface ReportingCounterOrder {
   uuid: string
+  tradeOrderUuid?: string
   status: string
   paymentStatus?: string | null
   paymentMethod?: string | null
   paidAt?: string | null
   totalAmount: number
+  originalAmount?: number | null
+  discountAmount?: number | null
   currency: string
   createdAt: string
   items: readonly { productName: string; quantity: number; unitPrice?: number; amount?: number }[]
@@ -40,11 +53,12 @@ interface ReportingCounterOrder {
 
 export interface ReportingCounterSession {
   ordersVisible: boolean
+  counter?: { uuid: string; code?: string; name?: string }
   orders?: readonly ReportingCounterOrder[]
 }
 
 export interface ReportingOrderSource {
-  allCounterSessions(): Promise<readonly ReportingCounterSession[]>
+  allTradeOrders(): Promise<{ items: readonly TradeOrderRow[]; total: number }>
 }
 
 export function reportingOrdersFromCounterSessions(tables: readonly ReportingCounterSession[]): ReportingOrder[] {
@@ -53,14 +67,20 @@ export function reportingOrdersFromCounterSessions(tables: readonly ReportingCou
     if (!table.ordersVisible) continue
     for (const order of table.orders ?? []) {
       if (orders.has(order.uuid)) continue
+      const counterUuid = table.counter?.uuid
       orders.set(order.uuid, {
         uuid: order.uuid,
-        tradeOrderUuid: order.uuid,
+        tradeOrderUuid: order.tradeOrderUuid ?? order.uuid,
+        ...(counterUuid ? { counterUuid } : {}),
+        ...(table.counter?.code ? { counterCode: table.counter.code } : {}),
+        ...(table.counter?.name ? { counterName: table.counter.name } : {}),
         status: order.status,
         paymentStatus: order.paymentStatus ?? null,
         paymentMethod: order.paymentMethod ?? null,
         paidAt: order.paidAt ?? null,
         totalAmount: order.totalAmount,
+        ...(order.originalAmount !== null && order.originalAmount !== undefined ? { originalAmount: order.originalAmount } : {}),
+        ...(order.discountAmount !== null && order.discountAmount !== undefined ? { discountAmount: order.discountAmount } : {}),
         currency: order.currency,
         createdAt: order.createdAt,
         orderSnapshot: { items: order.items.map((item) => ({ ...item })) },
@@ -70,9 +90,74 @@ export function reportingOrdersFromCounterSessions(tables: readonly ReportingCou
   return [...orders.values()]
 }
 
-/** Reporting reads Trade Orders from the deployed counter-order query, never StoreOrder projections. */
+/** Store-wide Trade order history remains readable after a counter session is closed. */
+export function reportingOrdersFromTradeOrders(rows: readonly TradeOrderRow[]): ReportingOrder[] {
+  const orders = new Map<string, ReportingOrder>()
+  for (const row of rows) {
+    if (orders.has(row.tradeOrderUuid)) continue
+    orders.set(row.tradeOrderUuid, {
+      uuid: row.storeOrderUuid ?? row.tradeOrderUuid,
+      tradeOrderUuid: row.tradeOrderUuid,
+      ...(row.counter ? {
+        counterUuid: row.counter.uuid,
+        counterCode: row.counter.code,
+        counterName: row.counter.name,
+      } : {}),
+      ...(row.counterSessionUuid ? { counterSessionUuid: row.counterSessionUuid } : {}),
+      ...(row.batchNumber ? { batchNumber: row.batchNumber } : {}),
+      status: row.status,
+      paymentStatus: row.paymentStatus,
+      paymentMethod: row.paymentMethod,
+      paidAt: row.paidAt,
+      totalAmount: row.totalAmount,
+      originalAmount: row.originalAmount,
+      discountAmount: row.discountAmount,
+      refundedAmount: row.refundedAmount,
+      currency: row.currency,
+      createdAt: row.createdAt,
+    })
+  }
+  return [...orders.values()]
+}
+
+/** Combine historical Trade rows with live counter rows without double-counting the same order. */
+export function mergeReportingOrders(
+  history: readonly ReportingOrder[],
+  sessions: readonly ReportingOrder[],
+): ReportingOrder[] {
+  const orders = new Map<string, ReportingOrder>()
+  for (const order of history) {
+    const key = order.tradeOrderUuid ?? order.uuid
+    if (!orders.has(key)) orders.set(key, order)
+  }
+  for (const order of sessions) {
+    const key = order.tradeOrderUuid ?? order.uuid
+    const existing = orders.get(key)
+    if (!existing) {
+      orders.set(key, order)
+      continue
+    }
+    orders.set(key, {
+      ...existing,
+      status: order.status,
+      paymentStatus: order.paymentStatus ?? existing.paymentStatus,
+      paymentMethod: order.paymentMethod ?? existing.paymentMethod,
+      paidAt: order.paidAt ?? existing.paidAt,
+      totalAmount: order.totalAmount,
+      originalAmount: order.originalAmount ?? existing.originalAmount,
+      discountAmount: order.discountAmount ?? existing.discountAmount,
+      counterUuid: order.counterUuid ?? existing.counterUuid,
+      counterCode: order.counterCode ?? existing.counterCode,
+      counterName: order.counterName ?? existing.counterName,
+      orderSnapshot: existing.orderSnapshot ?? order.orderSnapshot,
+    })
+  }
+  return [...orders.values()]
+}
+
+/** Reporting reads the Store-scoped Trade order history, independent of active counter sessions. */
 export async function loadTradeReportingOrders(api: ReportingOrderSource): Promise<ReportingOrder[]> {
-  return reportingOrdersFromCounterSessions(await api.allCounterSessions())
+  return reportingOrdersFromTradeOrders((await api.allTradeOrders()).items)
 }
 
 export interface ReportingWindow {

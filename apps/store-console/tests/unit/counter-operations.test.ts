@@ -6,6 +6,19 @@ import { loadTradeReportingOrders } from '../../src/staff/reporting'
 const id = '00000000-0000-4000-8000-000000000001'
 const version = 'a'.repeat(64)
 const item = { specificationUuid: id, productName: 'Soup', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }
+function tradeOrderRow(overrides: Record<string, unknown> = {}) {
+  return {
+    tradeOrderUuid: id, storeOrderUuid: null, status: 'paid', paymentStatus: 'paid', paymentMethod: 'wechat', operationalStatus: null,
+    currency: 'CNY', totalAmount: 1590, originalAmount: 1680, discountAmount: 90,
+    discounts: [{ name: '会员优惠', type: 'member_discount', amount: 90 }], refundedAmount: 0,
+    hasInvoice: false, invoiceUuid: null, invoiceStatus: null,
+    createdAt: '2026-12-15T10:00:00+08:00', paidAt: '2026-12-15T10:01:00+08:00', completedAt: null, cancelledAt: null, refundedAt: null,
+    counter: { uuid: id, code: 'A01', name: 'Window' }, counterSessionUuid: id, batchNumber: '01',
+    diningModeUuid: null, diningModeName: null, mergedIntoOrderUuid: null, mergedSourceOrderUuids: [],
+    canCancel: false, cancelBlockedReason: null,
+    ...overrides,
+  }
+}
 
 describe('live counter session boundary', () => {
   it('normalizes command receipts without requiring optional audit identifiers', () => {
@@ -201,26 +214,94 @@ describe('live counter session boundary', () => {
     ])
   })
 
-  it('builds report rows from Trade Orders returned by the deployed counter query', async () => {
-    const order = { uuid: id, status: 'paid', paymentStatus: 'paid', totalAmount: 1590, currency: 'USD', createdAt: '2026-10-31T10:00:00Z', items: [item] }
-    const allCounterSessions = vi.fn().mockResolvedValue([
-      { ordersVisible: true, orders: [order, order] },
-      { ordersVisible: false },
-    ])
+  it('builds report rows from Store-wide Trade order history without requiring an active counter session', async () => {
+    const storeOrderUuid = '00000000-0000-4000-8000-000000000009'
+    const tradeOrder = tradeOrderRow({ storeOrderUuid, paymentStatus: 'partial_refunded', refundedAmount: 500 })
+    const allTradeOrders = vi.fn().mockResolvedValue({ items: [tradeOrder, tradeOrder], total: 1 })
 
-    await expect(loadTradeReportingOrders({ allCounterSessions })).resolves.toEqual([{
-      uuid: id,
+    await expect(loadTradeReportingOrders({ allTradeOrders })).resolves.toEqual([{
+      uuid: storeOrderUuid,
       tradeOrderUuid: id,
+      counterUuid: id,
+      counterCode: 'A01',
+      counterName: 'Window',
+      counterSessionUuid: id,
+      batchNumber: '01',
       status: 'paid',
-      paymentStatus: 'paid',
-      paymentMethod: null,
-      paidAt: null,
+      paymentStatus: 'partial_refunded',
+      paymentMethod: 'wechat',
+      paidAt: '2026-12-15T10:01:00+08:00',
       totalAmount: 1590,
-      currency: 'USD',
-      createdAt: '2026-10-31T10:00:00Z',
-      orderSnapshot: { items: [item] },
+      originalAmount: 1680,
+      discountAmount: 90,
+      refundedAmount: 500,
+      currency: 'CNY',
+      createdAt: '2026-12-15T10:00:00+08:00',
     }])
-    expect(allCounterSessions).toHaveBeenCalledTimes(1)
+    expect(allTradeOrders).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads every page of Store trade order history with server filters', async () => {
+    const secondOrderUuid = '00000000-0000-4000-8000-000000000009'
+    const client = new ApiClient()
+    const data = vi.spyOn(client, 'data')
+      .mockResolvedValueOnce({ items: [tradeOrderRow()], page: 1, limit: 100, total: 2, hasNext: true })
+      .mockResolvedValueOnce({ items: [tradeOrderRow({ tradeOrderUuid: secondOrderUuid })], page: 2, limit: 100, total: 2, hasNext: false })
+    const api = new StoreApi(client, id)
+
+    const result = await api.allTradeOrders({ startDate: '2026-12-15', endDate: '2026-12-15' })
+
+    expect(result.items.map((order) => order.tradeOrderUuid)).toEqual([id, secondOrderUuid])
+    expect(result.total).toBe(2)
+    expect(data.mock.calls.map(([path]) => path)).toEqual([
+      `/api/v1/store/${id}/trade-orders?page=1&limit=100&startDate=2026-12-15&endDate=2026-12-15`,
+      `/api/v1/store/${id}/trade-orders?page=2&limit=100&startDate=2026-12-15&endDate=2026-12-15`,
+    ])
+  })
+
+  it('lists Store trade orders through the history API with server filters', async () => {
+    const client = new ApiClient()
+    const data = vi.spyOn(client, 'data').mockResolvedValue({ items: [tradeOrderRow()], page: 2, limit: 100, total: 31, hasNext: false })
+    const api = new StoreApi(client, id)
+
+    const result = await api.tradeOrders(2, {
+      statuses: ['paid', 'refunded'],
+      paymentStatuses: ['partial_refunded'],
+      counterUuid: id,
+      counterCode: ' A01 ',
+      startDate: '2026-12-15',
+      endDate: '2026-12-15',
+      q: id,
+      limit: 100,
+    })
+
+    expect(result.items[0]).toMatchObject({ tradeOrderUuid: id, batchNumber: '01', counter: { code: 'A01' } })
+    expect(result.total).toBe(31)
+    const url = new URL(data.mock.calls[0]![0] as string, 'http://localhost')
+    expect(url.pathname).toBe(`/api/v1/store/${id}/trade-orders`)
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      page: '2', limit: '100', status: 'paid,refunded', paymentStatus: 'partial_refunded', counterUuid: id,
+      counterCode: 'A01', startDate: '2026-12-15', endDate: '2026-12-15', q: id,
+    })
+  })
+
+  it('reads trade order detail with restricted metadata and the invoice summary', async () => {
+    const detail = {
+      ...tradeOrderRow({ storeOrderUuid: id, operationalStatus: 'completed', hasInvoice: true, invoiceUuid: id, invoiceStatus: 'paid', counter: null, counterSessionUuid: null, batchNumber: null, diningModeUuid: 'dining-mode-hotpot', diningModeName: '火锅', completedAt: '2026-12-15T10:30:00+08:00' }),
+      notes: 'No onion',
+      metadata: { diningModeUuid: 'dining-mode-hotpot', diningModeName: '火锅' },
+      items: [item],
+      invoice: { uuid: id, status: 'paid', amount: 1590, currency: 'CNY', payment: 'wechat', refundedAmount: 0, paidAt: '2026-12-15T10:01:00+08:00', refundedAt: null },
+    }
+    const client = new ApiClient()
+    const data = vi.spyOn(client, 'data').mockResolvedValue(detail)
+    const api = new StoreApi(client, id)
+
+    await expect(api.tradeOrderDetail(id)).resolves.toMatchObject({
+      tradeOrderUuid: id, notes: 'No onion', counter: null, batchNumber: null,
+      items: [{ productName: 'Soup' }], invoice: { uuid: id, status: 'paid' },
+    })
+    expect(data.mock.calls[0]![0]).toBe(`/api/v1/store/${id}/trade-orders/${id}`)
   })
 
   it('looks up the Store order projection by the new Trade order UUID', async () => {

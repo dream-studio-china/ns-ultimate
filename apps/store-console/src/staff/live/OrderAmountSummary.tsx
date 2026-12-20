@@ -1,7 +1,14 @@
 import { useI18n } from '../../shared/i18n'
-import type { SessionOrder } from '../adapters/live'
 
-export function OrderAmountSummary({ order }: { order: SessionOrder }) {
+interface OrderAmountFields {
+  currency: string
+  totalAmount: number
+  originalAmount: number
+  discountAmount: number
+  discounts: readonly { name: string; type: string | null; amount: number }[]
+}
+
+export function OrderAmountSummary({ order }: { order: OrderAmountFields }) {
   const { t, locale } = useI18n()
   const format = (value: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: order.currency }).format(value / 100)
   const discounts = order.discounts.length

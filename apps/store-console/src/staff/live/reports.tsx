@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CalendarDays, ChartNoAxesCombined, ReceiptText } from 'lucide-react'
 import { useI18n } from '../../shared/i18n'
-import type { StoreAccess, StoreApi } from '../adapters/live'
+import type { StoreAccess, StoreApi, TradeOrderDetail } from '../adapters/live'
 import {
   isValidReportDateTimeRange,
   loadTradeReportingOrders,
@@ -43,7 +43,48 @@ export function LiveReports({ api, access }: { api: StoreApi; access: StoreAcces
     hasNext: false,
   }), [api])
   const list = usePage(load)
-  const summary = useMemo(() => summarizeReport(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
+  const baseSummary = useMemo(() => summarizeReport(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
+  const [orderItems, setOrderItems] = useState<ReadonlyMap<string, TradeOrderDetail['items']>>(() => new Map())
+  const missingDetailIds = useMemo(() => [...new Set(baseSummary.orders
+    .map((order) => order.tradeOrderUuid ?? order.uuid)
+    .filter((tradeOrderUuid) => !orderItems.has(tradeOrderUuid)))].sort(), [baseSummary.orders, orderItems])
+  const missingDetailKey = missingDetailIds.join(',')
+  const [detailState, setDetailState] = useState({ loading: false, failed: false })
+  useEffect(() => {
+    const tradeOrderUuids = missingDetailKey ? missingDetailKey.split(',') : []
+    if (!tradeOrderUuids.length) {
+      setDetailState({ loading: false, failed: false })
+      return
+    }
+    let active = true
+    const next = new Map(orderItems)
+    let cursor = 0
+    let failed = false
+    setDetailState({ loading: true, failed: false })
+    async function worker() {
+      while (cursor < tradeOrderUuids.length) {
+        const tradeOrderUuid = tradeOrderUuids[cursor++]!
+        try {
+          const detail = await api.tradeOrderDetail(tradeOrderUuid)
+          if (active) next.set(tradeOrderUuid, detail.items)
+        } catch {
+          failed = true
+        }
+      }
+    }
+    void Promise.all(Array.from({ length: Math.min(4, tradeOrderUuids.length) }, () => worker())).then(() => {
+      if (!active) return
+      setOrderItems(next)
+      setDetailState({ loading: false, failed })
+    })
+    return () => { active = false }
+  }, [api, missingDetailKey])
+  const ordersWithItems = useMemo(() => list.items.map((order) => {
+    const items = orderItems.get(order.tradeOrderUuid ?? order.uuid)
+    return items ? { ...order, orderSnapshot: { items: items.map((item) => ({ ...item })) } } : order
+  }), [list.items, orderItems])
+  const summary = useMemo(() => summarizeReport(ordersWithItems, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, ordersWithItems, range, reportingDay])
+  const rankingPending = detailState.loading || (missingDetailIds.length > 0 && !detailState.failed)
   const refundOrders = useMemo(() => ordersForRefundReporting(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
   const customRangeValid = isValidReportDateTimeRange(customDraft)
   const [refunds, setRefunds] = useState<{ loading: boolean; amount: number; failed: number }>({ loading: true, amount: 0, failed: 0 })
@@ -105,8 +146,12 @@ export function LiveReports({ api, access }: { api: StoreApi; access: StoreAcces
       {refunds.failed > 0 && !refunds.loading && <p className="workspace-report-hint" role="status">{t('reportRefundPartial').replace('{count}', String(refunds.failed))}</p>}
       <p className="workspace-report-hint">{t('reportScopeHint')}</p>
       <section className="surface-card workspace-report-card"><div className="section-heading"><h2>{t('salesRanking')}</h2><span className="section-mark">TOP PRODUCTS</span></div>
-        {summary.products.length ? <div className="sales-ranking">{summary.products.map((item, index) => <div key={item.name}><span className="rank-number">{String(index + 1).padStart(2, '0')}</span><div><h3>{item.name}</h3><div className="rank-track"><span style={{ width: `${item.quantity / summary.products[0]!.quantity * 100}%` }} /></div></div><strong>{item.quantity}<small>{t('portion')}</small></strong></div>)}</div>
-          : <p className="workspace-report-empty">{t('noSales')}</p>}
+        {rankingPending ? <p className="workspace-report-empty" role="status">{t('loadingRecords')}</p>
+          : summary.products.length ? <>
+            {detailState.failed && <p className="workspace-report-hint" role="status">{t('requestFailed')}</p>}
+            <div className="sales-ranking">{summary.products.map((item, index) => <div key={item.name}><span className="rank-number">{String(index + 1).padStart(2, '0')}</span><div><h3>{item.name}</h3><div className="rank-track"><span style={{ width: `${item.quantity / summary.products[0]!.quantity * 100}%` }} /></div></div><strong>{item.quantity}<small>{t('portion')}</small></strong></div>)}</div>
+          </>
+          : <p className="workspace-report-empty">{detailState.failed ? t('requestFailed') : t('noSales')}</p>}
       </section>
       <section className="surface-card workspace-report-card"><div className="section-heading"><h2>{t('paymentMix')}</h2><span className="section-mark">{t('settledOrders')}</span></div>
         {payments.length ? <div className="payment-mix">{payments.map(({ method, amount }) => <div key={method}><span className={`method-dot ${method === 'unrecorded' || method === 'other' ? 'unknown' : method}`} />{t(method)}<strong>{money(amount)}</strong></div>)}</div> : <p className="workspace-report-empty">{t('noRecordedPayments')}</p>}

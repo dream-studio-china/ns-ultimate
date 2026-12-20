@@ -40,7 +40,7 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
     status: 'active',
     isSoldout: Boolean(options.soldOut),
     extensionEditable: options.extensionEditable ?? true,
-    settings: { kitchenPrinterEnable: Boolean(options.kitchenPrint), ...(options.kitchenTicketDisabledSupported === false ? {} : { kitchenTicketDisabled: Boolean(options.kitchenTicketDisabled) }), startSaleTime: '', endSaleTime: '' },
+    settings: { kitchenPrinterEnable: Boolean(options.kitchenPrint), ...(options.kitchenTicketDisabledSupported === false ? {} : { kitchenTicketDisabled: Boolean(options.kitchenTicketDisabled) }), startSaleTime: '', endSaleTime: '', soldOutSpecificationUuids: [] },
     metadata: options.productCover ? { subtitle: null, cover: options.productCover } : undefined,
   }))
   let categories = [{ uuid: categoryId, name: 'API category', slug: 'api-category', sortOrder: 0, enabled: true }]
@@ -48,6 +48,18 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
   let counters: { uuid: string; name: string; code: string; capacity: number | null; sort: number; enabled: boolean }[] = [{ uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, sort: 0, enabled: true }]
   let order = { uuid: orderId, tradeOrderUuid: orderId, operationalStatus: 'pending_validation', totalAmount: 1590, currency: 'CNY', createdAt: '2026-10-30T10:00:00+08:00', orderSnapshot: { items: [{ productName: 'API product', quantity: 1 }] }, allowedActions: options.orderOperations ? ['accept', 'reject'] : [], verificationRequired: true }
   let reportingOrder = { uuid: orderId, tradeOrderUuid: tradeOrderId, status: options.confirmedOrder || options.confirmedInvoiceOrder ? 'confirmed' : 'paid', paymentStatus: options.confirmedInvoiceOrder ? 'pending' : options.confirmedOrder ? null : options.partialRefund ? 'partial_refunded' : 'paid', hasInvoice: Boolean(options.confirmedInvoiceOrder || (!options.confirmedOrder && options.partialRefund)), ...(options.confirmedInvoiceOrder ? { invoiceUuid: specId, cancelBlockedReason: 'payment_started' } : {}), totalAmount: 1590, currency: 'CNY', notes: null, createdAt: reportingCreatedAt, items: [{ specificationUuid: specId, productName: 'API product', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }], canReplace: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder), canCancel: Boolean(options.confirmedOrder || options.confirmedInvoiceOrder) }
+  let tradeOrder = {
+    tradeOrderUuid: tradeOrderId, storeOrderUuid: null, status: reportingOrder.status, paymentStatus: reportingOrder.paymentStatus,
+    paymentMethod: reportingOrder.paymentStatus ? 'wechat' : null, operationalStatus: null, currency: 'CNY',
+    totalAmount: 1590, originalAmount: 1590, discountAmount: 0, discounts: [], refundedAmount: options.partialRefund ? 500 : 0,
+    hasInvoice: reportingOrder.hasInvoice, invoiceUuid: reportingOrder.hasInvoice ? specId : null,
+    invoiceStatus: reportingOrder.hasInvoice ? (options.partialRefund ? 'partial_refunded' : 'paid') : null,
+    createdAt: reportingCreatedAt, paidAt: reportingOrder.paymentStatus ? reportingCreatedAt : null,
+    completedAt: null, cancelledAt: null, refundedAt: null,
+    counter: { uuid: counterId, code: 'A01', name: 'Real A01' }, counterSessionUuid: storeId, batchNumber: '01',
+    diningModeUuid: null, diningModeName: null, mergedIntoOrderUuid: null, mergedSourceOrderUuids: [],
+    canCancel: reportingOrder.canCancel, cancelBlockedReason: options.confirmedInvoiceOrder ? 'payment_started' : null,
+  }
   const counterVersion = options.freshCancelVersion ? 'b'.repeat(64) : version
   const counterView = () => ({ counter: { uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, enabled: true }, session: null, ordersVisible: true, orders: [reportingOrder], openAmount: 0, orderedAmount: 1590, openOrderCount: 0, currency: 'CNY', canEnd: true, version: counterVersion, paymentHold: false })
   await page.route('**/api/**', async (route) => {
@@ -91,15 +103,36 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
     }
     if (options.denyWrite && method !== 'GET') return route.fulfill({ status: 403, json: { code: 403, message: 'denied' } })
     if (actualPath.endsWith('/counter-operations/counters')) return respond({ items: [{ ...counterView(), version }], total: 1, page: 1, hasNext: false })
+    if (actualPath === `/api/v1/store/${storeId}/trade-orders` && method === 'GET') {
+      const statuses = (url.searchParams.get('status') ?? '').split(',').filter(Boolean)
+      const counterCode = url.searchParams.get('counterCode') ?? ''
+      const startDate = url.searchParams.get('startDate') ?? ''
+      const endDate = url.searchParams.get('endDate') ?? ''
+      const orderDate = reportingCreatedAt.slice(0, 10)
+      const items = (!statuses.length || statuses.includes(tradeOrder.status))
+        && (!counterCode || counterCode === tradeOrder.counter?.code)
+        && (!startDate || orderDate >= startDate)
+        && (!endDate || orderDate <= endDate) ? [tradeOrder] : []
+      return respond({ items, page: Number(url.searchParams.get('page') ?? 1), limit: Number(url.searchParams.get('limit') ?? 30), total: items.length, hasNext: false })
+    }
+    if (actualPath === `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}` && method === 'GET') {
+      return respond({
+        ...tradeOrder, notes: null, metadata: null,
+        items: [{ specificationUuid: specId, productName: 'API product', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }],
+        invoice: tradeOrder.hasInvoice ? { uuid: specId, status: tradeOrder.invoiceStatus, amount: 1590, currency: 'CNY', payment: 'wechat', refundedAmount: tradeOrder.refundedAmount, paidAt: reportingCreatedAt, refundedAt: null } : null,
+      })
+    }
     if (actualPath === `/api/v1/store/${storeId}/counter-operations/counters/${counterId}` && method === 'GET') return respond(counterView())
     if (actualPath === `/api/v1/store/${storeId}/counter-operations/counters/${counterId}/orders/cancel` && method === 'POST') {
       expect(body).toMatchObject({ version: counterVersion, orderUuid: orderId, reason: expect.any(String), commandUuid: expect.any(String) })
       reportingOrder = { ...reportingOrder, status: 'cancelled', canCancel: false, canReplace: false }
+      tradeOrder = { ...tradeOrder, status: 'cancelled', canCancel: false, cancelBlockedReason: null }
       return respond({ counterUuid: counterId, sessionUuid: storeId, orderUuid: orderId, status: 'cancelled' })
     }
     if (actualPath === `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}/payment/close` && method === 'POST') {
       expect(body).toMatchObject({ invoiceUuid: specId, reason: 'Release linked invoice before cancelling order.', commandUuid: expect.any(String) })
       reportingOrder = { ...reportingOrder, paymentStatus: null, hasInvoice: false, cancelBlockedReason: undefined }
+      tradeOrder = { ...tradeOrder, paymentStatus: null, hasInvoice: false, invoiceUuid: null, invoiceStatus: null, cancelBlockedReason: null }
       return respond({ status: 'closed', tradeOrderUuid: tradeOrderId, invoiceUuid: specId, invoiceStatus: 'cancelled', released: true })
     }
     if (actualPath === `/api/v1/public/orders/${tradeOrderId}/payment`) return respond({ orderUuid: tradeOrderId, amount: 1590, currency: 'CNY', invoice: { uuid: specId, status: options.partialRefund ? 'partial_refunded' : 'paid', amount: 1590, refundedAmount: options.partialRefund ? 500 : 0, currency: 'CNY', payment: 'wechat' } })
@@ -127,7 +160,7 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
           updated.metadata = { subtitle: body!.subtitle ?? null, cover: body!.coverImageUuid ? '/uploads/test-image.png' : null }
         }
         const settingUpdates = body!.settings && typeof body!.settings === 'object' && !Array.isArray(body!.settings) ? body!.settings as Record<string, unknown> : {}
-        if (['kitchenPrinterEnable', 'kitchenTicketDisabled', 'startSaleTime', 'endSaleTime'].some((key) => Object.hasOwn(body!, key) || Object.hasOwn(settingUpdates, key))) {
+        if (['kitchenPrinterEnable', 'kitchenTicketDisabled', 'startSaleTime', 'endSaleTime', 'soldOutSpecificationUuids'].some((key) => Object.hasOwn(body!, key) || Object.hasOwn(settingUpdates, key))) {
           updated.settings = { ...(existing.settings as Record<string, unknown>), ...settingUpdates, kitchenPrinterEnable: body!.kitchenPrinterEnable ?? settingUpdates.kitchenPrinterEnable ?? false, startSaleTime: body!.startSaleTime ?? settingUpdates.startSaleTime ?? '', endSaleTime: body!.endSaleTime ?? settingUpdates.endSaleTime ?? '' }
         }
         products[index] = updated
@@ -340,7 +373,7 @@ test('kitchen defaults to the first category and restores sold-out products with
   expect(requests.some((request) => request.path.endsWith('/operations/products/availability'))).toBe(false)
 })
 
-test('reports summarize Trade Orders from the deployed counter query', async ({ page }) => {
+test('reports summarize Store-wide Trade order history', async ({ page }) => {
   const requests = await mockApi(page, { grants: ['store:counter:read', 'store:counter_session:read', 'store:counter_order:read', 'store:order:read'] })
   await login(page, '/', 'tables')
   const dailySummary = page.locator('.dining-daily-summary')
@@ -381,6 +414,17 @@ test('reports summarize Trade Orders from the deployed counter query', async ({ 
   await expect(page.locator('.report-date-range').getByLabel('结束时间', { exact: true })).toHaveValue('10:00:00')
   expect(requests.some((request) => request.path.endsWith('/counter-operations/counters'))).toBe(true)
   expect(requests.some((request) => request.path.endsWith('/operations/reporting-orders'))).toBe(false)
+})
+
+test('cashier daily totals include settled history after the table session has closed', async ({ page }) => {
+  await mockApi(page, { grants: ['store:counter:read', 'store:counter_session:read', 'store:counter_order:read'] })
+  await page.route('**/counter-operations/counters?**', (route) => route.fulfill({ json: { code: 0, data: { items: [], total: 0, page: 1, hasNext: false } } }))
+  await login(page, '/', 'tables')
+
+  const dailySummary = page.locator('.dining-daily-summary')
+  await expect(dailySummary.locator('article').filter({ hasText: '总营业额' })).toContainText('¥15.90')
+  await expect(dailySummary.locator('article').filter({ hasText: '已收金额' })).toContainText('¥15.90')
+  await expect(dailySummary.locator('article').filter({ hasText: '待收金额' })).toContainText('¥0.00')
 })
 
 test('kitchen-only staff toggle sold-out products with product edit permission', async ({ page }) => {
@@ -465,7 +509,7 @@ test('kitchen product card toggles availability directly and shows every specifi
   }
 })
 
-test('kitchen multi-spec products can unlist and relist one specification independently', async ({ page }) => {
+test('kitchen multi-spec products record sold-out specifications in product settings', async ({ page }) => {
   const smallSpecId = '00000000-0000-4000-8000-000000000008'
   const largeSpecId = '00000000-0000-4000-8000-000000000009'
   const requests = await mockApi(page, { specifications: [
@@ -476,23 +520,29 @@ test('kitchen multi-spec products can unlist and relist one specification indepe
   const card = page.locator('.catalog-product-card')
   const small = card.locator('.catalog-product-price').filter({ hasText: '小份' })
   const large = card.locator('.catalog-product-price').filter({ hasText: '大份' })
-  await expect(small.getByRole('button', { name: '下架 小份', exact: true })).toBeVisible()
-  await expect(large.getByRole('button', { name: '下架 大份', exact: true })).toBeVisible()
+  const productUpdates = () => requests.filter((request) => request.method === 'PUT' && request.path.endsWith(`/operations/products/${productId}`)).map((request) => request.body!)
 
-  await small.getByRole('button', { name: '下架 小份', exact: true }).click()
-  await expect(small).toHaveClass(/is-inactive/)
-  await expect(small.getByText('已下架', { exact: true })).toBeVisible()
-  await expect(small.getByRole('button', { name: '恢复上架 小份', exact: true })).toBeVisible()
-  await expect(large).not.toHaveClass(/is-inactive/)
-  await expect(large.getByRole('button', { name: '下架 大份', exact: true })).toBeVisible()
-  expect(requests.filter((request) => request.method === 'PUT' && request.path.endsWith(`/specifications/${smallSpecId}`)).map((request) => request.body)).toEqual([{ status: 'inactive' }])
+  await expect(small.getByRole('button', { name: '售罄 小份', exact: true })).toBeVisible()
+  await expect(large.getByRole('button', { name: '售罄 大份', exact: true })).toBeVisible()
+  await expect(small.getByRole('button', { name: '下架 小份', exact: true })).toHaveCount(0)
+  await expect(large.getByRole('button', { name: '下架 大份', exact: true })).toHaveCount(0)
+  await small.getByRole('button', { name: '售罄 小份', exact: true }).click()
+  await expect(small).toHaveClass(/is-soldout/)
+  await expect(small.getByText('已售罄', { exact: true })).toBeVisible()
+  await expect(small.getByRole('button', { name: '取消售罄 小份', exact: true })).toBeVisible()
+  await expect(large).not.toHaveClass(/is-soldout/)
+  await expect.poll(productUpdates).toHaveLength(1)
+  expect(productUpdates()[0]).toEqual({ commandUuid: expect.stringMatching(/^[0-9a-f-]{36}$/), version, settings: { soldOutSpecificationUuids: [smallSpecId] } })
+  expect(productUpdates()[0]).not.toHaveProperty('isSoldout')
+  expect(requests.some((request) => request.path.includes(`/specifications/${smallSpecId}`))).toBe(false)
 
-  await small.getByRole('button', { name: '恢复上架 小份', exact: true }).click()
-  await expect(small).not.toHaveClass(/is-inactive/)
-  await expect(small.getByText('已下架', { exact: true })).toHaveCount(0)
-  await expect(small.getByRole('button', { name: '下架 小份', exact: true })).toBeVisible()
-  expect(requests.filter((request) => request.method === 'PUT' && request.path.endsWith(`/specifications/${smallSpecId}`)).map((request) => request.body)).toEqual([{ status: 'inactive' }, { status: 'active' }])
-  expect(requests.some((request) => request.method === 'PUT' && request.path.endsWith(`/specifications/${largeSpecId}`))).toBe(false)
+  await small.getByRole('button', { name: '取消售罄 小份', exact: true }).click()
+  await expect(small).not.toHaveClass(/is-soldout/)
+  await expect(small.getByText('已售罄', { exact: true })).toHaveCount(0)
+  await expect(small.getByRole('button', { name: '售罄 小份', exact: true })).toBeVisible()
+  await expect.poll(productUpdates).toHaveLength(2)
+  expect(productUpdates()[1]).toEqual({ commandUuid: expect.stringMatching(/^[0-9a-f-]{36}$/), version, settings: { soldOutSpecificationUuids: [] } })
+  expect(requests.some((request) => request.path.includes(`/specifications/${largeSpecId}`))).toBe(false)
 })
 
 test('unlisted kitchen products show a top-right stamp, sort last, and filter from the toolbar', async ({ page }) => {
@@ -542,7 +592,7 @@ test('cashier staff land on dining without product configuration, fulfillment or
   await expect(page.getByRole('heading', { name: '安排好每一张桌台', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '桌台配置', exact: true })).toHaveCount(0)
   await nav.getByRole('button', { name: '门店订单（只读）', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '静候下一笔好生意', exact: true })).toBeVisible()
+  await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
   for (const name of ['接单', '拒单', '完成履约', '核销', '确认结账']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
   expect(requests.some((request) => /products|specifications|payment|refund/.test(request.path))).toBe(false)
 })
@@ -745,8 +795,8 @@ test('order details expose operational state without fulfillment or payment comm
   expect(requests.some((request) => /payment|refund|manage/.test(request.path))).toBe(false)
 })
 
-test('trade orders default to paid and filter by table and date', async ({ page }) => {
-  await mockApi(page, { orderOperations: true })
+test('trade orders default to today and paid, then filter by table and date range', async ({ page }) => {
+  const requests = await mockApi(page, { orderOperations: true })
   await login(page)
   await page.getByRole('navigation').getByRole('button', { name: '门店订单（只读）', exact: true }).click()
 
@@ -766,7 +816,7 @@ test('trade orders default to paid and filter by table and date', async ({ page 
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
   const card = page.locator('.workspace-order-list article')
   await expect(card.locator('.order-card-reference')).toContainText('订单号')
-  await expect(card.locator('.order-card-reference')).toContainText('#00000000')
+  await expect(card.locator('.order-card-reference')).toContainText(`#${tradeOrderId.slice(0, 8).toUpperCase()}-01`)
   await expect(card.locator('.order-card-table h2')).toHaveText('Real A01')
 
   const table = filters.getByLabel('台号', { exact: true })
@@ -775,11 +825,16 @@ test('trade orders default to paid and filter by table and date', async ({ page 
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
 
   const reportDate = reportingCreatedAt.slice(0, 10)
-  const date = filters.getByLabel('交易日期', { exact: true })
-  await date.fill('1999-12-31')
+  const startDate = filters.getByLabel('开始日期', { exact: true })
+  const endDate = filters.getByLabel('结束日期', { exact: true })
+  await expect(startDate).toHaveValue(reportDate)
+  await expect(endDate).toHaveValue(reportDate)
+  await startDate.fill('1999-12-31')
+  await endDate.fill('1999-12-31')
   await expect(page.getByRole('heading', { name: '没有匹配的记录', exact: true })).toBeVisible()
   await expect(page.locator('.workspace-order-list article')).toHaveCount(0)
-  await date.fill(reportDate)
+  await startDate.fill(reportDate)
+  await endDate.fill(reportDate)
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
 
   await paid.click()
@@ -793,8 +848,23 @@ test('trade orders default to paid and filter by table and date', async ({ page 
   await expect(paid).toHaveAttribute('aria-pressed', 'true')
   await expect(refunded).toHaveAttribute('aria-pressed', 'false')
   await expect(table).toHaveValue('')
-  await expect(date).toHaveValue('')
+  await expect(startDate).toHaveValue(reportDate)
+  await expect(endDate).toHaveValue(reportDate)
   await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
+  expect(requests.some((request) => request.path === `/api/v1/store/${storeId}/trade-orders`)).toBe(true)
+  expect(requests.some((request) => request.path.endsWith('/counter-operations/counters'))).toBe(true)
+})
+
+test('trade orders remain readable when no counter session is active', async ({ page }) => {
+  const requests = await mockApi(page)
+  await page.route('**/counter-operations/counters?**', (route) => route.fulfill({ json: { code: 0, data: { items: [], total: 0, page: 1, hasNext: false } } }))
+  await login(page)
+  const beforeOrders = requests.length
+
+  await page.getByRole('navigation').getByRole('button', { name: '门店订单（只读）', exact: true }).click()
+
+  await expect(page.locator('.workspace-order-list article')).toHaveCount(1)
+  expect(requests.slice(beforeOrders).some((request) => request.path === `/api/v1/store/${storeId}/trade-orders`)).toBe(true)
 })
 
 test('confirmed orders can be cancelled from the trade order list', async ({ page }) => {

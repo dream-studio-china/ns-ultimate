@@ -14,7 +14,7 @@ import { CancellationInvoiceError, paymentCloseCommandUuid, releaseInvoiceBefore
 import { customerPaymentUrl } from '../order-payment-url'
 import { cancellableDiningOrders, currentConfirmedDiningOrder, diningOrderCanCancel, isOccupiedDiningTable as isDining, unsettledDiningOrders as effectiveDiningOrders } from '../dining-table-state'
 import { ApiError } from '../adapters/api-client'
-import { reportingOrdersFromCounterSessions, summarizeReport } from '../reporting'
+import { mergeReportingOrders, reportDateKey, reportingOrdersFromCounterSessions, reportingOrdersFromTradeOrders, summarizeReport, type ReportingOrder } from '../reporting'
 import { standaloneAddOrderUrl } from '../standalone-add-order'
 import { AccessNotice, errorKey, ListFeedback, LiveSheet, MessageError, MutationForm, Notice, PageControls, RecommendationThumbs, StatusPill, useCommand, usePage, usePageRefresh } from './ui'
 import { canManuallyPrintOrderStatus, ManualPrintButton, ManualPrintSheet } from './ManualPrintSheet'
@@ -281,10 +281,37 @@ export function DiningSummary({ tables, loading, currency, locale, available = t
   </section>
 }
 
-function DailyTransactionSummary({ tables, loading, error, currency, timezone, locale }: { tables: CounterSessionView[]; loading: boolean; error: MessageKey | null; currency: string; timezone: string; locale: string }) {
+function DailyTransactionSummary({ api, access, tables, loading, error, locale }: { api: StoreApi; access: StoreAccess; tables: CounterSessionView[]; loading: boolean; error: MessageKey | null; locale: string }) {
   const { t } = useI18n()
-  const summary = useMemo(() => summarizeReport(reportingOrdersFromCounterSessions(tables), 'today', 1, new Date(), timezone), [tables, timezone])
+  const timezone = access.store.timezone
+  const currency = access.store.currency
+  const historyEnabled = can(access, 'counter_order', 'read')
+  const today = useMemo(() => reportDateKey(new Date(), timezone), [timezone])
+  const request = useRef(0)
+  const [history, setHistory] = useState<{ orders: ReportingOrder[]; loading: boolean; error: MessageKey | null }>({
+    orders: [],
+    loading: historyEnabled,
+    error: null,
+  })
+  useEffect(() => {
+    const requestId = ++request.current
+    if (!historyEnabled) {
+      setHistory({ orders: [], loading: false, error: null })
+      return () => { request.current += 1 }
+    }
+    if (loading) return () => { request.current += 1 }
+    setHistory((current) => ({ ...current, loading: true, error: null }))
+    void api.allTradeOrders({ startDate: today, endDate: today }).then((result) => {
+      if (requestId === request.current) setHistory({ orders: reportingOrdersFromTradeOrders(result.items), loading: false, error: null })
+    }).catch((cause: unknown) => {
+      if (requestId === request.current) setHistory({ orders: [], loading: false, error: errorKey(cause) })
+    })
+    return () => { request.current += 1 }
+  }, [api, historyEnabled, loading, tables, today])
+  const orders = useMemo(() => mergeReportingOrders(history.orders, reportingOrdersFromCounterSessions(tables)), [history.orders, tables])
+  const summary = useMemo(() => summarizeReport(orders, 'today', 1, new Date(), timezone), [orders, timezone])
   const ready = !loading && !error && tables.every((table) => table.ordersVisible)
+    && (!historyEnabled || (!history.loading && !history.error))
   const money = (value: number) => ready
     ? new Intl.NumberFormat(locale, { style: 'currency', currency }).format(value / 100)
     : '—'
@@ -332,7 +359,7 @@ export function LiveDining({ api, access, onEdit, refreshKey = 0 }: { api: Store
     }
     setOrdering({ table, mode: effectiveDiningOrders(table).length === 0 ? 'new' : 'add' })
   }
-  return <><DailyTransactionSummary tables={list.allItems} loading={list.loading} error={list.error} currency={access.store.currency} timezone={access.store.timezone} locale={locale} /><ListFeedback state={list} empty="firstTable" hint="existingTablesHint" icon={LayoutGrid} />
+  return <><DailyTransactionSummary api={api} access={access} tables={list.allItems} loading={list.loading} error={list.error} locale={locale} /><ListFeedback state={list} empty="firstTable" hint="existingTablesHint" icon={LayoutGrid} />
     {actionError && <Notice>{t(actionError)}</Notice>}
     <div className="dining-board">{list.items.map((table) => {
       const orders = effectiveDiningOrders(table)
