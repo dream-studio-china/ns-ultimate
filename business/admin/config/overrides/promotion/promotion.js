@@ -1,7 +1,9 @@
 import { t } from '@/i18n'
 import Promotion from '../../../../../core/crud-admin/src/configs/collections/promotion/Promotion.js'
+import DateTimeField from '../../components/common/DateTimeField.vue'
 
 const config = Promotion.Promotion
+const dateTimeField = typeof DateTimeField === 'undefined' ? undefined : DateTimeField
 
 const conflictModeOptions = [
   { value: 'stackable', label: t('Stackable') },
@@ -26,8 +28,8 @@ export default {
       },
       { property: 'storeCode', required: false, help: t('Promotion storeCode help') },
       { property: 'enabled', type: 'boolean', required: false, default_value: false, help: t('Promotion enabled help') },
-      { property: 'startTime', type: 'datetime', required: false, help: t('Promotion schedule help') },
-      { property: 'endTime', type: 'datetime', required: false, help: t('Promotion schedule help') },
+      { property: 'startTime', type: 'datetime', component: dateTimeField, required: false, help: t('Promotion schedule help') },
+      { property: 'endTime', type: 'datetime', component: dateTimeField, required: false, help: t('Promotion schedule help') },
       {
         property: 'config',
         type: 'json',
