@@ -270,6 +270,7 @@ const legacyProductSchema = z.object({
   name: z.string(),
   status: z.string(),
   recommendationLevel: z.number().int().nonnegative().optional(),
+  isSoldout: z.boolean().optional(),
   metadata: z.unknown().nullable().optional(),
   category: z.preprocess((value) => {
     if (value == null) return null
@@ -340,8 +341,78 @@ export const counterCommandResultSchema = z.preprocess((value) => {
   status: z.unknown().optional(),
 }).passthrough())
 export const orderableCatalogSchema = z.object({ uuid, productName: z.string(), name: z.string(), price: cents, available: z.boolean(), recommendationLevel: z.number().int().nonnegative().optional().default(0) })
+const tradeOrderDiscountSchema = z.object({ name: z.string(), type: z.string().nullable(), amount: cents })
+const tradeOrderCounterSchema = z.object({ uuid, code: z.string(), name: z.string() })
+const tradeOrderItemSchema = z.object({
+  specificationUuid: uuid.nullable(),
+  productName: z.string(),
+  specificationName: z.string(),
+  quantity: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  unitPrice: cents,
+  amount: cents,
+})
+// Store-wide Trade order history projection. It is independent of active counter sessions,
+// so counter bindings, session batches, and cancellation capability are all nullable.
+export const tradeOrderSchema = z.object({
+  tradeOrderUuid: uuid,
+  storeOrderUuid: uuid.nullable(),
+  status: z.string(),
+  paymentStatus: z.string().nullable(),
+  paymentMethod: z.string().nullable(),
+  operationalStatus: z.string().nullable(),
+  currency,
+  totalAmount: cents,
+  originalAmount: cents,
+  discountAmount: cents,
+  discounts: z.array(tradeOrderDiscountSchema),
+  refundedAmount: cents,
+  hasInvoice: z.boolean(),
+  invoiceUuid: uuid.nullable(),
+  invoiceStatus: z.string().nullable(),
+  createdAt: z.string(),
+  paidAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+  cancelledAt: z.string().nullable(),
+  refundedAt: z.string().nullable(),
+  counter: tradeOrderCounterSchema.nullable(),
+  counterSessionUuid: uuid.nullable(),
+  batchNumber: z.string().nullable(),
+  diningModeUuid: z.string().nullable(),
+  diningModeName: z.string().nullable(),
+  mergedIntoOrderUuid: uuid.nullable(),
+  mergedSourceOrderUuids: z.array(uuid),
+  canCancel: z.boolean(),
+  cancelBlockedReason: z.string().nullable(),
+})
+export const tradeOrderDetailSchema = tradeOrderSchema.extend({
+  notes: z.string().nullable(),
+  metadata: z.object({ diningModeUuid: z.string().nullable().optional(), diningModeName: z.string().nullable().optional() }).nullable(),
+  items: z.array(tradeOrderItemSchema),
+  invoice: z.object({
+    uuid,
+    status: z.string(),
+    amount: cents,
+    currency,
+    payment: z.string().nullable(),
+    refundedAmount: cents,
+    paidAt: z.string().nullable(),
+    refundedAt: z.string().nullable(),
+  }).nullable(),
+})
 export type CounterSessionView = z.infer<typeof counterSessionSchema>
 export type SessionOrder = z.infer<typeof sessionOrderSchema>
+export type TradeOrderRow = z.infer<typeof tradeOrderSchema>
+export type TradeOrderDetail = z.infer<typeof tradeOrderDetailSchema>
+export interface TradeOrderQueryFilters {
+  statuses?: readonly string[]
+  paymentStatuses?: readonly string[]
+  counterUuid?: string
+  counterCode?: string
+  startDate?: string
+  endDate?: string
+  q?: string
+  limit?: number
+}
 export type OrderQuote = z.infer<typeof orderQuoteSchema>
 export type CounterMergeQuote = z.infer<typeof counterMergeQuoteSchema>
 export interface OrderCart { version: string; items: { specificationUuid: string; quantity: number }[]; notes: string; metadata?: Record<string, unknown>; replaceOrderUuid?: string }
@@ -536,6 +607,46 @@ export class StoreApi {
   async counterSession(id: string) {
     return this.client.data(`${this.base}/counter-operations/counters/${uuid.parse(id)}`, counterSessionSchema)
   }
+  async tradeOrders(page: number, filters: TradeOrderQueryFilters = {}) {
+    const limit = filters.limit ?? 30
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ApiError('invalid')
+    const params = new URLSearchParams({ page: String(page), limit: String(limit) })
+    const statuses = (filters.statuses ?? []).map((status) => status.trim()).filter(Boolean)
+    if (statuses.length) params.set('status', statuses.join(','))
+    const paymentStatuses = (filters.paymentStatuses ?? []).map((status) => status.trim()).filter(Boolean)
+    if (paymentStatuses.length) params.set('paymentStatus', paymentStatuses.join(','))
+    const counterUuid = filters.counterUuid?.trim()
+    if (counterUuid) params.set('counterUuid', uuid.parse(counterUuid))
+    const counterCode = filters.counterCode?.trim()
+    if (counterCode) params.set('counterCode', counterCode)
+    if (filters.startDate) params.set('startDate', filters.startDate)
+    if (filters.endDate) params.set('endDate', filters.endDate)
+    const q = filters.q?.trim()
+    if (q) params.set('q', uuid.parse(q))
+    const result = await this.client.data(`${this.base}/trade-orders?${params}`, z.object({
+      items: z.array(tradeOrderSchema),
+      page: z.number().int().positive(),
+      limit: z.number().int().positive(),
+      total: z.number().int().nonnegative(),
+      hasNext: z.boolean(),
+    }))
+    if (result.page !== page) throw new ApiError('invalid')
+    return result
+  }
+  async tradeOrderDetail(tradeOrderUuid: string): Promise<TradeOrderDetail> {
+    return this.client.data(`${this.base}/trade-orders/${uuid.parse(tradeOrderUuid)}`, tradeOrderDetailSchema)
+  }
+  async allTradeOrders(filters: Omit<TradeOrderQueryFilters, 'limit'> = {}): Promise<{ items: TradeOrderRow[]; total: number }> {
+    const items: TradeOrderRow[] = []
+    let total = 0
+    for (let page = 1; ; page += 1) {
+      const result = await this.tradeOrders(page, { ...filters, limit: 100 })
+      items.push(...result.items)
+      total = result.total
+      if (!result.hasNext) return { items, total }
+      if (!result.items.length || page >= 100000) throw new ApiError('invalid')
+    }
+  }
   async tradeOrderInvoiceReference(tradeOrderUuid: string): Promise<string | null> {
     // Counter sessions expose only hasInvoice. The public payment projection is the
     // existing staff-readable contract that resolves the linked Invoice UUID.
@@ -633,7 +744,7 @@ export class StoreApi {
       if (!rows.data.length) throw new ApiError('invalid')
     }
   }
-  private async legacyCatalogRows(storeCode: string, diningCatalog?: DiningCatalog): Promise<LegacyCatalogItem[]> {
+  private async legacyCatalogRows(storeCode: string, diningCatalog?: DiningCatalog, includeUnavailable = false): Promise<LegacyCatalogItem[]> {
     const products: z.infer<typeof legacyProductSchema>[] = []
     for (let sourcePage = 1; ; sourcePage += 1) {
       const query = new URLSearchParams({ page: String(sourcePage), limit: '100', '@expands': 'specifications,category' })
@@ -646,14 +757,15 @@ export class StoreApi {
       if (!rows.data.length) throw new ApiError('invalid')
     }
     return products.flatMap((product) => {
-      const productMetadata = record(product.metadata)
-      if (product.status !== 'active' || productMetadata.soldout === true || productMetadata.soldOut === true || product.category?.enabled === false) return []
+      // The kitchen catalog and cashier add-order screen share Product.isSoldout.
+      const soldOut = product.isSoldout === true
+      if (product.status !== 'active' || (soldOut && !includeUnavailable) || product.category?.enabled === false) return []
       if (diningCatalog && !inDiningCatalog({ productUuid: product.uuid, categoryUuid: product.category?.uuid }, diningCatalog)) return []
       const categoryName = (product.category?.name || product.category?.__toString?.replace(/^#\d+\s*/, '') || '').trim() || null
       return product.specifications.flatMap((specification) => {
         const specificationMetadata = record(specification.metadata ?? specification.__metadata)
         if (specification.status !== 'active' || specificationMetadata.isDeleted === true) return []
-        return [{ uuid: specification.uuid, specificationId: specification.id, productUuid: product.uuid, categoryUuid: product.category?.uuid ?? null, categoryName, productName: product.name, name: specification.name, price: specification.price, available: true, recommendationLevel: product.recommendationLevel ?? 0 }]
+        return [{ uuid: specification.uuid, specificationId: specification.id, productUuid: product.uuid, categoryUuid: product.category?.uuid ?? null, categoryName, productName: product.name, name: specification.name, price: specification.price, available: !soldOut, recommendationLevel: product.recommendationLevel ?? 0 }]
       })
     })
   }
@@ -663,9 +775,9 @@ export class StoreApi {
     const start = (page - 1) * 30
     return { items: items.slice(start, start + 30), page, hasNext: start + 30 < items.length, total: items.length }
   }
-  async legacyCatalogAll(q: string, storeCode: string, diningCatalog?: DiningCatalog): Promise<{ items: LegacyCatalogItem[]; page: number; hasNext: boolean; total: number }> {
+  async legacyCatalogAll(q: string, storeCode: string, diningCatalog?: DiningCatalog, includeUnavailable = false): Promise<{ items: LegacyCatalogItem[]; page: number; hasNext: boolean; total: number }> {
     const needle = q.trim().toLocaleLowerCase()
-    const items = (await this.legacyCatalogRows(storeCode, diningCatalog)).filter((item) => !needle || `${item.productName} ${item.name} ${item.categoryName ?? ''}`.toLocaleLowerCase().includes(needle))
+    const items = (await this.legacyCatalogRows(storeCode, diningCatalog, includeUnavailable)).filter((item) => !needle || `${item.productName} ${item.name} ${item.categoryName ?? ''}`.toLocaleLowerCase().includes(needle))
     return { items, page: 1, hasNext: false, total: items.length }
   }
   async legacySpecification(id: string, storeCode: string): Promise<LegacyCatalogItem> {
