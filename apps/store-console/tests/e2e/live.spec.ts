@@ -40,7 +40,7 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
     status: 'active',
     isSoldout: Boolean(options.soldOut),
     extensionEditable: options.extensionEditable ?? true,
-    settings: { kitchenPrinterEnable: Boolean(options.kitchenPrint), ...(options.kitchenTicketDisabledSupported === false ? {} : { kitchenTicketDisabled: Boolean(options.kitchenTicketDisabled) }), startSaleTime: '', endSaleTime: '' },
+    settings: { kitchenPrinterEnable: Boolean(options.kitchenPrint), ...(options.kitchenTicketDisabledSupported === false ? {} : { kitchenTicketDisabled: Boolean(options.kitchenTicketDisabled) }), startSaleTime: '', endSaleTime: '', soldOutSpecificationUuids: [] },
     metadata: options.productCover ? { subtitle: null, cover: options.productCover } : undefined,
   }))
   let categories = [{ uuid: categoryId, name: 'API category', slug: 'api-category', sortOrder: 0, enabled: true }]
@@ -232,7 +232,7 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
           updated.metadata = { subtitle: body!.subtitle ?? null, cover: body!.coverImageUuid ? '/uploads/test-image.png' : null }
         }
         const settingUpdates = body!.settings && typeof body!.settings === 'object' && !Array.isArray(body!.settings) ? body!.settings as Record<string, unknown> : {}
-        if (['kitchenPrinterEnable', 'kitchenTicketDisabled', 'startSaleTime', 'endSaleTime'].some((key) => Object.hasOwn(body!, key) || Object.hasOwn(settingUpdates, key))) {
+        if (['kitchenPrinterEnable', 'kitchenTicketDisabled', 'startSaleTime', 'endSaleTime', 'soldOutSpecificationUuids'].some((key) => Object.hasOwn(body!, key) || Object.hasOwn(settingUpdates, key))) {
           updated.settings = { ...(existing.settings as Record<string, unknown>), ...settingUpdates, kitchenPrinterEnable: body!.kitchenPrinterEnable ?? settingUpdates.kitchenPrinterEnable ?? false, startSaleTime: body!.startSaleTime ?? settingUpdates.startSaleTime ?? '', endSaleTime: body!.endSaleTime ?? settingUpdates.endSaleTime ?? '' }
         }
         products[index] = updated
@@ -698,7 +698,7 @@ test('kitchen product card toggles availability directly and shows every specifi
   }
 })
 
-test('kitchen multi-spec products can unlist and relist one specification independently', async ({ page }) => {
+test('kitchen multi-spec products record sold-out specifications in product settings', async ({ page }) => {
   const smallSpecId = '00000000-0000-4000-8000-000000000008'
   const largeSpecId = '00000000-0000-4000-8000-000000000009'
   const requests = await mockApi(page, { specifications: [
@@ -709,23 +709,29 @@ test('kitchen multi-spec products can unlist and relist one specification indepe
   const card = page.locator('.catalog-product-card')
   const small = card.locator('.catalog-product-price').filter({ hasText: '小份' })
   const large = card.locator('.catalog-product-price').filter({ hasText: '大份' })
-  await expect(small.getByRole('button', { name: '下架 小份', exact: true })).toBeVisible()
-  await expect(large.getByRole('button', { name: '下架 大份', exact: true })).toBeVisible()
+  const productUpdates = () => requests.filter((request) => request.method === 'PUT' && request.path.endsWith(`/operations/products/${productId}`)).map((request) => request.body!)
 
-  await small.getByRole('button', { name: '下架 小份', exact: true }).click()
-  await expect(small).toHaveClass(/is-inactive/)
-  await expect(small.getByText('已下架', { exact: true })).toBeVisible()
-  await expect(small.getByRole('button', { name: '恢复上架 小份', exact: true })).toBeVisible()
-  await expect(large).not.toHaveClass(/is-inactive/)
-  await expect(large.getByRole('button', { name: '下架 大份', exact: true })).toBeVisible()
-  expect(requests.filter((request) => request.method === 'PUT' && request.path.endsWith(`/specifications/${smallSpecId}`)).map((request) => request.body)).toEqual([{ status: 'inactive' }])
+  await expect(small.getByRole('button', { name: '售罄 小份', exact: true })).toBeVisible()
+  await expect(large.getByRole('button', { name: '售罄 大份', exact: true })).toBeVisible()
+  await expect(small.getByRole('button', { name: '下架 小份', exact: true })).toHaveCount(0)
+  await expect(large.getByRole('button', { name: '下架 大份', exact: true })).toHaveCount(0)
+  await small.getByRole('button', { name: '售罄 小份', exact: true }).click()
+  await expect(small).toHaveClass(/is-soldout/)
+  await expect(small.getByText('已售罄', { exact: true })).toBeVisible()
+  await expect(small.getByRole('button', { name: '取消售罄 小份', exact: true })).toBeVisible()
+  await expect(large).not.toHaveClass(/is-soldout/)
+  await expect.poll(productUpdates).toHaveLength(1)
+  expect(productUpdates()[0]).toEqual({ commandUuid: expect.stringMatching(/^[0-9a-f-]{36}$/), version, settings: { soldOutSpecificationUuids: [smallSpecId] } })
+  expect(productUpdates()[0]).not.toHaveProperty('isSoldout')
+  expect(requests.some((request) => request.path.includes(`/specifications/${smallSpecId}`))).toBe(false)
 
-  await small.getByRole('button', { name: '恢复上架 小份', exact: true }).click()
-  await expect(small).not.toHaveClass(/is-inactive/)
-  await expect(small.getByText('已下架', { exact: true })).toHaveCount(0)
-  await expect(small.getByRole('button', { name: '下架 小份', exact: true })).toBeVisible()
-  expect(requests.filter((request) => request.method === 'PUT' && request.path.endsWith(`/specifications/${smallSpecId}`)).map((request) => request.body)).toEqual([{ status: 'inactive' }, { status: 'active' }])
-  expect(requests.some((request) => request.method === 'PUT' && request.path.endsWith(`/specifications/${largeSpecId}`))).toBe(false)
+  await small.getByRole('button', { name: '取消售罄 小份', exact: true }).click()
+  await expect(small).not.toHaveClass(/is-soldout/)
+  await expect(small.getByText('已售罄', { exact: true })).toHaveCount(0)
+  await expect(small.getByRole('button', { name: '售罄 小份', exact: true })).toBeVisible()
+  await expect.poll(productUpdates).toHaveLength(2)
+  expect(productUpdates()[1]).toEqual({ commandUuid: expect.stringMatching(/^[0-9a-f-]{36}$/), version, settings: { soldOutSpecificationUuids: [] } })
+  expect(requests.some((request) => request.path.includes(`/specifications/${largeSpecId}`))).toBe(false)
 })
 
 test('unlisted kitchen products show a top-right stamp, sort last, and filter from the toolbar', async ({ page }) => {

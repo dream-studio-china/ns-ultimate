@@ -18,6 +18,10 @@ function formatMoney(value: number, currency: string): string {
   return new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).format(value / 100)
 }
 
+function normalizeUuidList(values: readonly string[] | null | undefined): string[] {
+  return [...new Set(values ?? [])]
+}
+
 function StatusField({ value, set }: { value: 'active' | 'inactive'; set: (value: 'active' | 'inactive') => void }) {
   return <EditorToggle label="productStatus" hint="listingHint" checked={value === 'active'} onChange={(enabled) => set(enabled ? 'active' : 'inactive')} />
 }
@@ -133,15 +137,21 @@ function ProductVisual({ product }: { product: LiveProduct }) {
   const safeCover = safeProductCover(cover)
   return <div className="catalog-product-visual" aria-hidden="true">{safeCover && !broken ? <img src={safeCover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} /> : <><CookingPot size={31} strokeWidth={1.15} /><span>{product.name.slice(0, 1)}</span></>}</div>
 }
-function ProductPrices({ api, access, product }: { api: StoreApi; access: StoreAccess; product: LiveProduct }) {
+function ProductPrices({ api, access, product, onProductChanged }: { api: StoreApi; access: StoreAccess; product: LiveProduct; onProductChanged: () => void }) {
   const { t } = useI18n()
   const enabled = can(access, 'specification', 'read')
-  const canUpdate = can(access, 'specification', 'update')
+  const canUpdateProduct = product.extensionEditable && can(access, 'product', 'update')
   const [state, setState] = useState<{ items: LiveSpecification[]; loading: boolean; error: ReturnType<typeof errorKey> | null }>({ items: [], loading: enabled, error: null })
-  const [updating, setUpdating] = useState<string | null>(null)
+  const [soldOutUpdating, setSoldOutUpdating] = useState<string | null>(null)
   const [actionError, setActionError] = useState<ReturnType<typeof errorKey> | null>(null)
+  const [productVersion, setProductVersion] = useState(product.version)
+  const [soldOutSpecificationUuids, setSoldOutSpecificationUuids] = useState<string[]>(() => normalizeUuidList(product.settings.soldOutSpecificationUuids))
   const request = useRef(0)
-  const updateLock = useRef(false)
+  const actionLock = useRef(false)
+  useEffect(() => {
+    setProductVersion(product.version)
+    setSoldOutSpecificationUuids(normalizeUuidList(product.settings.soldOutSpecificationUuids))
+  }, [product.uuid, product.version, product.settings.soldOutSpecificationUuids])
   const load = useCallback(async () => {
     if (!enabled) return
     const requestId = ++request.current
@@ -158,21 +168,30 @@ function ProductPrices({ api, access, product }: { api: StoreApi; access: StoreA
     return () => { request.current += 1 }
   }, [load])
   usePageRefresh(load)
-  const updateListing = async (specification: LiveSpecification) => {
-    if (!canUpdate || state.items.length < 2 || updateLock.current) return
+  const updateSoldOut = async (specification: LiveSpecification) => {
+    if (!canUpdateProduct || state.items.length < 2 || actionLock.current) return
     if (!navigator.onLine) { setActionError('offline'); return }
-    const status = specification.status === 'active' ? 'inactive' : 'active'
-    updateLock.current = true
-    setUpdating(specification.uuid)
+    const isSoldOut = soldOutSpecificationUuids.includes(specification.uuid)
+    const next = isSoldOut
+      ? soldOutSpecificationUuids.filter((uuid) => uuid !== specification.uuid)
+      : [...soldOutSpecificationUuids, specification.uuid]
+    actionLock.current = true
+    setSoldOutUpdating(specification.uuid)
     setActionError(null)
     try {
-      await api.saveSpecification(product.uuid, specification.uuid, { status })
-      setState((current) => ({ ...current, items: current.items.map((item) => item.uuid === specification.uuid ? { ...item, status } : item) }))
+      const updated = await api.saveProduct(product.uuid, {
+        commandUuid: crypto.randomUUID(),
+        version: productVersion,
+        settings: { soldOutSpecificationUuids: next },
+      })
+      setProductVersion(updated.version)
+      setSoldOutSpecificationUuids(normalizeUuidList(updated.settings.soldOutSpecificationUuids ?? next))
+      onProductChanged()
     } catch (error) {
       setActionError(errorKey(error))
     } finally {
-      updateLock.current = false
-      setUpdating(null)
+      actionLock.current = false
+      setSoldOutUpdating(null)
     }
   }
   if (!enabled) return null
@@ -182,10 +201,14 @@ function ProductPrices({ api, access, product }: { api: StoreApi; access: StoreA
   return <>
     <div className="catalog-product-prices" aria-label={`${t('price')} ${product.name}`}>{state.items.map((specification) => {
       const inactive = specification.status === 'inactive'
-      return <div className={`catalog-product-price ${inactive ? 'is-inactive' : ''}`} key={specification.uuid}>
-        <div className="catalog-product-price-name"><span>{specification.name}</span>{inactive && <small>{t('listingInactive')}</small>}</div>
+      const soldOut = soldOutSpecificationUuids.includes(specification.uuid)
+      const soldOutPending = soldOutUpdating === specification.uuid
+      return <div className={`catalog-product-price ${inactive ? 'is-inactive' : ''} ${soldOut ? 'is-soldout' : ''}`} key={specification.uuid}>
+        <div className="catalog-product-price-name"><span>{specification.name}</span>{inactive && <small>{t('listingInactive')}</small>}{soldOut && <small className="catalog-spec-soldout-badge">{t('soldOut')}</small>}</div>
         <strong>{formatMoney(specification.price, access.store.currency)}</strong>
-        {canUpdate && state.items.length > 1 && <button type="button" className={`catalog-spec-listing-action ${inactive ? 'is-restore' : ''}`} disabled={updating !== null || state.loading} aria-busy={updating === specification.uuid} aria-label={`${t(inactive ? 'specRelistAction' : 'specUnlistAction')} ${specification.name}`} onClick={() => void updateListing(specification)}>{t(inactive ? 'specRelistAction' : 'specUnlistAction')}</button>}
+        {state.items.length > 1 && canUpdateProduct && <div className="catalog-spec-actions">
+          <button type="button" className={`catalog-spec-soldout-action ${soldOut ? 'is-restore' : ''}`} disabled={soldOutUpdating !== null || state.loading} aria-busy={soldOutPending} aria-label={`${t(soldOut ? 'specRestoreSoldOutAction' : 'specSoldOutAction')} ${specification.name}`} onClick={() => void updateSoldOut(specification)}>{t(soldOut ? 'specRestoreSoldOutAction' : 'specSoldOutAction')}</button>
+        </div>}
       </div>
     })}</div>
     {actionError && <p className="catalog-product-price-note error" role="alert">{t(actionError)}</p>}
@@ -341,7 +364,7 @@ function ProductList({ api, access }: { api: StoreApi; access: StoreAccess }) {
       <div className="catalog-category-heading"><h2>{group.name}</h2><span>{group.products.length}</span></div>
       <div className="catalog-product-grid">{group.products.map((product, index) => <article className={`catalog-product-card ${product.status === 'inactive' ? 'is-unlisted' : ''}`} key={product.uuid}>
         {product.status === 'inactive' && <div className="catalog-product-listing-state"><span className="catalog-unlisted-stamp" role="status">{t('listingInactive')}</span></div>}
-        <div className="catalog-product-top"><ProductVisual product={product} /><div className="catalog-product-info"><div className="catalog-product-statuses"><StatusPill tone={product.isSoldout ? 'negative' : 'positive'}>{t(product.isSoldout ? 'soldOut' : 'onSale')}</StatusPill><span className={`catalog-label-print-flag ${product.settings.kitchenPrinterEnable ? 'is-enabled' : 'is-disabled'}`} aria-label={`${t('labelPrint')}: ${t(product.settings.kitchenPrinterEnable ? 'labelPrintEnabled' : 'labelPrintDisabled')}`}>{t(product.settings.kitchenPrinterEnable ? 'labelPrintEnabled' : 'labelPrintDisabled')}</span><span className={`catalog-print-flag ${product.settings.kitchenTicketDisabled ? 'is-disabled' : 'is-enabled'}`} aria-label={`${t('kitchenTicketSkip')}: ${t(product.settings.kitchenTicketDisabled ? 'kitchenTicketSkipped' : 'kitchenTicketPrinted')}`}>{t(product.settings.kitchenTicketDisabled ? 'kitchenTicketSkipped' : 'kitchenTicketPrinted')}</span></div><h2>{product.name}</h2><RecommendationThumbs value={product.recommendationLevel} disabled={recommendationBusy.has(product.uuid) || availabilityBusy.has(product.uuid) || sorting || restoringAll} onChange={canUpdateProducts && product.extensionEditable ? (value) => void updateRecommendation(product, value) : undefined} className="catalog-product-recommendation" /><ProductPrices api={api} access={access} product={product} />{product.metadata?.subtitle && <p>{product.metadata.subtitle}</p>}</div></div>
+        <div className="catalog-product-top"><ProductVisual product={product} /><div className="catalog-product-info"><div className="catalog-product-statuses"><StatusPill tone={product.isSoldout ? 'negative' : 'positive'}>{t(product.isSoldout ? 'soldOut' : 'onSale')}</StatusPill><span className={`catalog-label-print-flag ${product.settings.kitchenPrinterEnable ? 'is-enabled' : 'is-disabled'}`} aria-label={`${t('labelPrint')}: ${t(product.settings.kitchenPrinterEnable ? 'labelPrintEnabled' : 'labelPrintDisabled')}`}>{t(product.settings.kitchenPrinterEnable ? 'labelPrintEnabled' : 'labelPrintDisabled')}</span><span className={`catalog-print-flag ${product.settings.kitchenTicketDisabled ? 'is-disabled' : 'is-enabled'}`} aria-label={`${t('kitchenTicketSkip')}: ${t(product.settings.kitchenTicketDisabled ? 'kitchenTicketSkipped' : 'kitchenTicketPrinted')}`}>{t(product.settings.kitchenTicketDisabled ? 'kitchenTicketSkipped' : 'kitchenTicketPrinted')}</span></div><h2>{product.name}</h2><RecommendationThumbs value={product.recommendationLevel} disabled={recommendationBusy.has(product.uuid) || availabilityBusy.has(product.uuid) || sorting || restoringAll} onChange={canUpdateProducts && product.extensionEditable ? (value) => void updateRecommendation(product, value) : undefined} className="catalog-product-recommendation" /><ProductPrices api={api} access={access} product={product} onProductChanged={list.reload} />{product.metadata?.subtitle && <p>{product.metadata.subtitle}</p>}</div></div>
         {(canUpdateProducts || product.extensionEditable || can(access, 'specification', 'read')) ? <div className="catalog-product-actions">{canUpdateProducts && <div className="catalog-sort-actions" role="group" aria-label={`${t('sortOrder')} ${product.name}`}><button type="button" className="workspace-icon" aria-label={`${t('moveUp')} ${product.name}`} disabled={sorting || restoringAll || recommendationBusy.size > 0 || index === 0 || group.products.some((item) => !item.extensionEditable)} onClick={() => void reorderProducts(group.products, index, -1)}><ArrowUp size={16} /></button><button type="button" className="workspace-icon" aria-label={`${t('moveDown')} ${product.name}`} disabled={sorting || restoringAll || recommendationBusy.size > 0 || index === group.products.length - 1 || group.products.some((item) => !item.extensionEditable)} onClick={() => void reorderProducts(group.products, index, 1)}><ArrowDown size={16} /></button></div>}{canUpdateProducts && <Button disabled={sorting || restoringAll || recommendationBusy.has(product.uuid)} onClick={() => setEditing(product)}><Pencil size={14} />{t('edit')}</Button>}{can(access, 'specification', 'read') && <Button disabled={sorting || restoringAll || recommendationBusy.has(product.uuid)} onClick={() => setSpecs(product)}><Layers3 size={14} />{t('specManagement')}</Button>}{product.extensionEditable && <Button className={`catalog-availability-action ${product.isSoldout ? 'is-restore' : ''}`} disabled={sorting || restoringAll || availabilityBusy.has(product.uuid) || recommendationBusy.has(product.uuid)} aria-busy={availabilityBusy.has(product.uuid)} onClick={() => void toggleAvailability(product)}>{product.isSoldout ? <RotateCcw size={14} /> : <Ban size={14} />}{t(product.isSoldout ? 'restoreSoldOutAction' : 'soldOutAction')}</Button>}</div> : null}
         <RecordIdentity id={product.uuid} />
       </article>)}</div>
