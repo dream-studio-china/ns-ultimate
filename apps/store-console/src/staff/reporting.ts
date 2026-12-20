@@ -1,3 +1,5 @@
+import type { TradeOrderRow } from './adapters/live'
+
 export type ReportRange = 'today' | 'week' | 'month' | 'custom'
 export type ReportPaymentMethod = 'wechat' | 'alipay' | 'cash' | 'other' | 'unrecorded'
 
@@ -13,14 +15,54 @@ export interface ReportTimePreference {
   endTime: string
 }
 
+export interface DailyReportDay {
+  date: string
+  grossAmount: number
+  refundAmount: number
+  netAmount: number
+  settledOrderCount: number
+}
+
+export interface DailyReportSummary {
+  days: DailyReportDay[]
+  totalGrossAmount: number
+  totalRefundAmount: number
+  totalDiscountAmount: number
+  totalNetAmount: number
+  averageNetAmount: number
+  averageDayCount: number
+}
+
+export const DEFAULT_PAYMENT_FEE_RATE = 0.0038
+
+export function calculatePaymentFee(paymentBaseAmount: number, rate = DEFAULT_PAYMENT_FEE_RATE): number {
+  if (!Number.isFinite(paymentBaseAmount) || !Number.isFinite(rate) || paymentBaseAmount <= 0 || rate <= 0) return 0
+  return Math.round(paymentBaseAmount * rate)
+}
+
+export type DailyReportCalendarMarkerName = 'newYear' | 'springFestival' | 'qingming' | 'laborDay' | 'dragonBoat' | 'midAutumn' | 'nationalDay' | 'weekend'
+
+export interface DailyReportCalendarMarker {
+  kind: 'holiday' | 'weekend'
+  name: DailyReportCalendarMarkerName
+}
+
 export interface ReportingOrder {
   uuid: string
   tradeOrderUuid?: string
+  counterUuid?: string
+  counterCode?: string
+  counterName?: string
+  counterSessionUuid?: string | null
+  batchNumber?: string | null
   status: string
   paymentStatus?: string | null
   paymentMethod?: string | null
   paidAt?: string | null
   totalAmount: number
+  originalAmount?: number | null
+  discountAmount?: number | null
+  refundedAmount?: number | null
   currency: string
   createdAt: string
   orderSnapshot?: unknown
@@ -28,11 +70,14 @@ export interface ReportingOrder {
 
 interface ReportingCounterOrder {
   uuid: string
+  tradeOrderUuid?: string
   status: string
   paymentStatus?: string | null
   paymentMethod?: string | null
   paidAt?: string | null
   totalAmount: number
+  originalAmount?: number | null
+  discountAmount?: number | null
   currency: string
   createdAt: string
   items: readonly { productName: string; quantity: number; unitPrice?: number; amount?: number }[]
@@ -40,11 +85,12 @@ interface ReportingCounterOrder {
 
 export interface ReportingCounterSession {
   ordersVisible: boolean
+  counter?: { uuid: string; code?: string; name?: string }
   orders?: readonly ReportingCounterOrder[]
 }
 
 export interface ReportingOrderSource {
-  allCounterSessions(): Promise<readonly ReportingCounterSession[]>
+  allTradeOrders(): Promise<{ items: readonly TradeOrderRow[]; total: number }>
 }
 
 export function reportingOrdersFromCounterSessions(tables: readonly ReportingCounterSession[]): ReportingOrder[] {
@@ -52,15 +98,23 @@ export function reportingOrdersFromCounterSessions(tables: readonly ReportingCou
   for (const table of tables) {
     if (!table.ordersVisible) continue
     for (const order of table.orders ?? []) {
-      if (orders.has(order.uuid)) continue
-      orders.set(order.uuid, {
+      const counterUuid = table.counter?.uuid
+      const key = `${counterUuid ?? ''}:${order.uuid}`
+      if (orders.has(key)) continue
+      const tradeOrderUuid = order.tradeOrderUuid ?? order.uuid
+      orders.set(key, {
         uuid: order.uuid,
-        tradeOrderUuid: order.uuid,
+        tradeOrderUuid,
+        ...(counterUuid ? { counterUuid } : {}),
+        ...(table.counter?.code ? { counterCode: table.counter.code } : {}),
+        ...(table.counter?.name ? { counterName: table.counter.name } : {}),
         status: order.status,
         paymentStatus: order.paymentStatus ?? null,
         paymentMethod: order.paymentMethod ?? null,
         paidAt: order.paidAt ?? null,
         totalAmount: order.totalAmount,
+        ...(order.originalAmount !== null && order.originalAmount !== undefined ? { originalAmount: order.originalAmount } : {}),
+        ...(order.discountAmount !== null && order.discountAmount !== undefined ? { discountAmount: order.discountAmount } : {}),
         currency: order.currency,
         createdAt: order.createdAt,
         orderSnapshot: { items: order.items.map((item) => ({ ...item })) },
@@ -70,9 +124,86 @@ export function reportingOrdersFromCounterSessions(tables: readonly ReportingCou
   return [...orders.values()]
 }
 
-/** Reporting reads Trade Orders from the deployed counter-order query, never StoreOrder projections. */
+/** A settled report row is one batch in one counter session, even when read twice. */
+export function reportingBatchKey(order: Pick<ReportingOrder, 'counterUuid' | 'counterSessionUuid' | 'batchNumber' | 'tradeOrderUuid' | 'uuid'>): string {
+  if (order.batchNumber) return `${order.counterUuid ?? ''}:${order.counterSessionUuid ?? ''}:${order.batchNumber}`
+  return `${order.counterUuid ?? ''}:${order.tradeOrderUuid ?? order.uuid}`
+}
+
+/** Unsettled orders are summarized by table, regardless of how many open batches it has. */
+export function reportingTableKey(order: Pick<ReportingOrder, 'counterUuid' | 'tradeOrderUuid' | 'uuid'>): string {
+  return order.counterUuid ?? order.tradeOrderUuid ?? order.uuid
+}
+
+/** Store-wide Trade order history remains readable after a counter session is closed. */
+export function reportingOrdersFromTradeOrders(rows: readonly TradeOrderRow[]): ReportingOrder[] {
+  const orders = new Map<string, ReportingOrder>()
+  for (const row of rows) {
+    if (orders.has(row.tradeOrderUuid)) continue
+    orders.set(row.tradeOrderUuid, {
+      uuid: row.storeOrderUuid ?? row.tradeOrderUuid,
+      tradeOrderUuid: row.tradeOrderUuid,
+      ...(row.counter ? {
+        counterUuid: row.counter.uuid,
+        counterCode: row.counter.code,
+        counterName: row.counter.name,
+      } : {}),
+      ...(row.counterSessionUuid ? { counterSessionUuid: row.counterSessionUuid } : {}),
+      ...(row.batchNumber ? { batchNumber: row.batchNumber } : {}),
+      status: row.status,
+      paymentStatus: row.paymentStatus,
+      paymentMethod: row.paymentMethod,
+      paidAt: row.paidAt,
+      totalAmount: row.totalAmount,
+      originalAmount: row.originalAmount,
+      discountAmount: row.discountAmount,
+      refundedAmount: row.refundedAmount,
+      currency: row.currency,
+      createdAt: row.createdAt,
+    })
+  }
+  return [...orders.values()]
+}
+
+/** Combine daily Store history with live counter rows without double-counting shared orders. */
+export function mergeReportingOrders(
+  history: readonly ReportingOrder[],
+  sessions: readonly ReportingOrder[],
+): ReportingOrder[] {
+  const orders = new Map<string, ReportingOrder>()
+  for (const order of history) {
+    const key = order.tradeOrderUuid ?? order.uuid
+    if (!orders.has(key)) orders.set(key, order)
+  }
+  for (const order of sessions) {
+    const key = order.tradeOrderUuid ?? order.uuid
+    const existing = orders.get(key)
+    if (!existing) {
+      orders.set(key, order)
+      continue
+    }
+    // Counter rows keep the live payment state while Store history retains
+    // session/batch metadata that the counter list does not expose.
+    orders.set(key, {
+      ...existing,
+      status: order.status,
+      paymentStatus: order.paymentStatus ?? existing.paymentStatus,
+      paymentMethod: order.paymentMethod ?? existing.paymentMethod,
+      paidAt: order.paidAt ?? existing.paidAt,
+      totalAmount: order.totalAmount,
+      originalAmount: order.originalAmount ?? existing.originalAmount,
+      discountAmount: order.discountAmount ?? existing.discountAmount,
+      counterUuid: order.counterUuid ?? existing.counterUuid,
+      counterCode: order.counterCode ?? existing.counterCode,
+      counterName: order.counterName ?? existing.counterName,
+      orderSnapshot: existing.orderSnapshot ?? order.orderSnapshot,
+    })
+  }
+  return [...orders.values()]
+}
+
 export async function loadTradeReportingOrders(api: ReportingOrderSource): Promise<ReportingOrder[]> {
-  return reportingOrdersFromCounterSessions(await api.allCounterSessions())
+  return reportingOrdersFromTradeOrders((await api.allTradeOrders()).items)
 }
 
 export interface ReportingWindow {
@@ -92,6 +223,10 @@ export interface ReportSummary {
   orders: ReportingOrder[]
   settledOrders: ReportingOrder[]
   pendingOrders: ReportingOrder[]
+  orderAmount: number
+  discountAmount: number
+  settledBatchCount: number
+  pendingTableCount: number
   totalAmount: number
   settledAmount: number
   pendingAmount: number
@@ -216,6 +351,34 @@ export function todayReportDateTimeRange(now: Date, timeZone: string): ReportDat
   return { startDate: today, startTime: '00:00:00', endDate: today, endTime: '23:59:59' }
 }
 
+export function reportMonthKey(now: Date, timeZone: string): string {
+  return reportDateKey(now, timeZone).slice(0, 7)
+}
+
+export function reportMonthRange(month: string): ReportDateTimeRange {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    const [year, monthNumber] = month.split('-').map(Number)
+    const safeYear = Number.isInteger(year) && year! >= 1 ? year! : 1970
+    const safeMonth = Number.isInteger(monthNumber) && monthNumber! >= 1 && monthNumber! <= 12 ? monthNumber! : 1
+    const days = lastDayOfMonth(safeYear, safeMonth)
+    return allDayDateRange(calendarKey(safeYear, safeMonth, 1), calendarKey(safeYear, safeMonth, days))
+  }
+  const [year, monthNumber] = month.split('-').map(Number)
+  return allDayDateRange(calendarKey(year!, monthNumber!, 1), calendarKey(year!, monthNumber!, lastDayOfMonth(year!, monthNumber!)))
+}
+
+export function shiftReportMonth(month: string, amount: number): string {
+  const [yearValue, monthValue] = month.split('-').map(Number)
+  const year = Number.isInteger(yearValue) ? yearValue! : 1970
+  const monthNumber = Number.isInteger(monthValue) ? monthValue! : 1
+  const shifted = new Date(Date.UTC(year, monthNumber - 1 + Math.trunc(amount), 1))
+  return `${String(shifted.getUTCFullYear()).padStart(4, '0')}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+export function allDayDateRange(startDate: string, endDate: string): ReportDateTimeRange {
+  return { startDate, startTime: '00:00:00', endDate, endTime: '23:59:59' }
+}
+
 function allDayWindow(start: string, end: string): ReportingWindow {
   return { start, end, startTime: '00:00:00', endTime: '23:59:59' }
 }
@@ -326,6 +489,30 @@ function snapshotProducts(order: ReportingOrder): { name: string; quantity: numb
   })
 }
 
+function reportingOrderAmount(order: ReportingOrder): number {
+  const original = order.originalAmount
+  if (original !== null && original !== undefined && Number.isFinite(original) && original >= 0) return original
+  const recordedDiscount = order.discountAmount
+  if (recordedDiscount !== null && recordedDiscount !== undefined && Number.isFinite(recordedDiscount) && recordedDiscount >= 0) return order.totalAmount + recordedDiscount
+  return order.totalAmount
+}
+
+function reportingDiscountAmount(order: ReportingOrder): number {
+  const recordedDiscount = order.discountAmount
+  if (recordedDiscount !== null && recordedDiscount !== undefined && Number.isFinite(recordedDiscount) && recordedDiscount >= 0) return recordedDiscount
+  const original = order.originalAmount
+  return original !== null && original !== undefined && Number.isFinite(original) && original >= 0
+    ? Math.max(0, original - order.totalAmount)
+    : 0
+}
+
+function orderHasPaymentRecord(order: ReportingOrder): boolean {
+  if (orderPaymentState(order).settled) return true
+  const { snapshot } = paymentSnapshot(order)
+  const states = [order.status, order.paymentStatus ?? '', stringValue(snapshot.status) ?? '', stringValue(snapshot.paymentStatus) ?? ''].map((value) => value.toLowerCase())
+  return states.some((state) => paidStatuses.has(state) || refundedStatuses.has(state))
+}
+
 export function summarizeReport(orders: ReportingOrder[], range: ReportRange, reportingDay: number, now: Date, timeZone: string, customRange?: ReportDateTimeRange): ReportSummary {
   const today = reportDateKey(now, timeZone)
   const window = reportWindow(range, reportingDay, now, timeZone, customRange)
@@ -335,6 +522,10 @@ export function summarizeReport(orders: ReportingOrder[], range: ReportRange, re
   })
   const settled = included.filter((order) => orderPaymentState(order).settled)
   const pending = included.filter((order) => !orderPaymentState(order).settled)
+  // Refunded orders are loaded separately because their current status no longer
+  // proves settlement. Include them in the gross/discount totals so the refund
+  // row can be deducted without losing the original order amount.
+  const financialOrders = [...new Map([...included, ...ordersForRefundReporting(orders, range, reportingDay, now, timeZone, customRange)].map((order) => [reportingBatchKey(order), order])).values()]
   const products = new Map<string, ReportProduct>()
   for (const order of included) for (const item of snapshotProducts(order)) {
     const previous = products.get(item.name)
@@ -345,12 +536,21 @@ export function summarizeReport(orders: ReportingOrder[], range: ReportRange, re
     const method = orderPaymentState(order).method
     paymentTotals.set(method, (paymentTotals.get(method) ?? 0) + order.totalAmount)
   }
+  const orderAmount = financialOrders.reduce((total, order) => total + reportingOrderAmount(order), 0)
+  const discountAmount = financialOrders.reduce((total, order) => total + reportingDiscountAmount(order), 0)
+  const financialPendingOrders = financialOrders.filter((order) => !orderHasPaymentRecord(order))
   const totalAmount = included.reduce((total, order) => total + order.totalAmount, 0)
   const settledAmount = settled.reduce((total, order) => total + order.totalAmount, 0)
   return {
     orders: included,
     settledOrders: settled,
     pendingOrders: pending,
+    orderAmount,
+    discountAmount,
+    // Refunded orders stay in the financial amount rows, but they are no longer
+    // counted as settled batches in the order summary.
+    settledBatchCount: new Set(settled.map(reportingBatchKey)).size,
+    pendingTableCount: new Set(financialPendingOrders.map(reportingTableKey)).size,
     totalAmount,
     settledAmount,
     pendingAmount: totalAmount - settledAmount,
@@ -359,6 +559,95 @@ export function summarizeReport(orders: ReportingOrder[], range: ReportRange, re
     payments: [...paymentTotals.entries()].sort((left, right) => right[1] - left[1]).map(([method, amount]) => ({ method, amount })),
     window,
   }
+}
+
+/**
+ * Builds a net-collection series by attributing settled orders and confirmed
+ * refunds to the original order date. The series always includes zero-value
+ * dates so calendar navigation remains visually stable.
+ */
+export function summarizeDailyReport(
+  orders: ReportingOrder[],
+  range: ReportDateTimeRange,
+  now: Date,
+  timeZone: string,
+  refundsByOrder: ReadonlyMap<string, number> = new Map(),
+): DailyReportSummary {
+  if (!isValidReportDateTimeRange(range)) return { days: [], totalGrossAmount: 0, totalRefundAmount: 0, totalDiscountAmount: 0, totalNetAmount: 0, averageNetAmount: 0, averageDayCount: 0 }
+  const report = summarizeReport(orders, 'custom', 1, now, timeZone, range)
+  const days = new Map<string, DailyReportDay>()
+  for (let date = range.startDate; date <= range.endDate; date = addDays(date, 1)) {
+    days.set(date, { date, grossAmount: 0, refundAmount: 0, netAmount: 0, settledOrderCount: 0 })
+  }
+  for (const order of report.settledOrders) {
+    const created = new Date(order.createdAt)
+    if (Number.isNaN(created.getTime())) continue
+    const date = reportDateTimeKey(created, timeZone).slice(0, 10)
+    const day = days.get(date)
+    if (!day) continue
+    const refund = Math.max(0, refundsByOrder.get(order.tradeOrderUuid ?? order.uuid) ?? 0)
+    day.grossAmount += order.totalAmount
+    day.refundAmount += Math.min(order.totalAmount, refund)
+    day.settledOrderCount += 1
+  }
+  const series = [...days.values()]
+  for (const day of series) day.netAmount = Math.max(0, day.grossAmount - day.refundAmount)
+  const totalGrossAmount = series.reduce((total, day) => total + day.grossAmount, 0)
+  const totalRefundAmount = series.reduce((total, day) => total + day.refundAmount, 0)
+  const totalDiscountAmount = report.settledOrders.reduce((total, order) => {
+    const recorded = order.discountAmount
+    if (recorded !== null && recorded !== undefined && Number.isFinite(recorded) && recorded >= 0) return total + recorded
+    const original = order.originalAmount
+    return total + (original !== null && original !== undefined && Number.isFinite(original) ? Math.max(0, original - order.totalAmount) : 0)
+  }, 0)
+  const totalNetAmount = series.reduce((total, day) => total + day.netAmount, 0)
+  const averageDayCount = series.filter((day) => day.settledOrderCount > 0).length
+  return {
+    days: series,
+    totalGrossAmount,
+    totalRefundAmount,
+    totalDiscountAmount,
+    totalNetAmount,
+    averageNetAmount: averageDayCount ? Math.round(totalNetAmount / averageDayCount) : 0,
+    averageDayCount,
+  }
+}
+
+const qingmingDates = new Set([
+  '2024-04-04', '2025-04-04', '2026-04-05', '2027-04-05', '2028-04-04',
+  '2029-04-04', '2030-04-05', '2031-04-05', '2032-04-04',
+])
+
+function chineseLunarMonthDay(date: string): { month: number; day: number } | null {
+  const parsed = new Date(`${date}T12:00:00+08:00`)
+  if (Number.isNaN(parsed.getTime())) return null
+  try {
+    const values = Object.fromEntries(new Intl.DateTimeFormat('en-u-ca-chinese', {
+      month: 'numeric',
+      day: 'numeric',
+      timeZone: 'Asia/Shanghai',
+    }).formatToParts(parsed).map((part) => [part.type, part.value]))
+    const month = Number(values.month)
+    const day = Number(values.day)
+    return Number.isInteger(month) && Number.isInteger(day) ? { month, day } : null
+  } catch {
+    return null
+  }
+}
+
+/** Marks statutory festival days and ordinary weekends for the daily chart. */
+export function dailyReportCalendarMarker(date: string): DailyReportCalendarMarker | null {
+  const monthDay = date.slice(5)
+  if (monthDay === '01-01') return { kind: 'holiday', name: 'newYear' }
+  if (qingmingDates.has(date)) return { kind: 'holiday', name: 'qingming' }
+  if (monthDay === '05-01') return { kind: 'holiday', name: 'laborDay' }
+  if (/^10-0[1-7]$/.test(monthDay)) return { kind: 'holiday', name: 'nationalDay' }
+  const lunar = chineseLunarMonthDay(date)
+  if (lunar?.month === 1 && lunar.day === 1) return { kind: 'holiday', name: 'springFestival' }
+  if (lunar?.month === 5 && lunar.day === 5) return { kind: 'holiday', name: 'dragonBoat' }
+  if (lunar?.month === 8 && lunar.day === 15) return { kind: 'holiday', name: 'midAutumn' }
+  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay()
+  return weekday === 0 || weekday === 6 ? { kind: 'weekend', name: 'weekend' } : null
 }
 
 export function reportingDayStorageKey(storeUuid: string): string {

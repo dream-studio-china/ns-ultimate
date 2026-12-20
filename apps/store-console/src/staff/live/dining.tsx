@@ -14,7 +14,14 @@ import { CancellationInvoiceError, paymentCloseCommandUuid, releaseInvoiceBefore
 import { customerPaymentUrl } from '../order-payment-url'
 import { cancellableDiningOrders, currentConfirmedDiningOrder, diningOrderCanCancel, isOccupiedDiningTable as isDining, unsettledDiningOrders as effectiveDiningOrders } from '../dining-table-state'
 import { ApiError } from '../adapters/api-client'
-import { reportingOrdersFromCounterSessions, summarizeReport } from '../reporting'
+import {
+  mergeReportingOrders,
+  reportDateKey,
+  reportingOrdersFromCounterSessions,
+  reportingOrdersFromTradeOrders,
+  summarizeReport,
+  type ReportingOrder,
+} from '../reporting'
 import { standaloneAddOrderUrl } from '../standalone-add-order'
 import { AccessNotice, errorKey, ListFeedback, LiveSheet, MessageError, MutationForm, Notice, PageControls, RecommendationThumbs, StatusPill, useCommand, usePage, usePageRefresh } from './ui'
 import { canManuallyPrintOrderStatus, ManualPrintButton, ManualPrintSheet } from './ManualPrintSheet'
@@ -105,9 +112,6 @@ export function StandaloneDiningPage({ api, access, counterUuid, onExit }: {
   const [table, setTable] = useState<CounterSessionView | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<MessageKey | null>(null)
-  const [completed, setCompleted] = useState(false)
-  const [draftKey, setDraftKey] = useState(0)
-  const [reloadKey, setReloadKey] = useState(0)
   const legacy = hasLegacyCounterRead(access)
   const orderable = legacy ? can(access, 'counter', 'read') : permitted(access, 'create')
 
@@ -135,13 +139,7 @@ export function StandaloneDiningPage({ api, access, counterUuid, onExit }: {
       if (active) setLoading(false)
     })
     return () => { active = false }
-  }, [access, api, counterUuid, legacy, orderable, reloadKey])
-
-  const continueAdding = () => {
-    setCompleted(false)
-    setDraftKey((current) => current + 1)
-    setReloadKey((current) => current + 1)
-  }
+  }, [access, api, counterUuid, legacy, orderable])
 
   return <section className="standalone-dining-page">
     <header className="standalone-dining-heading">
@@ -153,8 +151,7 @@ export function StandaloneDiningPage({ api, access, counterUuid, onExit }: {
       : !counterUuid ? <div className="standalone-dining-state"><div className="workspace-error" role="alert"><CircleHelp size={20} /><p>{t('invalidResponse')}</p></div><Button block onClick={onExit}>{t('tables')}</Button></div>
         : !orderable ? <AccessNotice />
         : error ? <div className="standalone-dining-state"><div className="workspace-error" role="alert"><CircleHelp size={20} /><p>{t(error)}</p></div><Button block onClick={onExit}>{t('tables')}</Button></div>
-          : completed ? <div className="standalone-dining-state"><span className="standalone-dining-success-icon"><CheckCircle2 size={34} /></span><h2>{t('addDiningSuccess')}</h2><p>{table?.counter.name}</p><div className="standalone-dining-success-actions"><Button color="primary" onClick={continueAdding}>{t('addDiningAgain')}</Button><Button onClick={onExit}>{t('tables')}</Button></div></div>
-            : table ? <LegacyDiningEditor key={draftKey} api={api} access={access} table={table} mode={effectiveDiningOrders(table).length ? 'add' : 'new'} onClose={onExit} done={() => setCompleted(true)} standalone /> : null}
+          : table ? <LegacyDiningEditor api={api} access={access} table={table} mode={effectiveDiningOrders(table).length ? 'add' : 'new'} onClose={onExit} done={onExit} standalone /> : null}
   </section>
 }
 
@@ -199,12 +196,13 @@ function logAllCounterOrders(tables: CounterSessionView[]) {
   console.groupEnd()
 }
 
-function useDiningSessions(api: StoreApi, access: StoreAccess, refreshKey: number) {
+export function useDiningSessions(api: StoreApi, access: StoreAccess, refreshKey: number, enabled = true) {
   const [page, setPage] = useState(1)
-  const [state, setState] = useState({ allItems: [] as CounterSessionView[], loading: true, error: null as MessageKey | null })
+  const [state, setState] = useState({ allItems: [] as CounterSessionView[], loading: enabled, error: null as MessageKey | null })
   const request = useRef(0)
   const legacy = hasLegacyCounterRead(access)
   const refresh = useCallback(async () => {
+    if (!enabled) return
     const requestId = ++request.current
     setState((current) => ({ ...current, loading: true, error: null }))
     try {
@@ -217,7 +215,7 @@ function useDiningSessions(api: StoreApi, access: StoreAccess, refreshKey: numbe
     } catch (error) {
       if (requestId === request.current) setState({ allItems: [], loading: false, error: errorKey(error) })
     }
-  }, [access, api, legacy])
+  }, [access, api, legacy, enabled])
   useEffect(() => { void refresh() }, [refresh, refreshKey])
   useEffect(() => () => { request.current += 1 }, [])
   usePageRefresh(refresh)
@@ -232,8 +230,9 @@ function useDiningSessions(api: StoreApi, access: StoreAccess, refreshKey: numbe
     legacy,
   }
 }
+export type DiningSessionList = ReturnType<typeof useDiningSessions>
 
-function summarizeDining(tables: CounterSessionView[]) {
+export function summarizeDining(tables: CounterSessionView[]) {
   let dining = 0
   let idle = 0
   let orderedAmount = 0
@@ -281,10 +280,39 @@ export function DiningSummary({ tables, loading, currency, locale, available = t
   </section>
 }
 
-function DailyTransactionSummary({ tables, loading, error, currency, timezone, locale }: { tables: CounterSessionView[]; loading: boolean; error: MessageKey | null; currency: string; timezone: string; locale: string }) {
+function DailyTransactionSummary({ api, access, tables, loading, error, locale, pendingActive = false, onPendingToggle }: { api: StoreApi; access: StoreAccess; tables: CounterSessionView[]; loading: boolean; error: MessageKey | null; locale: string; pendingActive?: boolean; onPendingToggle?: () => void }) {
   const { t } = useI18n()
-  const summary = useMemo(() => summarizeReport(reportingOrdersFromCounterSessions(tables), 'today', 1, new Date(), timezone), [tables, timezone])
+  const timezone = access.store.timezone
+  const currency = access.store.currency
+  const historyEnabled = can(access, 'counter_order', 'read')
+  const today = useMemo(() => reportDateKey(new Date(), timezone), [timezone])
+  const request = useRef(0)
+  const [history, setHistory] = useState<{ orders: ReportingOrder[]; loading: boolean; error: MessageKey | null }>({
+    orders: [],
+    loading: historyEnabled,
+    error: null,
+  })
+
+  useEffect(() => {
+    const requestId = ++request.current
+    if (!historyEnabled) {
+      setHistory({ orders: [], loading: false, error: null })
+      return () => { request.current += 1 }
+    }
+    if (loading) return () => { request.current += 1 }
+    setHistory((current) => ({ ...current, loading: true, error: null }))
+    void api.allTradeOrders({ startDate: today, endDate: today }).then((result) => {
+      if (requestId === request.current) setHistory({ orders: reportingOrdersFromTradeOrders(result.items), loading: false, error: null })
+    }).catch((cause: unknown) => {
+      if (requestId === request.current) setHistory({ orders: [], loading: false, error: errorKey(cause) })
+    })
+    return () => { request.current += 1 }
+  }, [api, historyEnabled, loading, tables, today])
+
+  const orders = useMemo(() => mergeReportingOrders(history.orders, reportingOrdersFromCounterSessions(tables)), [history.orders, tables])
+  const summary = useMemo(() => summarizeReport(orders, 'today', 1, new Date(), timezone), [orders, timezone])
   const ready = !loading && !error && tables.every((table) => table.ordersVisible)
+    && (!historyEnabled || (!history.loading && !history.error))
   const money = (value: number) => ready
     ? new Intl.NumberFormat(locale, { style: 'currency', currency }).format(value / 100)
     : '—'
@@ -295,18 +323,34 @@ function DailyTransactionSummary({ tables, loading, error, currency, timezone, l
   ]
   return <section className="dining-daily-summary" aria-label={t('diningDailyAmounts')}>
     <p>{t('diningDailyAmounts')}</p>
-    <div>{metrics.map(({ key, value }) => <article key={key}><span>{t(key)}</span><strong>{money(value)}</strong></article>)}</div>
+    <div>{metrics.map(({ key, value }) => key === 'diningSummaryPending' && onPendingToggle
+      ? <article key={key} className={`dining-daily-metric-card ${pendingActive ? 'is-active' : ''}`}><button type="button" className="dining-daily-metric" aria-pressed={pendingActive} onClick={onPendingToggle}><span>{t(key)}</span><strong>{money(value)}</strong></button></article>
+      : <article key={key}><span>{t(key)}</span><strong>{money(value)}</strong></article>)}</div>
   </section>
 }
 
-export function LiveDining({ api, access, onEdit, refreshKey = 0 }: { api: StoreApi; access: StoreAccess; onEdit?: (counter: LiveCounter) => void; refreshKey?: number }) {
+export function LiveDining({ api, access, onEdit, refreshKey = 0, sessions }: { api: StoreApi; access: StoreAccess; onEdit?: (counter: LiveCounter) => void; refreshKey?: number; sessions?: DiningSessionList }) {
   const { t, locale } = useI18n()
-  const list = useDiningSessions(api, access, refreshKey)
+  const ownSessions = useDiningSessions(api, access, refreshKey, !sessions)
+  const list = sessions ?? ownSessions
   const [selected, setSelected] = useState<string | null>(null)
   const [ordering, setOrdering] = useState<{ table: CounterSessionView; mode: 'new' | 'add' } | null>(null)
   const [returnTo, setReturnTo] = useState<string | null>(null)
   const [settling, setSettling] = useState<CounterSessionView | null>(null)
   const [actionError, setActionError] = useState<MessageKey | null>(null)
+  // The pending-amount metric toggles the board between every table and occupied tables only.
+  const [diningOnly, setDiningOnly] = useState(false)
+  const diningTables = useMemo(() => list.allItems.filter(isDining), [list.allItems])
+  const visibleTables = diningOnly
+    ? diningTables.slice((list.page - 1) * counterPageSize, list.page * counterPageSize)
+    : list.items
+  const boardList = diningOnly
+    ? { ...list, items: visibleTables, hasNext: list.page * counterPageSize < diningTables.length }
+    : list
+  const toggleDiningOnly = () => {
+    setDiningOnly(!diningOnly)
+    list.setPage(1)
+  }
   const amount = (value: number, currency: string) => new Intl.NumberFormat(locale, { style: 'currency', currency }).format(value / 100)
   const orderable = list.legacy ? can(access, 'counter', 'read') : permitted(access, 'create')
   const startCheckout = async (table: CounterSessionView) => {
@@ -327,14 +371,14 @@ export function LiveDining({ api, access, onEdit, refreshKey = 0 }: { api: Store
     if (!navigator.onLine) { setActionError('offline'); return }
     setActionError(null)
     if (effectiveDiningOrders(table).length > 0) {
-      window.open(standaloneAddOrderUrl(table.counter.uuid), '_blank', 'noopener,noreferrer')
+      window.location.assign(standaloneAddOrderUrl(table.counter.uuid))
       return
     }
     setOrdering({ table, mode: effectiveDiningOrders(table).length === 0 ? 'new' : 'add' })
   }
-  return <><DailyTransactionSummary tables={list.allItems} loading={list.loading} error={list.error} currency={access.store.currency} timezone={access.store.timezone} locale={locale} /><ListFeedback state={list} empty="firstTable" hint="existingTablesHint" icon={LayoutGrid} />
+  return <><DailyTransactionSummary api={api} access={access} tables={list.allItems} loading={list.loading} error={list.error} locale={locale} pendingActive={diningOnly} onPendingToggle={toggleDiningOnly} /><ListFeedback state={boardList} empty={diningOnly ? 'noSearchResults' : 'firstTable'} hint={diningOnly ? 'adjustSearch' : 'existingTablesHint'} icon={LayoutGrid} />
     {actionError && <Notice>{t(actionError)}</Notice>}
-    <div className="dining-board">{list.items.map((table) => {
+    <div className="dining-board">{visibleTables.map((table) => {
       const orders = effectiveDiningOrders(table)
       const hasOrders = orders.length > 0
       const hasPendingOrders = orders.some((order) => order.status === 'pending')
@@ -347,7 +391,7 @@ export function LiveDining({ api, access, onEdit, refreshKey = 0 }: { api: Store
         {showTableDiningMode && <p className="dining-card-mode"><span>{t('diningMode')}</span><strong>{tableDiningModeName ?? t('diningModeNotRecorded')}</strong></p>}
         {hasOrders ? <><div className="dining-card-total"><span>{t('diningOpenAmount')}</span><strong>{amount(effectiveDiningAmount(table), table.currency)}</strong></div><p className="dining-card-caption">{orders.length} {t('diningBatches')}{hasPendingOrders ? ` · ${t('diningPendingConfirmation').replace('{count}', String(orders.filter((order) => order.status === 'pending').length))}` : ''}</p></> : table.ordersVisible ? <p className="dining-card-idle">{t(table.counter.enabled ? 'readyToOpen' : 'tableDisabled')}</p> : <p className="dining-card-caption">{t('sessionOrdersRestricted')}</p>}
       </article>
-    })}</div><PageControls state={list} />
+    })}</div><PageControls state={boardList} />
     {selected && <LiveSheet open title={t('viewDining')} className="dining-detail-sheet" onClose={() => setSelected(null)}><DiningDetail api={api} access={access} legacy={list.legacy} orderable={orderable} id={selected} changed={list.reload} onClose={() => setSelected(null)} onOrder={(table) => { setSelected(null); if (effectiveDiningOrders(table).length === 0) setReturnTo(table.counter.uuid); startOrder(table) }} onCheckout={(table) => void startCheckout(table)} /></LiveSheet>}
     {ordering && <LegacyDiningEditor api={api} access={access} table={ordering.table} mode={ordering.mode} onClose={() => { setOrdering(null); setReturnTo(null) }} done={() => { setOrdering(null); list.reload(); setSelected(returnTo); setReturnTo(null) }} />}
     {settling && <CheckoutFlow api={api} access={access} table={settling} onClose={() => { setSettling(null); list.reload() }} />}
@@ -1095,11 +1139,11 @@ function DiningProductQuantity({ item, quantity, disabled, canDecrease, onIncrea
   </div>
 }
 
-function DiningMenuRow({ item, quantity, currency, disabled, canDecrease, onIncrease, onDecrease }: {
-  item: { productName: string; specificationName: string; price: number; categoryName?: string | null; recommendationLevel?: number }; quantity: number; currency: string; disabled: boolean; canDecrease: boolean; onIncrease: () => void; onDecrease: () => void
+function DiningMenuRow({ item, quantity, currency, soldOut, disabled, canDecrease, onIncrease, onDecrease }: {
+  item: { productName: string; specificationName: string; price: number; categoryName?: string | null; recommendationLevel?: number }; quantity: number; currency: string; soldOut: boolean; disabled: boolean; canDecrease: boolean; onIncrease: () => void; onDecrease: () => void
 }) {
-  const { locale } = useI18n()
-  return <li><span><span className="dining-product-heading"><strong>{item.productName}</strong><RecommendationThumbs value={item.recommendationLevel ?? 0} className="dining-menu-thumbs" /></span><small>{item.specificationName} · {new Intl.NumberFormat(locale, { style: 'currency', currency }).format(item.price / 100)}{item.categoryName ? ` · ${item.categoryName}` : ''}</small></span><DiningProductQuantity item={item} quantity={quantity} disabled={disabled} canDecrease={canDecrease} onIncrease={onIncrease} onDecrease={onDecrease} /></li>
+  const { t, locale } = useI18n()
+  return <li className={soldOut ? 'is-sold-out' : undefined}><span><span className="dining-product-heading"><strong>{item.productName}</strong><RecommendationThumbs value={item.recommendationLevel ?? 0} className="dining-menu-thumbs" />{soldOut && <em className="dining-sold-out">{t('soldOut')}</em>}</span><small>{item.specificationName} · {new Intl.NumberFormat(locale, { style: 'currency', currency }).format(item.price / 100)}{item.categoryName ? ` · ${item.categoryName}` : ''}</small></span><DiningProductQuantity item={item} quantity={quantity} disabled={disabled} canDecrease={canDecrease} onIncrease={onIncrease} onDecrease={onDecrease} /></li>
 }
 
 function mergeModernLines(lines: ModernCartLine[]): ModernCartLine[] {
@@ -1645,7 +1689,7 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
   const issues = isAdd ? [] : validateDiningRules(diningMode.selected, orderLines)
   const load = useCallback(async (page: number) => {
     if (isAdd) {
-      const result = await api.legacyCatalogAll('', access.store.code)
+      const result = await api.legacyCatalogAll('', access.store.code, undefined, true)
       return { ...result, items: result.items.map((item) => ({ ...item, specificationUuid: item.uuid, specificationName: item.name })) }
     }
     if (diningMode.configured && diningMode.selected) {
@@ -1679,7 +1723,7 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
   const itemQuantity = (specificationUuid: string) => orderLines.find((line) => line.specificationUuid === specificationUuid)?.quantity ?? 0
   const choiceBlocked = (item: { specificationUuid: string; productUuid?: string; categoryUuid?: string | null }) => isChoiceSelectionBlocked(diningMode.selected, orderLines, { ...item, quantity: 1 })
   const addItem = (item: { specificationUuid: string; productName: string; specificationName: string; productUuid?: string; categoryUuid?: string | null; available: boolean; price?: number }) => {
-    if (orderLines.length >= 30 && !itemQuantity(item.specificationUuid) || itemQuantity(item.specificationUuid) >= 99 || choiceBlocked(item)) return
+    if (!item.available || orderLines.length >= 30 && !itemQuantity(item.specificationUuid) || itemQuantity(item.specificationUuid) >= 99 || choiceBlocked(item)) return
     const choiceQuantity = diningMode.selected?.rules.find((rule): rule is ChoiceDiningRule => rule.type === 'choice_group' && isChoiceRuleCandidate(rule, { specificationUuid: item.specificationUuid, productUuid: item.productUuid, categoryUuid: item.categoryUuid, quantity: 1 }))?.quantityPerSelection ?? 1
     setItems((current) => current.some((line) => line.specificationUuid === item.specificationUuid)
       ? current.map((line) => line.specificationUuid === item.specificationUuid ? { ...line, quantity: Math.min(99, line.quantity + 1) } : line)
@@ -1750,7 +1794,7 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
       <ul className="dining-menu">{visibleMenu.items.map((item) => {
         const legacy = item as LegacyCatalogItem
         const quantity = itemQuantity(item.uuid)
-        return <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: legacy.categoryName, recommendationLevel: legacy.recommendationLevel }} quantity={quantity} currency={table.currency} disabled={!item.available || orderLines.length >= 30 && !quantity || quantity >= 99 || choiceBlocked({ specificationUuid: item.uuid, productUuid: legacy.productUuid, categoryUuid: legacy.categoryUuid })} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem({ specificationUuid: item.uuid, productName: item.productName, specificationName: item.name, productUuid: legacy.productUuid, categoryUuid: legacy.categoryUuid, price: item.price, available: item.available })} onDecrease={() => decreaseItem(item.uuid)} />
+        return <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: legacy.categoryName, recommendationLevel: legacy.recommendationLevel }} quantity={quantity} currency={table.currency} soldOut={!item.available} disabled={!item.available || orderLines.length >= 30 && !quantity || quantity >= 99 || choiceBlocked({ specificationUuid: item.uuid, productUuid: legacy.productUuid, categoryUuid: legacy.categoryUuid })} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem({ specificationUuid: item.uuid, productName: item.productName, specificationName: item.name, productUuid: legacy.productUuid, categoryUuid: legacy.categoryUuid, price: item.price, available: item.available })} onDecrease={() => decreaseItem(item.uuid)} />
       })}</ul><PageControls state={menu} />
         {ruleCatalog.loading && <p className="helper" role="status">{t('diningRulesLoading')}</p>}
         <label className="field">{t('orderNote')}<textarea maxLength={1000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
@@ -1786,7 +1830,7 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
   // An add-round is independent of the table's ordering mode. Staff must be able to
   // add any currently sellable store product, not only the selected mode's catalog.
   const menuCatalog = isAdd ? undefined : diningMode.selected?.catalog
-  const load = useCallback((_page: number) => api.legacyCatalogAll('', access.store.code, menuCatalog), [access.store.code, api, menuCatalog])
+  const load = useCallback((_page: number) => api.legacyCatalogAll('', access.store.code, menuCatalog, isAdd), [access.store.code, api, isAdd, menuCatalog])
   const menu = usePage(load, isAdd || !diningMode.configured || Boolean(diningMode.selected))
   const categories = useMemo(() => categoryOptions(menu.items, t('uncategorized')), [menu.items, t])
   const visibleMenu = useMemo(() => {
@@ -1806,7 +1850,7 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
   const itemQuantity = (item: LegacyCatalogItem) => orderLines.find((line) => line.uuid === item.uuid)?.quantity ?? 0
   const choiceBlocked = (item: LegacyCatalogItem) => isChoiceSelectionBlocked(diningMode.selected, orderLines, { ...item, specificationUuid: item.uuid, quantity: 1 })
   const addItem = (item: LegacyCatalogItem) => {
-    if (orderLines.length >= 30 && !itemQuantity(item)) return
+    if (!item.available || orderLines.length >= 30 && !itemQuantity(item)) return
     if (itemQuantity(item) >= 99 || choiceBlocked(item)) return
     const choiceQuantity = diningMode.selected?.rules.find((rule): rule is ChoiceDiningRule => rule.type === 'choice_group' && isChoiceRuleCandidate(rule, { ...item, specificationUuid: item.uuid, quantity: 1 }))?.quantityPerSelection ?? 1
     setItems((current) => current.some((line) => line.uuid === item.uuid)
@@ -1879,7 +1923,7 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
       {ruleCatalog.error && <Notice>{t(ruleCatalog.error)}</Notice>}
       <div className="form-stack">
         <ListFeedback state={visibleMenu} empty="noProducts" hint="noProductsHint" icon={ReceiptText} />
-        <ul className="dining-menu">{visibleMenu.items.map((item) => <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: item.categoryName, recommendationLevel: item.recommendationLevel }} quantity={itemQuantity(item)} currency={table.currency} disabled={!item.available || orderLines.length >= 30 && !itemQuantity(item) || itemQuantity(item) >= 99 || choiceBlocked(item)} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem(item)} onDecrease={() => decreaseItem(item.uuid)} />)}</ul>
+        <ul className="dining-menu">{visibleMenu.items.map((item) => <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: item.categoryName, recommendationLevel: item.recommendationLevel }} quantity={itemQuantity(item)} currency={table.currency} soldOut={!item.available} disabled={!item.available || orderLines.length >= 30 && !itemQuantity(item) || itemQuantity(item) >= 99 || choiceBlocked(item)} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem(item)} onDecrease={() => decreaseItem(item.uuid)} />)}</ul>
         <PageControls state={menu} />
         {ruleCatalog.loading && <p className="helper" role="status">{t('diningRulesLoading')}</p>}
         <label className="field">{t('orderNote')}<textarea maxLength={1000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
