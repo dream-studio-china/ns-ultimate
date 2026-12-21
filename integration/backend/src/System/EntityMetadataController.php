@@ -9,7 +9,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 
-/** Adds explicitly declared business subtype fields to the public entity metadata. */
+/** Provides the complete entity catalog and adds declared business subtype fields. */
 final class EntityMetadataController extends CoreEntityController
 {
     /**
@@ -20,6 +20,20 @@ final class EntityMetadataController extends CoreEntityController
         private readonly array $metadataClasses,
     ) {
         parent::__construct($entityManager);
+    }
+
+    /** @return array{items: mixed, paginator: array<string, int|bool>|null} */
+    protected function pagination(mixed $collection): array
+    {
+        $request = $this->getRequestStack()->getCurrentRequest();
+        if ($request?->attributes->get('_route') === 'system-entity-list'
+            && !$request->query->has('page')
+            && !$request->query->has('limit')) {
+            // Admin discovers entities from a single request and caches the result.
+            return ['items' => $collection, 'paginator' => null];
+        }
+
+        return parent::pagination($collection);
     }
 
     public function retrieveAction(string $entityName): Response
