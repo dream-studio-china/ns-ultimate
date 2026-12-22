@@ -400,6 +400,7 @@ function DiningModeEditor({ api, access, baseConfig, baseSettings, mode, isNew, 
           <label className="field"><span>{t('diningModeName')}</span><input required maxLength={60} value={draft.name} placeholder={t('diningModeNamePlaceholder')} onChange={(event) => patchMode({ name: event.target.value })} /></label>
           <div className="dining-two-column-fields"><label className="field"><span>{t('diningModePriority')}</span><input type="number" min={0} max={9999} step={1} value={draft.priority} onChange={(event) => patchMode({ priority: Number(event.target.value) })} /></label><label className="field"><span>{t('diningModeSwitchLabel')}</span><input maxLength={60} value={draft.switchButtonLabel} placeholder={t('diningModeSwitchLabelPlaceholder')} onChange={(event) => patchMode({ switchButtonLabel: event.target.value })} /></label></div>
           <p className="dining-field-hint">{t('diningModeSwitchLabelHint')}</p>
+          <EditorToggle label="diningModeImmediateSettlement" hint="diningModeImmediateSettlementHint" checked={draft.immediateSettlement} onChange={(immediateSettlement) => patchMode({ immediateSettlement })} />
           <EditorToggle label="diningModeEnabled" hint="diningModeEnabledHint" checked={draft.enabled} onChange={(enabled) => patchMode({ enabled })} />
         </EditorSection>
 

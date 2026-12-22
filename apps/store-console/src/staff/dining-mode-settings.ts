@@ -137,6 +137,7 @@ export function createDiningModeDraft(overrides: Record<string, unknown> = {}): 
     name: '',
     enabled: true,
     priority: 10,
+    immediateSettlement: false,
     switchButtonLabel: '',
     availability: {
       allDay: true,
@@ -229,6 +230,7 @@ function normalizeMode(value: unknown): DiningMode {
     name: text(source.name),
     enabled: source.enabled !== false,
     priority: integer(source.priority, 10),
+    immediateSettlement: source.immediateSettlement === true,
     switchButtonLabel: text(source.switchButtonLabel),
     availability: {
       ...availability,

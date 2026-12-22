@@ -251,6 +251,8 @@ export default {
   "Switch button label": "切换按钮文字",
   "For example Only breakfast": "例如：仅早餐",
   "Leave empty to use the mode name": "留空时使用模式名称。",
+  "Immediate settlement": "是否现结",
+  "Immediate settlement help": "开启后，顾客确认订单会直接跳转到支付；关闭后按普通点餐流程下单。",
   "Sales time": "销售时间",
   "Sales time uses the store timezone": "销售时间按门店时区判断。",
   "All day": "全天",

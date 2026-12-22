@@ -90,6 +90,8 @@ export default {
   "Switch button label": "Switch button label",
   "For example Only breakfast": "For example Only breakfast",
   "Leave empty to use the mode name": "Leave empty to use the mode name.",
+  "Immediate settlement": "Immediate settlement",
+  "Immediate settlement help": "When enabled, customers go directly to payment after confirming an order; when disabled, they follow the standard ordering flow.",
   "Sales time": "Sales time",
   "Sales time uses the store timezone": "Sales time is evaluated using the store timezone.",
   "All day": "All day",

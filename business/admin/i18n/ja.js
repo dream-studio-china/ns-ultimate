@@ -90,6 +90,8 @@ export default {
   "Switch button label": "切り替えボタンの文言",
   "For example Only breakfast": "例：朝食のみ",
   "Leave empty to use the mode name": "空欄の場合はモード名を使用します。",
+  "Immediate settlement": "即時会計",
+  "Immediate settlement help": "有効にすると、お客様は注文確定後に直接支払いへ進みます。無効の場合は通常の注文フローになります。",
   "Sales time": "販売時間",
   "Sales time uses the store timezone": "販売時間は店舗のタイムゾーンで判定します。",
   "All day": "終日",

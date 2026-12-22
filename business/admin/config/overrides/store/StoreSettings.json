@@ -81,6 +81,11 @@
                 "maximum": 9999,
                 "default": 10
               },
+              "immediateSettlement": {
+                "type": "boolean",
+                "description": "When true, customers are sent directly to payment after confirming an order.",
+                "default": false
+              },
               "switchButtonLabel": { "type": "string", "maxLength": 60 },
               "availability": {
                 "type": "object",

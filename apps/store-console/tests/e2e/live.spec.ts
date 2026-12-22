@@ -27,6 +27,7 @@ const configuredDiningMode = {
   name: 'Hotpot',
   enabled: true,
   priority: 20,
+  immediateSettlement: true,
   switchButtonLabel: '火锅',
   availability: { allDay: true, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], timeWindows: [] },
   catalog: { categoryUuids: [categoryId], productUuids: [] },
@@ -394,6 +395,10 @@ test('kitchen administrators can add and persist dining modes while preserving o
   await dialog.getByLabel('模式名称', { exact: true }).fill('Late-night hotpot')
   await dialog.getByLabel('优先级', { exact: true }).fill('35')
   await dialog.getByLabel('切换按钮文字', { exact: true }).fill('夜宵火锅')
+  const immediateSettlement = dialog.getByRole('switch', { name: '是否现结', exact: true })
+  await expect(immediateSettlement).toHaveAttribute('aria-checked', 'false')
+  await immediateSettlement.click()
+  await expect(immediateSettlement).toHaveAttribute('aria-checked', 'true')
   await dialog.locator('.dining-check-picker').filter({ hasText: '按分类选择' }).locator('summary').click()
   await dialog.getByRole('checkbox', { name: /API category/ }).check()
   for (const name of ['添加固定商品', '添加按人数商品', '添加自选组合', '添加人数确认', '添加必点核对', '添加分类推荐']) {
@@ -425,6 +430,7 @@ test('kitchen administrators can add and persist dining modes while preserving o
           name: 'Late-night hotpot',
           enabled: true,
           priority: 35,
+          immediateSettlement: true,
           switchButtonLabel: '夜宵火锅',
           availability: { allDay: true, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], timeWindows: [] },
           catalog: { categoryUuids: [categoryId], productUuids: [] },

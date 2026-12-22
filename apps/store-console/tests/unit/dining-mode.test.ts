@@ -7,6 +7,7 @@ function mode(uuid: string, name: string): DiningMode {
     name,
     enabled: true,
     priority: 0,
+    immediateSettlement: false,
     switchButtonLabel: '',
     availability: { allDay: true, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], timeWindows: [] },
     catalog: { categoryUuids: [], productUuids: [] },

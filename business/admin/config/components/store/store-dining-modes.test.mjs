@@ -50,6 +50,7 @@ test('stores ordering and checkout rules in the Store settings contract', () => 
   const config = createDiningModesConfig()
   const mode = createDiningMode({
     name: 'Hotpot',
+    immediateSettlement: true,
     catalog: { categoryUuids: ['category-hotpot'], productUuids: [] },
     rules: [
       createDiningRule('per_guest_item', {
@@ -82,6 +83,7 @@ test('stores ordering and checkout rules in the Store settings contract', () => 
   const normalized = normalizeDiningModesConfig(persisted)
   assert.deepEqual(validateDiningModesConfig(normalized), [])
   assert.equal(normalized.modes[0].rules[0].type, 'per_guest_item')
+  assert.equal(normalized.modes[0].immediateSettlement, true)
   assert.deepEqual(normalized.modes[0].checkoutRules.map(rule => rule.type), [
     'confirm_participants',
     'confirm_required_items'
@@ -89,6 +91,8 @@ test('stores ordering and checkout rules in the Store settings contract', () => 
 
   const schema = readJson('../../overrides/store/StoreSettings.json')
   const diningModeProperties = schema.properties.diningModes.properties.modes.items.properties
+  assert.equal(diningModeProperties.immediateSettlement.type, 'boolean')
+  assert.equal(diningModeProperties.immediateSettlement.default, false)
   assert.deepEqual(diningModeProperties.rules.items.properties.type.enum, [
     'fixed_item',
     'per_guest_item',
@@ -124,7 +128,7 @@ test('copies only dining modes while preserving target store settings', () => {
     paymentRate: 0.5,
     diningModes: createDiningModesConfig()
   }
-  sourceSettings.diningModes.modes.push(createDiningMode({ name: 'Breakfast' }))
+  sourceSettings.diningModes.modes.push(createDiningMode({ name: 'Breakfast', immediateSettlement: true }))
   const targetSettings = {
     paymentRate: 0.01,
     order: { requireAcceptance: true },
@@ -143,6 +147,7 @@ test('copies only dining modes while preserving target store settings', () => {
   assert.deepEqual(copied.settings.order, { requireAcceptance: true })
   assert.deepEqual(copied.settings.fulfillment, { requireVerification: true })
   assert.deepEqual(copied.settings.diningModes.modes.map(mode => mode.name), ['Breakfast'])
+  assert.equal(copied.settings.diningModes.modes[0].immediateSettlement, true)
   assert.deepEqual(targetSettings.diningModes.modes.map(mode => mode.name), ['Old target mode'])
 })
 

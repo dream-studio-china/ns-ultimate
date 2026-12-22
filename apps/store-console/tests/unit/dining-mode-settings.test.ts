@@ -28,6 +28,7 @@ function validConfig(): DiningModesConfig {
       name: 'Hotpot',
       enabled: true,
       priority: 20,
+      immediateSettlement: false,
       switchButtonLabel: 'Only hotpot',
       availability: { allDay: false, daysOfWeek: [1, 2, 3, 4, 5], timeWindows: [{ start: '17:00', end: '23:30' }] },
       catalog: { categoryUuids: [ids.category], productUuids: [ids.product] },
@@ -62,6 +63,7 @@ describe('dining mode settings', () => {
         name: 'Hotpot',
         futureModeField: 'keep',
         priority: 30,
+        immediateSettlement: true,
         availability: { allDay: false, daysOfWeek: [1, 8], timeWindows: [{ start: '18:00', end: '22:00', label: 'Dinner' }] },
         catalog: { categoryUuids: [ids.category, ids.category], futureCatalogField: true },
         rules: [{ uuid: ids.rule, type: 'choice_group', targetType: 'category', categoryUuid: ids.category, futureRuleField: 7 }],
@@ -72,12 +74,26 @@ describe('dining mode settings', () => {
     expect(normalized.version).toBe(1)
     expect((normalized as unknown as Record<string, unknown>).futureTopLevel).toEqual({ enabled: true })
     expect((normalized.modes[0] as unknown as Record<string, unknown>).futureModeField).toBe('keep')
+    expect(normalized.modes[0]!.immediateSettlement).toBe(true)
     expect(normalized.modes[0]!.availability.daysOfWeek).toEqual([1])
     expect((normalized.modes[0]!.availability.timeWindows[0] as unknown as Record<string, unknown>).label).toBe('Dinner')
     expect(normalized.modes[0]!.catalog.categoryUuids).toEqual([ids.category])
     expect(normalized.modes[0]!.rules[0]!.required).toBe(false)
     expect((normalized.modes[0]!.rules[0] as unknown as Record<string, unknown>).futureRuleField).toBe(7)
     expect((normalized.modes[0]!.checkoutRules[0] as unknown as Record<string, unknown>).futureCheckoutField).toBe('keep')
+  })
+
+  it('defaults immediate settlement to false and only accepts boolean true', () => {
+    expect(createDiningModeDraft().immediateSettlement).toBe(false)
+    const normalized = normalizeDiningModesSettings({
+      version: 1,
+      modes: [
+        { uuid: ids.mode, name: 'Pay first', immediateSettlement: true },
+        { uuid: `${ids.mode}-legacy`, name: 'Legacy', immediateSettlement: 'true' },
+      ],
+    })
+
+    expect(normalized.modes.map((mode) => mode.immediateSettlement)).toEqual([true, false])
   })
 
   it('accepts a complete configuration and catches disabled incomplete modes', () => {
