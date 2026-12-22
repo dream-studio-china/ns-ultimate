@@ -1091,5 +1091,20 @@ export default {
   'Status void': '無効',
   'Status expired': '期限切れ',
   'Status released': '解放済み',
-  'Status refunded': '返金済み'
+  'Status refunded': '返金済み',
+  'Claim coupon QR code': 'クーポン受取 QR コード',
+  'Scan coupon QR code help': 'スマートフォンでスキャンすると、ログイン後にこのキャンペーンのクーポン受取ページを直接開きます。',
+  'Coupon claim link': 'クーポン受取リンク',
+  'Download QR code': 'QR コードをダウンロード',
+  'Coupon activity identifier is missing': 'このクーポンキャンペーンには UUID がないため、受取 QR コードを生成できません。',
+  'Failed to generate coupon QR code': 'クーポン受取 QR コードの生成に失敗しました',
+  'Storefront banner': '店頭広告画像',
+  'Storefront banner help': '店頭の広告画像。比率は 16:9（例: 1920×1080）で、店舗ごとに個別に設定します。',
+  'Storefront banner ratio help': '16:9 の画像（例: 1920×1080）をアップロードしてください。',
+  'Storefront banner ratio invalid': '店頭広告画像は 16:9 の比率（例: 1920×1080）にしてください。',
+  'Storefront banner upload failed': '店頭広告画像のアップロードに失敗しました。',
+  'Storefront banner link': '店頭広告画像リンク',
+  'Storefront banner link help': '広告画像をクリックしたときの遷移先。https:// の URL または /path のようなサイト内パスを指定します。空欄ならリンクなしです。',
+  'Storefront banner link invalid': 'https://example.com や /path のような完全なリンクを入力してください。',
+  'Storefront banner link placeholder': 'https://example.com'
 }

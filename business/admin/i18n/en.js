@@ -1093,5 +1093,20 @@ export default {
   'Status void': 'Void',
   'Status expired': 'Expired',
   'Status released': 'Released',
-  'Status refunded': 'Refunded'
+  'Status refunded': 'Refunded',
+  'Claim coupon QR code': 'Claim coupon QR code',
+  'Scan coupon QR code help': 'Scan with a phone to sign in and open this coupon activity directly.',
+  'Coupon claim link': 'Coupon claim link',
+  'Download QR code': 'Download QR code',
+  'Coupon activity identifier is missing': 'This coupon activity has no UUID and cannot generate a claim QR code.',
+  'Failed to generate coupon QR code': 'Failed to generate the coupon claim QR code',
+  'Storefront banner': 'Storefront banner',
+  'Storefront banner help': 'Storefront advertising image in 16:9 (for example 1920×1080). Each store configures its own image.',
+  'Storefront banner ratio help': 'Use a 16:9 image (for example 1920×1080).',
+  'Storefront banner ratio invalid': 'The storefront banner must use a 16:9 aspect ratio (for example 1920×1080).',
+  'Storefront banner upload failed': 'Storefront banner upload failed.',
+  'Storefront banner link': 'Storefront banner link',
+  'Storefront banner link help': 'Where clicking the banner goes. Use an https:// URL or a site path such as /path. Leave empty for no link.',
+  'Storefront banner link invalid': 'Enter a full link such as https://example.com or /path.',
+  'Storefront banner link placeholder': 'https://example.com'
 }

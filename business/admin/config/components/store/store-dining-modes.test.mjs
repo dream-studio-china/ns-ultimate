@@ -112,7 +112,11 @@ test('adds a dedicated Store list action while keeping settings editing safe', (
 
   const settings = config.form.fields.find(field => field.property === 'settings')
   assert.equal(settings.type, 'json_schema')
-  assert.deepEqual(plain(settings.type_options.fields), [{ property: 'diningModes', hidden: true }])
+  assert.deepEqual(plain(settings.type_options.fields), [
+    { property: 'diningModes', hidden: true },
+    { property: 'storefrontBanner', type: 'image' },
+    { property: 'storefrontBannerLink', hidden: true }
+  ])
 })
 
 test('copies only dining modes while preserving target store settings', () => {
