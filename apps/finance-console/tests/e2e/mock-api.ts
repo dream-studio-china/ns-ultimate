@@ -13,6 +13,8 @@ export const accounts = [
   { book_id: 2, code: '2202', name: 'Payable to HQ', classification: 'liability', normal_side: 'credit', active: 1, postable: 1 },
   { book_id: 2, code: '6001', name: 'Revenue', classification: 'revenue', normal_side: 'credit', active: 1, postable: 1 },
   { book_id: 2, code: '6401', name: 'Purchase cost', classification: 'expense', normal_side: 'debit', active: 1, postable: 1 },
+  { book_id: 2, code: 'PURCHASE_COST', name: 'Material purchase', classification: 'expense', normal_side: 'debit', active: 1, postable: 1 },
+  { book_id: 2, code: 'HQ_CLEARING', name: 'HQ clearing', classification: 'asset', normal_side: 'debit', active: 1, postable: 1 },
   { book_id: 2, code: '6402', name: 'Disabled cost', classification: 'expense', normal_side: 'debit', active: 0, postable: 1 },
 ]
 
@@ -35,6 +37,35 @@ export interface MockJournal {
   attachments?: string[]
   metadata?: Record<string, unknown> | null
   reversed_by?: string | null
+}
+
+export interface MockOrder {
+  uuid: string
+  status: string
+  paymentStatus?: string | null
+  paymentMethod?: string | null
+  paidAt?: string | null
+  refundedAt?: string | null
+  totalAmount: number
+  currency: string
+  createdAt: string
+  metadata?: unknown
+  items?: unknown[]
+  storeUuid?: string | null
+  storeUuidSnapshot?: string | null
+}
+
+export interface MockInvoice {
+  uuid: string
+  sourceType: string
+  sourceId: string
+  status: string
+  amount: number
+  refundedAmount: number
+  currency: string
+  paidAt?: string | null
+  refundedAt?: string | null
+  createdAt: string
 }
 
 export function purchaseSeed(overrides: Partial<MockJournal> = {}): MockJournal {
@@ -74,9 +105,9 @@ export function hqSeed(): MockJournal {
     accounting_date: '2026-12-02',
     summary: 'HQ capital contribution',
     origin: 'manual',
-    state: 'posted',
+    state: 'draft',
     revision: 1,
-    number: '2026-2',
+    number: null,
     reversal_of: null,
     store_uuid: null,
     metadata: null,
@@ -95,17 +126,59 @@ export function otherStoreSeed(): MockJournal {
   }
 }
 
+export function headquartersOrderSeed(overrides: Partial<MockOrder> = {}): MockOrder {
+  return {
+    uuid: uuid(401),
+    status: 'paid',
+    paymentStatus: 'paid',
+    paymentMethod: 'mock',
+    paidAt: '2026-12-10T04:05:00+08:00',
+    refundedAt: null,
+    totalAmount: 9000,
+    currency: 'CNY',
+    createdAt: '2026-12-10T04:00:00+08:00',
+    metadata: {
+      _store: { uuid: STORE_A, code: 'A01', name: '测试门店 A', currency: 'CNY' },
+      _promotion: { originalAmount: 10000, discountAmount: 1000 },
+    },
+    items: [],
+    ...overrides,
+  }
+}
+
+export function headquartersInvoiceSeed(overrides: Partial<MockInvoice> = {}): MockInvoice {
+  return {
+    uuid: uuid(451),
+    sourceType: 'trade_order',
+    sourceId: uuid(401),
+    status: 'partial_refunded',
+    amount: 9000,
+    refundedAmount: 1000,
+    currency: 'CNY',
+    paidAt: '2026-12-10T04:05:00+08:00',
+    refundedAt: '2026-12-11T09:00:00+08:00',
+    createdAt: '2026-12-10T04:04:00+08:00',
+    ...overrides,
+  }
+}
+
 export interface MockOptions {
   capabilities?: string[]
   journals?: MockJournal[]
+  orders?: MockOrder[]
+  invoices?: MockInvoice[]
   storeChoicesNamed?: boolean
+  boundStores?: string[]
   aiModelsStatus?: number
+  manageStatus?: number
 }
 
 export interface MockControl {
   journals: MockJournal[]
+  orders: MockOrder[]
+  invoices: MockInvoice[]
   createBodies: Array<Record<string, unknown>>
-  postBodies: Array<Record<string, unknown>>
+  voidBodies: Array<Record<string, unknown>>
   uploads: number
   uploadRequests: number
   aiCalls: Array<Record<string, unknown>>
@@ -201,12 +274,14 @@ function detailProjection(journal: MockJournal, hasAudit: boolean) {
 }
 
 export async function installMockApi(page: Page, options: MockOptions = {}): Promise<MockControl> {
-  const capabilities = options.capabilities ?? ['read', 'draft', 'audit', 'post']
+  const capabilities = options.capabilities ?? ['read', 'draft', 'audit']
   const hasAudit = capabilities.includes('audit')
   const control: MockControl = {
     journals: options.journals ? options.journals.map((journal) => ({ ...journal })) : [hqSeed(), purchaseSeed(), otherStoreSeed()],
+    orders: options.orders ? options.orders.map((order) => ({ ...order })) : [headquartersOrderSeed()],
+    invoices: options.invoices ? options.invoices.map((invoice) => ({ ...invoice })) : [headquartersInvoiceSeed()],
     createBodies: [],
-    postBodies: [],
+    voidBodies: [],
     uploads: 0,
     uploadRequests: 0,
     aiCalls: [],
@@ -219,7 +294,6 @@ export async function installMockApi(page: Page, options: MockOptions = {}): Pro
     capabilities,
   }
   let nextId = 500
-  let nextNumber = 10
 
   await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
     const request = route.request()
@@ -248,14 +322,35 @@ export async function installMockApi(page: Page, options: MockOptions = {}): Pro
     const workspaceMatch = /^\/api\/v1\/finance\/accounting\/book\/(\d+)\/workspace$/.exec(path)
     if (workspaceMatch) {
       const book = books.find((entry) => entry.id === Number(workspaceMatch[1])) ?? books[0]!
+      const boundStores = options.boundStores ?? [STORE_A, STORE_B]
       return json(route, envelope({
         book, accounts, periods: [{ month: '2026-12', state: 'open' }, { month: '2027-01', state: 'open' }],
         capabilities,
-        store_uuids: [STORE_A, STORE_B],
+        store_uuids: boundStores,
         ...(options.storeChoicesNamed === false ? {} : { stores: [
           { uuid: STORE_A, code: 'A01', name: '测试门店 A', currency: 'CNY' },
           { uuid: STORE_B, code: 'B01', name: '测试门店 B', currency: 'CNY' },
-        ] }),
+        ].filter((store) => boundStores.includes(store.uuid)) }),
+      }))
+    }
+    if (path === '/api/v1/manage/orders' && method === 'GET') {
+      if (options.manageStatus) return json(route, { message: 'finance_access_required', class: 'Forbidden' }, options.manageStatus)
+      const pageNo = Number(url.searchParams.get('page') ?? '1')
+      const limit = Number(url.searchParams.get('limit') ?? '20')
+      const rows = [...control.orders].sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.uuid.localeCompare(left.uuid))
+      const pages = Math.max(1, Math.ceil(rows.length / limit))
+      return json(route, envelope(rows.slice((pageNo - 1) * limit, pageNo * limit), {
+        paginator: { total: rows.length, page: pageNo, limit, pages, has_previous: pageNo > 1, has_next: pageNo < pages },
+      }))
+    }
+    if (path === '/api/v1/manage/invoices' && method === 'GET') {
+      if (options.manageStatus) return json(route, { message: 'finance_access_required', class: 'Forbidden' }, options.manageStatus)
+      const pageNo = Number(url.searchParams.get('page') ?? '1')
+      const limit = Number(url.searchParams.get('limit') ?? '20')
+      const rows = [...control.invoices].sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.uuid.localeCompare(left.uuid))
+      const pages = Math.max(1, Math.ceil(rows.length / limit))
+      return json(route, envelope(rows.slice((pageNo - 1) * limit, pageNo * limit), {
+        paginator: { total: rows.length, page: pageNo, limit, pages, has_previous: pageNo > 1, has_next: pageNo < pages },
       }))
     }
     const listMatch = /^\/api\/v1\/finance\/accounting\/book\/(\d+)\/journals$/.exec(path)
@@ -295,17 +390,17 @@ export async function installMockApi(page: Page, options: MockOptions = {}): Pro
       if (!journal) return json(route, { message: 'journal_not_found' }, 404)
       return json(route, envelope(detailProjection(journal, hasAudit)))
     }
-    const postMatch = /^\/api\/v1\/finance\/accounting\/book\/(\d+)\/commands\/post$/.exec(path)
-    if (postMatch && method === 'POST') {
-      const payload = body as { id: string; revision: number; command_id: string }
-      control.postBodies.push(payload)
+    const voidMatch = /^\/api\/v1\/finance\/accounting\/book\/(\d+)\/commands\/void-draft$/.exec(path)
+    if (voidMatch && method === 'POST') {
+      const payload = body as { id: string; revision: number; reason: string; command_id: string }
+      control.voidBodies.push(payload)
       const journal = control.journals.find((entry) => entry.id === payload.id)
       if (!journal) return json(route, { message: 'journal_not_found' }, 404)
       if (journal.state !== 'draft' || journal.revision !== payload.revision) return json(route, { message: 'stale_draft' }, 409)
-      journal.state = 'posted'
+      if (typeof payload.reason !== 'string' || !payload.reason.trim()) return json(route, { message: 'invalid_text' }, 400)
+      journal.state = 'voided'
       journal.revision += 1
-      journal.number = `2026-${++nextNumber}`
-      return json(route, envelope({ id: journal.id, number: journal.number }))
+      return json(route, envelope({ id: journal.id, revision: journal.revision }))
     }
     if (path === '/api/v1/app/media/upload' && method === 'POST') {
       control.uploadRequests += 1
@@ -326,7 +421,7 @@ export async function installMockApi(page: Page, options: MockOptions = {}): Pro
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Content-Type': 'application/json',
   }
-  await page.route('https://opencode.ai/**', async (route) => {
+  await page.route('**/api/finance-ai/opencode/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
     if (request.method() === 'OPTIONS') {
@@ -358,8 +453,12 @@ export async function installMockApi(page: Page, options: MockOptions = {}): Pro
       if (text.includes('purchase delivery note')) {
         content = {
           supplier: '测试牛肉供应商', delivery_no: 'D-AI-01', delivery_date: '2026-12-14', currency: 'CNY',
-          items: [{ name: 'Beef', quantity: '2.5', unit: 'kg', unit_price: '50', line_amount: '125' }],
-          freight: '20', total: '145', uncertain_fields: [],
+          items: [
+            { name: 'Beef', quantity: '2.5', unit: 'kg', unit_price: '50', line_amount: '125' },
+            { name: 'Box', quantity: '2', unit: 'piece', unit_price: '10', line_amount: '20' },
+            { name: 'Greens', quantity: '3.5', unit: 'jin', unit_price: '20', line_amount: '70' },
+          ],
+          freight: '20', total: '235', uncertain_fields: [],
           account_suggestion: { debit_account: '6401', credit_account: '2202', reason: '与历史购货成本凭证一致', similar_journal_ids: [uuid(101)] },
         }
       } else if (text.includes('store purchase statement')) {

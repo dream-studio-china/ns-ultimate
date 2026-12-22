@@ -15,13 +15,15 @@ const storeUuid = '11111111-1111-4111-8111-111111111111'
 const otherStoreUuid = '21111111-1111-4111-8111-111111111111'
 const book: AccountingBook = { id: 7, entity: 'HQ Book', currency: 'CNY', scale: 2, timezone: 'Asia/Shanghai', opening_date: '2026-01-01', opening_state: 'open', store_uuid: null }
 const accounts: LedgerAccount[] = [
+  { code: 'PURCHASE_COST', name: 'Material purchase', classification: 'expense', normal_side: 'debit', active: true, postable: true },
+  { code: 'HQ_CLEARING', name: 'HQ clearing', classification: 'asset', normal_side: 'debit', active: true, postable: true },
   { code: '6401', name: 'Purchase cost', classification: 'expense', normal_side: 'debit', active: true, postable: true },
   { code: '2202', name: 'Payable to HQ', classification: 'liability', normal_side: 'credit', active: true, postable: true },
   { code: '1002', name: 'Bank', classification: 'asset', normal_side: 'debit', active: true, postable: true },
   { code: '1122', name: 'Receivable from HQ', classification: 'asset', normal_side: 'debit', active: true, postable: true },
   { code: '6001', name: 'Revenue', classification: 'revenue', normal_side: 'credit', active: true, postable: true },
 ]
-const mapping: AccountMapping = { purchaseDebit: '6401', payableCredit: '2202', settlementDebit: '1002', settlementCredit: '1122' }
+const mapping: AccountMapping = { settlementDebit: '1002', settlementCredit: '1122' }
 const periods = [{ month: '2026-12', state: 'open' }]
 const from = '2026-12-01'
 const to = '2026-12-31'
@@ -45,11 +47,11 @@ function makePurchase(options: {
 }): JournalDetail {
   const built = buildPurchaseDraft({
     form: {
-      pricingMode: 'store', deliveryNo: options.no, deliveryDate: options.deliveryDate ?? '2026-12-15', accountingDate: options.accountingDate ?? '2026-12-15',
-      supplier: 'Supplier', freight: '0', originalTotal: '',
+      deliveryNo: options.no, deliveryDate: options.deliveryDate ?? '2026-12-15', accountingDate: options.accountingDate ?? '2026-12-15',
+      supplier: 'Supplier', freight: '',
       items: [{ ...formItemBlank('1'), name: 'Stock', unit: 'piece', quantity: '1', price: options.total }],
     },
-    book, storeUuid: options.store ?? storeUuid, accounts, mapping,
+    book, storeUuid: options.store ?? storeUuid, accounts,
     attachments: [`${origin}/uploads/${options.no}.jpg`], commandId: uuid(options.id ?? 1),
   })
   if (!built.ok) throw new Error(`fixture ${options.no}: ${built.errors.join(',')}`)
@@ -122,7 +124,7 @@ function evaluate(analysis: ReturnType<typeof analyze>, overrides: {
 }
 
 describe('period analysis', () => {
-  it('aggregates posted purchases by accounting date and keeps drafts and ignored entries out', () => {
+  it('aggregates active purchases by accounting date and keeps ignored entries out', () => {
     const purchase = makePurchase({ id: 1, no: 'D-001', total: '3000', accountingDate: '2026-12-10' })
     const draft = makePurchase({ id: 2, no: 'D-002', total: '50', accountingDate: '2026-12-11', state: 'draft' })
     const ignored: JournalDetail = {
@@ -136,9 +138,8 @@ describe('period analysis', () => {
     }
     const otherStore = makePurchase({ id: 5, no: 'D-003', total: '99', accountingDate: '2026-12-12', store: otherStoreUuid })
     const analysis = analyze([purchase, draft, ignored, opening, otherStore])
-    expect(analysis.purchases.map((entry) => entry.id)).toEqual([purchase.id])
-    expect(analysis.netPurchasesMinor).toBe(300000n)
-    expect(analysis.drafts).toHaveLength(1)
+    expect(analysis.purchases.map((entry) => entry.id)).toEqual([purchase.id, draft.id])
+    expect(analysis.netPurchasesMinor).toBe(305000n)
     expect(analysis.ignoredCount).toBe(2)
     expect(analysis.anomalies).toEqual([])
     expect(metadataTemplate(purchase.metadata)).toBe('delivery_cost')
@@ -170,12 +171,13 @@ describe('period analysis', () => {
     tamperedMetadata.data.items[0]!.lineMinor = '9999'
     const badSnapshot = makePurchase({ id: 1, no: 'D-001', total: '100', metadataOverride: tamperedMetadata })
     const badLines = makePurchase({ id: 2, no: 'D-002', total: '50', linesOverride: [{ account_code: '6401', side: 'debit', amount: '5000' }, { account_code: '2202', side: 'credit', amount: '4900' }] })
-    const noAttachment = makePurchase({ id: 3, no: 'D-003', total: '10', withAttachments: false })
     const missingOriginal: JournalDetail = { ...makeReversal(makePurchase({ id: 4, no: 'D-004', total: '10' }), { id: 5 }), reversal_of: uuid(999) }
     const crossStore = makeReversal(makePurchase({ id: 6, no: 'D-006', total: '10', store: otherStoreUuid }), { id: 7, store: storeUuid })
-    const invalid = analyze([badSnapshot, badLines, noAttachment, missingOriginal, crossStore])
-    expect(invalid.anomalies.length).toBeGreaterThanOrEqual(5)
-    expect(invalid.anomalies.map((entry) => entry.reason)).toEqual(expect.arrayContaining(['item_line_mismatch', 'lines_mismatch', 'attachments_missing', 'reversal_original_missing']))
+    const invalid = analyze([badSnapshot, badLines, missingOriginal, crossStore])
+    expect(invalid.anomalies.length).toBeGreaterThanOrEqual(4)
+    expect(invalid.anomalies.map((entry) => entry.reason)).toEqual(expect.arrayContaining(['item_line_mismatch', 'lines_mismatch', 'reversal_original_missing']))
+    expect(makePurchase({ id: 8, no: 'D-008', total: '10', withAttachments: false })).toBeTruthy()
+    expect(analyze([makePurchase({ id: 8, no: 'D-008', total: '10', withAttachments: false })]).anomalies).toEqual([])
     expect(invalid.netPurchasesMinor).toBeNull()
     const badReversal = analyze([makePurchase({ id: 1, no: 'D-001', total: '100' }), makeReversal(makePurchase({ id: 1, no: 'D-001', total: '100' }), { id: 2, badLines: true })])
     expect(badReversal.anomalies.some((entry) => entry.reason === 'reversal_lines_mismatch')).toBe(true)
@@ -245,12 +247,15 @@ describe('settlement calculation and authorization rules', () => {
     expect(badMapping.blockers).toContain('mapping_invalid')
   })
 
-  it('blocks drafts, anomalies, unclassified entries, unconfirmed zero fields and uploading gaps', () => {
+  it('counts draft vouchers as active and blocks anomalies, unclassified entries, unconfirmed zero fields and uploading gaps', () => {
     const draft = makePurchase({ id: 2, no: 'D-002', total: '100', state: 'draft' })
     const draftAnalysis = analyze([purchase, draft])
+    expect(draftAnalysis.purchases.map((entry) => entry.id)).toEqual([purchase.id, draft.id])
+    expect(draftAnalysis.netPurchasesMinor).toBe(310000n)
     const draftBlocked = evaluate(draftAnalysis, { inputs: { deductions: { [purchase.id]: '0' } }, reviews: review })
-    expect(draftBlocked.blockers).toContain('pending_drafts')
-    const bad = analyze([makePurchase({ id: 3, no: 'D-003', total: '100', withAttachments: false })])
+    expect(draftBlocked.blockers).not.toContain('pending_drafts')
+    expect(draftBlocked.blockers).toEqual(expect.arrayContaining(['purchase_unreviewed', 'deduction_required']))
+    const bad = analyze([makePurchase({ id: 3, no: 'D-003', total: '100', linesOverride: [{ account_code: '6401', side: 'debit', amount: '10000' }, { account_code: '2202', side: 'credit', amount: '9900' }] })])
     const badBlocked = evaluate(bad, { inputs: { deductions: {} } })
     expect(badBlocked.blockers).toEqual(expect.arrayContaining(['purchase_anomalies', 'purchase_incomplete']))
     const unclassified: JournalDetail = {
@@ -327,7 +332,6 @@ describe('settlement calculation and authorization rules', () => {
     allocationTamper.data.purchases[0].deductedMinor = '0'
     expect(parseSettlementReceiptMetadata(allocationTamper, uuid(400), 1, 'draft')).toEqual({ ok: false, reason: 'allocations_mismatch' })
     const analyzedDraftReceipt = analyze([settlementDetail])
-    expect(analyzedDraftReceipt.drafts).toHaveLength(1)
     expect(analyzedDraftReceipt.settlementReceipts).toHaveLength(1)
     expect(analyzedDraftReceipt.settlementReceipts[0]).toMatchObject({ journalId: uuid(400), state: 'draft', reference: 'RCPT-1' })
     expect(analyzedDraftReceipt.anomalies).toEqual([])

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ApiClient, ApiError } from '../../src/api/client'
 import {
-  createJournalDraft, fetchAllPages, journalRowSchema, LedgerDataIncompleteError, loadScopedJournals, postJournal, readBooks,
-  readJournal, uploadMediaFile, type ScopedRows,
+  createJournalDraft, fetchAllPages, journalRowSchema, LedgerDataIncompleteError, loadBookDraftJournalDetails,
+  loadScopedJournals, readAllManageInvoices, readAllManageOrders, readBooks, readJournal, uploadMediaFile, voidJournalDraft,
+  type ScopedRows,
 } from '../../src/api/finance'
 import { journalDetailSchema } from '../../src/api/finance'
 import type { JournalRow } from '../../src/domain/ledger'
@@ -123,6 +124,8 @@ describe('ApiClient authentication envelope', () => {
     await expect(client.requestEnvelope('/api/v1/network')).rejects.toMatchObject({ kind: 'network' })
     await expect(client.requestEnvelope('/api/v1/forbidden')).rejects.toMatchObject({ kind: 'forbidden', status: 403, serverMessage: 'finance_access_required' })
     expect(forbidden).toHaveBeenCalledTimes(1)
+    await expect(client.requestEnvelope('/api/v1/forbidden', 'GET', undefined, { suppressForbiddenHandler: true })).rejects.toMatchObject({ kind: 'forbidden', status: 403 })
+    expect(forbidden).toHaveBeenCalledTimes(1)
     await expect(client.requestEnvelope('/api/v1/code')).rejects.toMatchObject({ kind: 'request' })
     await expect(client.requestEnvelope('/api/v1/outside/../secret')).rejects.toMatchObject({ kind: 'invalid' })
     const controller = new AbortController()
@@ -169,6 +172,97 @@ describe('ApiClient authentication envelope', () => {
 })
 
 describe('Finance pagination and scoped loading', () => {
+  it('loads every management order and invoice page with expanded order items', async () => {
+    const orders = Array.from({ length: 301 }, (_, index) => ({
+      uuid: uuid(index + 1), status: 'paid', paymentStatus: 'paid', totalAmount: 9000, currency: 'cny',
+      createdAt: '2026-12-10T04:00:00+08:00', metadata: { _store: { uuid: storeA }, _promotion: { originalAmount: 10000, discountAmount: 1000 } },
+      items: [{ uuid: uuid(1000 + index), __metadata: { quantity: 1, unitPrice: 10000, price: 10000 } }],
+    }))
+    const paginator = (page: number, total: number) => ({ total, page, limit: 300, pages: Math.max(1, Math.ceil(total / 300)), has_previous: page > 1, has_next: page * 300 < total })
+    const queries: string[] = []
+    const orderClient = fakeClient((path) => {
+      queries.push(path)
+      const page = Number(new URL(path, 'http://local').searchParams.get('page'))
+      return { code: 0, data: page === 1 ? orders.slice(0, 300) : orders.slice(300), paginator: paginator(page, orders.length) }
+    })
+    const loadedOrders = await readAllManageOrders(orderClient)
+    expect(loadedOrders).toHaveLength(301)
+    expect(loadedOrders[300]).toMatchObject({ uuid: uuid(301), currency: 'CNY' })
+    expect(loadedOrders[0]?.items?.[0]).toMatchObject({ uuid: uuid(1000), __metadata: { unitPrice: 10000 } })
+    expect(new URL(queries[0]!, 'http://local').searchParams.get('@expands')).toBe('items')
+    expect(new URL(queries[0]!, 'http://local').searchParams.get('@order')).toBe('entity.createdAt|DESC')
+
+    const duplicateClient = fakeClient(() => ({
+      code: 0,
+      data: [orders[0], orders[0]],
+      paginator: { total: 2, page: 1, limit: 300, pages: 1, has_previous: false, has_next: false },
+    }))
+    await expect(readAllManageOrders(duplicateClient)).rejects.toMatchObject({ reason: 'duplicate_row' })
+
+    const invoices = [
+      { uuid: uuid(501), sourceType: 'trade_order', sourceId: uuid(1), status: 'partial_refunded', amount: 9000, refundedAmount: 1000, currency: 'cny', createdAt: '2026-12-11T09:00:00+08:00' },
+      { uuid: uuid(502), sourceType: 'trade_order', sourceId: uuid(2), status: 'paid', amount: 5000, refundedAmount: 0, currency: 'CNY', createdAt: '2026-12-11T10:00:00+08:00' },
+    ]
+    const invoiceClient = fakeClient(() => ({
+      code: 0,
+      data: invoices,
+      paginator: { total: invoices.length, page: 1, limit: 300, pages: 1, has_previous: false, has_next: false },
+    }))
+    const loadedInvoices = await readAllManageInvoices(invoiceClient)
+    expect(loadedInvoices).toHaveLength(2)
+    expect(loadedInvoices[0]).toMatchObject({ sourceType: 'trade_order', sourceId: uuid(1), refundedAmount: 1000, currency: 'CNY' })
+  })
+
+  it('keeps optional management-order and invoice 403 responses local instead of triggering a global reload', async () => {
+    const storage = memoryStorage()
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === '/api/auth/login') return jsonResponse(tokens)
+      return jsonResponse({ message: 'finance_access_required', class: 'Forbidden' }, 403)
+    })
+    const client = new ApiClient(fetcher as unknown as typeof fetch, storage)
+    const forbidden = vi.fn()
+    client.setForbiddenHandler(forbidden)
+    await client.login('alice', 'secret')
+
+    await expect(readAllManageOrders(client)).rejects.toMatchObject({ kind: 'forbidden', status: 403 })
+    await expect(readAllManageInvoices(client)).rejects.toMatchObject({ kind: 'forbidden', status: 403 })
+    expect(forbidden).not.toHaveBeenCalled()
+  })
+
+  it('loads details only for draft journals across the whole book and reports unavailable details', async () => {
+    const rows = [row(1, null, { state: 'draft' }), row(2, storeA, { state: 'posted' }), row(3, storeB, { state: 'draft' })]
+    const calls: string[] = []
+    const client = fakeClient((path) => {
+      calls.push(path)
+      if (path.includes('/journals?')) {
+        return { code: 0, data: rows, paginator: { total: rows.length, page: 1, limit: 300, pages: 1, has_previous: false, has_next: false } }
+      }
+      const id = Number(path.match(/journals\/([0-9a-f-]+)$/i)?.[1]?.slice(-12))
+      return { code: 0, data: detail(id, id === 1 ? null : storeB) }
+    })
+
+    const result = await loadBookDraftJournalDetails(client, 7, { from: '2026-12-01', to: '2026-12-31' })
+    expect(result).toMatchObject({ complete: true, failedIds: [], tooMany: false })
+    expect(result.details.map((entry) => entry.id)).toEqual([uuid(1), uuid(3)])
+    expect(calls.filter((path) => path.includes('/journals?')).every((path) => !path.includes('store_uuid'))).toBe(true)
+    expect(calls.some((path) => path.endsWith(`/journals/${uuid(2)}`))).toBe(false)
+
+    const limited = await loadBookDraftJournalDetails(client, 7, {}, { maxRows: 1 })
+    expect(limited).toEqual({ details: [], complete: false, failedIds: [], tooMany: true })
+
+    const partialClient = fakeClient((path) => {
+      if (path.includes('/journals?')) {
+        return { code: 0, data: rows, paginator: { total: rows.length, page: 1, limit: 300, pages: 1, has_previous: false, has_next: false } }
+      }
+      if (path.endsWith(`/journals/${uuid(1)}`)) return { code: -1, message: 'not_found' }
+      return { code: 0, data: detail(3, storeB) }
+    })
+    const partial = await loadBookDraftJournalDetails(partialClient, 7, {})
+    expect(partial.complete).toBe(false)
+    expect(partial.failedIds).toEqual([uuid(1)])
+    expect(partial.details.map((entry) => entry.id)).toEqual([uuid(3)])
+  })
+
   it('fetches every book page and rejects inconsistent paginators, duplicate rows and changing totals', async () => {
     const book = (id: number) => ({ id, entity: `Book ${id}`, currency: 'CNY', scale: 2, timezone: 'Asia/Shanghai', opening_date: '2026-01-01', opening_state: 'open' })
     const firstPage = Array.from({ length: 300 }, (_, index) => book(index + 1))
@@ -233,17 +327,17 @@ describe('Finance pagination and scoped loading', () => {
     expect(() => journalDetailSchema.parse({ ...detail(4, storeA), lines: [{ account_code: 'x', side: 'debit', amount: '0' }] })).toThrow()
   })
 
-  it('normalizes empty metadata objects and rejects misplaced payloads on create/post', async () => {
+  it('normalizes empty metadata objects and rejects misplaced payloads on create/void', async () => {
     const calls: Array<{ path: string; method: string; body: unknown }> = []
     const client = fakeClient((path, method, body) => {
       calls.push({ path, method, body })
-      if (path.endsWith('/commands/post')) return { code: 0, data: { id: uuid(1), number: '2026-1' } }
+      if (path.endsWith('/commands/void-draft')) return { code: 0, data: { id: uuid(1), revision: 3 } }
       if (method === 'POST') return { code: 0, data: { ...detail(1, storeA), metadata: [], attachments: [] } }
       return { code: 0, data: detail(1, null) }
     })
     const payload = {
       origin: 'manual' as const, accounting_date: '2026-12-15', summary: 'Store purchase D-1 2026-12-15',
-      lines: [{ account_code: '6401', side: 'debit' as const, amount: '100' }, { account_code: '2202', side: 'credit' as const, amount: '100' }],
+      lines: [{ account_code: 'PURCHASE_COST', side: 'debit' as const, amount: '100' }, { account_code: 'HQ_CLEARING', side: 'credit' as const, amount: '100' }],
       evidence: '' as const, attachments: ['https://finance.example.test/uploads/a.jpg'], metadata: { schema: 1 as const, data: { template: 'delivery_cost' } },
       store_uuid: storeA, command_id: uuid(50),
     }
@@ -251,10 +345,13 @@ describe('Finance pagination and scoped loading', () => {
     expect(created.store_uuid).toBe(storeA)
     expect(created.metadata).toBeNull()
     expect(calls[0]).toEqual({ path: '/api/v1/finance/accounting/book/7/journals', method: 'POST', body: payload })
-    const posted = await postJournal(client, 7, { id: uuid(1), revision: 2, command_id: uuid(51) })
-    expect(posted).toEqual({ id: uuid(1), number: '2026-1' })
-    expect(calls[1]).toEqual({ path: '/api/v1/finance/accounting/book/7/commands/post', method: 'POST', body: { id: uuid(1), revision: 2, command_id: uuid(51) } })
-    const wrongPost = fakeClient(() => ({ code: 0, data: { id: uuid(99), number: '2026-1' } }))
-    await expect(postJournal(wrongPost, 7, { id: uuid(1), revision: 2, command_id: uuid(51) })).rejects.toBeInstanceOf(ApiError)
+    const voided = await voidJournalDraft(client, 7, { id: uuid(1), revision: 2, reason: 'Duplicate', command_id: uuid(51) })
+    expect(voided).toEqual({ id: uuid(1), revision: 3 })
+    expect(calls[1]).toEqual({
+      path: '/api/v1/finance/accounting/book/7/commands/void-draft', method: 'POST',
+      body: { id: uuid(1), revision: 2, reason: 'Duplicate', command_id: uuid(51) },
+    })
+    const wrongVoid = fakeClient(() => ({ code: 0, data: { id: uuid(99), revision: 3 } }))
+    await expect(voidJournalDraft(wrongVoid, 7, { id: uuid(1), revision: 2, reason: 'Duplicate', command_id: uuid(51) })).rejects.toBeInstanceOf(ApiError)
   })
 })

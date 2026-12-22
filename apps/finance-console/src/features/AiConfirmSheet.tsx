@@ -29,12 +29,11 @@ export interface AiRecognitionResult {
   financial: false
 }
 
-export function AiConfirmSheet({ open, onClose, sourceFiles, type, pricingMode, accounts, loadHistory, onResult }: {
+export function AiConfirmSheet({ open, onClose, sourceFiles, type, accounts, loadHistory, onResult }: {
   open: boolean
   onClose: () => void
   sourceFiles: File[]
   type: AiDocumentType
-  pricingMode?: 'store' | 'purchase'
   accounts?: LedgerAccount[]
   loadHistory?: (signal: AbortSignal) => Promise<AiHistoryEntry[]>
   onResult: (result: AiRecognitionResult) => void
@@ -64,6 +63,7 @@ export function AiConfirmSheet({ open, onClose, sourceFiles, type, pricingMode, 
   const sourceSignature = sourceFiles.map((file) => `${file.name}:${file.size}:${file.lastModified}`).join('|')
   const sourceFilesRef = useRef(sourceFiles)
   sourceFilesRef.current = sourceFiles
+  const accountContextEnabled = type === 'receipt'
 
   useEffect(() => {
     if (!open) {
@@ -79,7 +79,7 @@ export function AiConfirmSheet({ open, onClose, sourceFiles, type, pricingMode, 
     setHistory([])
     setHistoryError(false)
     const loader = loadHistoryRef.current
-    if (!loader) { setHistoryLoading(false); return }
+    if (!accountContextEnabled || !loader) { setHistoryLoading(false); return }
     const controller = new AbortController()
     historyAbortRef.current = controller
     const sequence = ++historySeq.current
@@ -97,7 +97,7 @@ export function AiConfirmSheet({ open, onClose, sourceFiles, type, pricingMode, 
     return () => { controller.abort() }
     // History loading is scoped to one opened recognition sheet; parent remounts on store change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, type])
+  }, [open, type, accountContextEnabled])
 
   useEffect(() => {
     if (!open) {
@@ -162,10 +162,9 @@ export function AiConfirmSheet({ open, onClose, sourceFiles, type, pricingMode, 
         apiKey,
         model,
         type,
-        pricingMode,
         pages: activePages.map((page) => page.kind === 'image' ? { kind: 'image', mime: page.mime ?? 'image/jpeg', dataUrl: page.dataUrl ?? '' } : { kind: 'text', text: page.text ?? '' }),
-        accounts,
-        history,
+        accounts: accountContextEnabled ? accounts : undefined,
+        history: accountContextEnabled ? history : undefined,
         signal: controller.signal,
         sessionId: newCommandId(),
       })
@@ -199,7 +198,7 @@ export function AiConfirmSheet({ open, onClose, sourceFiles, type, pricingMode, 
             <div><small>{t('aiConfirmPages')}</small><strong>{activePages.length}</strong></div>
           </div>
           <p className="lead">{t('aiConfirmHint')}</p>
-          {loadHistory && (historyLoading
+          {accountContextEnabled && loadHistory && (historyLoading
             ? <p className="inline-status" role="status"><LoaderCircle size={15} className="spin" aria-hidden="true" />{t('aiLoadingHistory')}</p>
             : <p className="field-help">{t('aiReferenceContext', { accounts: (accounts ?? []).filter((account) => account.active && account.postable).length, history: history.length })}</p>)}
           {historyError && <Notice tone="warn">{t('aiHistoryUnavailable')}</Notice>}

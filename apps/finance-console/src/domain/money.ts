@@ -3,7 +3,14 @@ export const MAX_INT64 = 9223372036854775807n
 export type FailureReason = 'invalid' | 'scale' | 'range' | 'zero'
 export type Result<T> = { ok: true; value: T } | { ok: false; reason: FailureReason }
 
-export type QuantityUnit = 'kg' | 'g' | 'piece'
+export type QuantityUnit = 'kg' | 'g' | 'jin' | 'piece'
+
+export interface ParsedQuantity {
+  quantity: string
+  grams?: bigint
+  jinHundredths?: bigint
+  pieces?: bigint
+}
 
 export function byteLength(value: string): number {
   return new TextEncoder().encode(value).length
@@ -58,13 +65,20 @@ export function formatMoney(value: bigint | string, currency: string, scale: num
 
 export function formatQuantity(value: string, unit: QuantityUnit, locale: string): string {
   if (unit === 'piece') return `${formatGroupedInteger(BigInt(value), locale)} pcs`
+  if (unit === 'jin') {
+    const [whole, fraction = ''] = value.split('.')
+    const decimal = new Intl.NumberFormat(locale).formatToParts(1.1).find((part) => part.type === 'decimal')?.value ?? '.'
+    const normalizedFraction = fraction.replace(/0+$/, '')
+    const amount = `${formatGroupedInteger(BigInt(whole), locale)}${normalizedFraction ? `${decimal}${normalizedFraction}` : ''}`
+    return `${amount} ${locale === 'zh-CN' ? '斤' : 'jin'}`
+  }
   const grams = BigInt(value)
   if (unit === 'g') return `${formatGroupedInteger(grams, locale)} g`
   const text = minorToDecimal(grams, 3).replace(/\.?0+$/, '')
   return `${text} kg`
 }
 
-export function parseQuantity(raw: string, unit: QuantityUnit): Result<{ quantity: string; grams?: bigint; pieces?: bigint }> {
+export function parseQuantity(raw: string, unit: QuantityUnit): Result<ParsedQuantity> {
   const text = raw.trim()
   if (unit === 'kg') {
     const match = /^(0|[1-9]\d{0,8})(?:\.(\d{1,3}))?$/.exec(text)
@@ -81,6 +95,14 @@ export function parseQuantity(raw: string, unit: QuantityUnit): Result<{ quantit
     if (grams <= 0n) return { ok: false, reason: 'zero' }
     return { ok: true, value: { quantity: grams.toString(), grams } }
   }
+  if (unit === 'jin') {
+    const match = /^(0|[1-9]\d{0,8})(?:\.(\d{1,2}))?$/.exec(text)
+    if (!match) return { ok: false, reason: 'invalid' }
+    const fraction = (match[2] ?? '').replace(/0+$/, '')
+    const hundredths = BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0') || '0')
+    if (hundredths <= 0n) return { ok: false, reason: 'zero' }
+    return { ok: true, value: { quantity: fraction ? `${match[1]}.${fraction}` : match[1], grams: hundredths * 5n, jinHundredths: hundredths } }
+  }
   const match = /^(0|[1-9]\d{0,8})$/.exec(text)
   if (!match) return { ok: false, reason: 'invalid' }
   const pieces = BigInt(match[1])
@@ -88,7 +110,8 @@ export function parseQuantity(raw: string, unit: QuantityUnit): Result<{ quantit
   return { ok: true, value: { quantity: pieces.toString(), pieces } }
 }
 
-export function lineAmountMinor(priceMinor: bigint, parsed: { grams?: bigint; pieces?: bigint }): bigint {
+export function lineAmountMinor(priceMinor: bigint, parsed: Pick<ParsedQuantity, 'grams' | 'jinHundredths' | 'pieces'>): bigint {
+  if (parsed.jinHundredths !== undefined) return (priceMinor * parsed.jinHundredths + 50n) / 100n
   if (parsed.grams !== undefined) return (priceMinor * parsed.grams + 500n) / 1000n
   if (parsed.pieces !== undefined) return priceMinor * parsed.pieces
   return 0n
