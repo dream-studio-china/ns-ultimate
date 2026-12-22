@@ -54,6 +54,7 @@ export interface DiningMode {
   name: string
   enabled: boolean
   priority: number
+  immediateSettlement: boolean
   switchButtonLabel: string
   availability: {
     allDay: boolean
@@ -163,6 +164,7 @@ export function normalizeDiningMode(value: unknown): DiningMode | null {
     name: text(mode.name),
     enabled: mode.enabled !== false,
     priority: integer(mode.priority, 0),
+    immediateSettlement: mode.immediateSettlement === true,
     switchButtonLabel: text(mode.switchButtonLabel),
     availability: { allDay: availability.allDay !== false, daysOfWeek: days, timeWindows: windows },
     catalog: { categoryUuids: uniqueText(catalog.categoryUuids), productUuids: uniqueText(catalog.productUuids) },

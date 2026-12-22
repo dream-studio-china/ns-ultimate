@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import DateTimeField from '../../components/common/DateTimeField.vue'
 import { textFilter, booleanFilter, choiceFilter, storeSelectFilter, probabilityModeFilter } from '../../components/lottery/lottery-filters.mjs'
 import LotteryStoreField from '../../components/lottery/LotteryStoreField.vue'
 import LotteryTimezoneField from '../../components/lottery/LotteryTimezoneField.vue'
@@ -24,6 +25,8 @@ const probabilityOptions = [
   { value: 'weighted', label: t('Weighted probability') }
 ]
 
+const dateTimeField = typeof DateTimeField === 'undefined' ? undefined : DateTimeField
+
 const scopeOptions = [
   { value: 'issuer_store', label: t('Campaign store only') },
   { value: 'selected_stores', label: t('Selected stores') },
@@ -39,8 +42,8 @@ export default {
         field('description', 'Description', { type: 'text', required: false }),
         field('storeUuid', 'Store', { component: LotteryStoreField, required: false }),
         field('timezone', 'Timezone', { component: LotteryTimezoneField, required: true, default_value: 'Asia/Shanghai' }),
-        field('startAt', 'Start time', { type: 'datetime', required: false }),
-        field('endAt', 'End time', { type: 'datetime', required: false }),
+        field('startAt', 'Start time', { type: 'datetime', component: dateTimeField, required: false }),
+        field('endAt', 'End time', { type: 'datetime', component: dateTimeField, required: false }),
         field('enabled', 'Enabled', { type: 'boolean', default_value: false }),
         field('probabilityMode', 'Probability mode', { type: 'select', required: true, default_value: 'fixed', type_options: { options: probabilityOptions } }),
         field('noPrizeWeight', 'No-prize weight', { type: 'integer', required: false, default_value: 0, help: t('Weight help') }),

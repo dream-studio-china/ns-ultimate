@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from 'antd-mobile'
-import { Archive, ArrowDown, ArrowUp, ArrowUpDown, Ban, ChevronDown, CookingPot, Layers3, Pencil, Plus, RotateCcw, Tag, Trash2 } from 'lucide-react'
+import { Archive, ArrowDown, ArrowUp, ArrowUpDown, Ban, ChevronDown, CookingPot, Layers3, Pencil, Plus, RotateCcw, Tag, Trash2, UtensilsCrossed } from 'lucide-react'
 import { useI18n } from '../../shared/i18n'
-import { can, type StoreAccess, StoreApi, type LiveProduct, type LiveCategory, type LiveSpecification } from '../adapters/live'
+import { can, type StoreAccess, StoreApi, type LiveProduct, type LiveCategory, type LiveSpecification, type LiveStore } from '../adapters/live'
 import { parseAmount } from '../domain'
 import { AccessNotice, EditorAdvanced, EditorPreview, EditorSection, EditorSheet, EditorToggle, errorKey, ListFeedback, Notice, PageControls, PageScope, RecommendationThumbs, RecordIdentity, SearchField, StatusPill, useCommand, useDelete, usePage, usePageRefresh, LiveSheet as Sheet } from './ui'
 import { categorySlug } from './category-slug'
+import { LiveDiningModes } from './dining-modes'
 
 function moveItem<T>(items: readonly T[], index: number, direction: -1 | 1): T[] {
   const destination = index + direction
@@ -119,14 +120,18 @@ function SpecificationForm({ api, currency, product, specification, done, onClos
   </EditorSheet>
 }
 
-export function LiveCatalog({ api, access }: { api: StoreApi; access: StoreAccess }) {
+type CatalogTab = 'products' | 'categories' | 'dining-modes'
+
+export function LiveCatalog({ api, access, onStoreChange }: { api: StoreApi; access: StoreAccess; onStoreChange?: (store: LiveStore) => void }) {
   const { t } = useI18n()
   const products = can(access, 'product', 'read')
   const categories = can(access, 'product_category', 'read')
-  const [tab, setTab] = useState<'products' | 'categories'>(products ? 'products' : 'categories')
+  const [tab, setTab] = useState<CatalogTab>(products ? 'products' : categories ? 'categories' : 'dining-modes')
+  const tabs: CatalogTab[] = [...(products ? ['products' as const] : []), ...(categories ? ['categories' as const] : []), 'dining-modes']
+  const activeTab = tabs.includes(tab) ? tab : tabs[0]!
   return <>
-    {products && categories && <div className="workspace-tabs"><button className={tab === 'products' ? 'active' : ''} onClick={() => setTab('products')}><CookingPot size={16} />{t('products')}</button><button className={tab === 'categories' ? 'active' : ''} onClick={() => setTab('categories')}><Tag size={16} />{t('categoryManagement')}</button></div>}
-    {tab === 'products' ? <ProductList api={api} access={access} /> : <CategoryList api={api} access={access} />}
+    <div className="workspace-tabs">{tabs.map((item) => <button key={item} className={activeTab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'products' ? <CookingPot size={16} /> : item === 'categories' ? <Tag size={16} /> : <UtensilsCrossed size={16} />}{t(item === 'products' ? 'products' : item === 'categories' ? 'categoryManagement' : 'diningModeSettings')}</button>)}</div>
+    {activeTab === 'products' ? <ProductList api={api} access={access} /> : activeTab === 'categories' ? <CategoryList api={api} access={access} /> : <LiveDiningModes api={api} access={access} onStoreChange={onStoreChange} />}
     <details className="workspace-capability"><summary>{t('serviceConnection')}<ChevronDown size={14} /></summary><p>{t('catalogOperationalHint')}</p></details>
   </>
 }

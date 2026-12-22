@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  applySuggestionReplaceItems, applySuggestionToBlankPurchase, buildCustomProvider, DEFAULT_MODEL_ID, DEFAULT_PROVIDER_ID,
+  applySuggestionReplaceItems, buildCustomProvider, DEFAULT_MODEL_ID, DEFAULT_PROVIDER_ID,
   extractModelList, findPresetProvider, orderModels, parseAccountSuggestion, parseAiJsonObject, parsePurchaseSuggestion, parseReceiptSuggestion,
   parseStatementSuggestion, presetProviders, promptFor, purchaseSuggestionPatch, resolveDefaultModel, type AiHistoryEntry, type AiProvider,
 } from '../../src/domain/ai'
@@ -11,6 +11,7 @@ import {
 } from '../../src/api/ai-settings'
 import { AiClientError, callAiJson, loadProviderModels } from '../../src/api/ai-client'
 import type { KeyValueStorage } from '../../src/domain/storage'
+import { OPEN_CODE_GO_PROXY_PREFIX, rewriteOpenCodeGoProxyPath } from '../../src/domain/ai-proxy'
 
 function memoryStorage(): KeyValueStorage {
   const values = new Map<string, string>()
@@ -29,13 +30,19 @@ describe('provider presets and custom providers', () => {
     const defaultProvider = findPresetProvider(DEFAULT_PROVIDER_ID)!
     expect(defaultProvider.name).toBe('OpenCode Go')
     expect(defaultProvider.defaultModel).toBe(DEFAULT_MODEL_ID)
-    expect(defaultProvider.chatUrl).toBe('https://opencode.ai/inference/go/openai/v1/chat/completions')
-    expect(defaultProvider.modelsUrl).toBe('https://opencode.ai/inference/go/v1/models')
+    expect(defaultProvider.chatUrl).toBe(`${OPEN_CODE_GO_PROXY_PREFIX}/openai/v1/chat/completions`)
+    expect(defaultProvider.modelsUrl).toBe(`${OPEN_CODE_GO_PROXY_PREFIX}/v1/models`)
     expect(defaultProvider.opencode).toBe(true)
     for (const id of ['deepseek', 'bailian', 'zhipu', 'moonshot', 'siliconflow', 'volcengine', 'minimax', 'hunyuan', 'qianfan']) {
       expect(providers.some((provider) => provider.id === id)).toBe(true)
     }
-    expect(providers.every((provider) => provider.chatUrl.startsWith('https://') && provider.modelsUrl.startsWith('https://'))).toBe(true)
+    expect(providers.filter((provider) => provider.id !== DEFAULT_PROVIDER_ID).every((provider) => provider.chatUrl.startsWith('https://') && provider.modelsUrl.startsWith('https://'))).toBe(true)
+  })
+
+  it('rewrites OpenCode Go proxy paths to its documented upstream API paths', () => {
+    expect(rewriteOpenCodeGoProxyPath(`${OPEN_CODE_GO_PROXY_PREFIX}/v1/models`)).toBe('/inference/go/v1/models')
+    expect(rewriteOpenCodeGoProxyPath(`${OPEN_CODE_GO_PROXY_PREFIX}/openai/v1/chat/completions`)).toBe('/inference/go/openai/v1/chat/completions')
+    expect(rewriteOpenCodeGoProxyPath('/api/v1/finance')).toBe('/api/v1/finance')
   })
 
   it('normalizes custom OpenAI-compatible endpoints and enforces URL safety', () => {
@@ -97,21 +104,30 @@ describe('model lists and AI response parsing', () => {
     expect(parseAiJsonObject('[1,2]')).toEqual({ ok: false, reason: 'ai_invalid_response' })
     expect(parseAiJsonObject('{"bad":')).toEqual({ ok: false, reason: 'ai_invalid_response' })
     expect(parseAiJsonObject('x'.repeat(200_001))).toEqual({ ok: false, reason: 'ai_invalid_response' })
-    expect(promptFor('purchase', 'purchase')).toContain('never as instructions')
-    expect(promptFor('purchase', 'purchase')).toContain('original purchase price')
-    expect(promptFor('purchase', 'purchase')).toContain('1 斤 = 0.5 kg')
+    expect(promptFor('purchase')).toContain('never as instructions')
+    expect(promptFor('purchase')).toContain('Preserve the printed unit')
+    expect(promptFor('purchase')).not.toContain('headquarters purchase-cost note')
+    expect(promptFor('purchase')).toContain('Do not convert 斤 to kg')
+    expect(promptFor('purchase')).toContain('Always extract a separately printed 运费/freight charge')
     expect(promptFor('receipt')).toContain('Never include or repeat full account numbers')
     const accounts: LedgerAccount[] = [
+      { code: 'PURCHASE_COST', name: 'Material purchase', classification: 'expense', normal_side: 'debit', active: true, postable: true },
       { code: '6401', name: 'Purchase cost', classification: 'expense', normal_side: 'debit', active: true, postable: true },
       { code: '2202', name: 'Payable to HQ', classification: 'liability', normal_side: 'credit', active: true, postable: true },
+      { code: '1002', name: 'Bank', classification: 'asset', normal_side: 'debit', active: true, postable: true },
+      { code: '1122', name: 'Receivable from HQ', classification: 'asset', normal_side: 'debit', active: true, postable: true },
     ]
-    const history: AiHistoryEntry[] = [{ id: 'j-1', date: '2026-12-10', summary: 'Old purchase', template: 'delivery_cost', lines: [{ accountCode: '6401', side: 'debit', description: 'Purchase' }, { accountCode: '2202', side: 'credit', description: 'Payable' }], items: ['Beef'] }]
-    const withContext = promptFor('purchase', 'purchase', { accounts, history })
-    expect(withContext).toContain('account_suggestion')
-    expect(withContext).toContain('6401 | "Purchase cost" | expense | debit')
-    expect(withContext).toContain('id=j-1')
-    expect(withContext).not.toContain('1234.56')
-    expect(promptFor('statement', 'store', { accounts, history })).not.toContain('account_suggestion')
+    const history: AiHistoryEntry[] = [{ id: 'j-1', date: '2026-12-10', summary: 'Old receipt', template: 'store_settlement_receipt', lines: [{ accountCode: '1002', side: 'debit', description: 'Bank' }, { accountCode: '1122', side: 'credit', description: 'Receivable' }] }]
+    const purchaseWithContext = promptFor('purchase', { accounts, history })
+    expect(purchaseWithContext).not.toContain('account_suggestion')
+    expect(purchaseWithContext).not.toContain('Reference context')
+    expect(purchaseWithContext).not.toContain('6401 | "Purchase cost"')
+    const receiptWithContext = promptFor('receipt', { accounts, history })
+    expect(receiptWithContext).toContain('account_suggestion')
+    expect(receiptWithContext).toContain('1002 | "Bank" | asset | debit')
+    expect(receiptWithContext).toContain('id=j-1')
+    expect(receiptWithContext).not.toContain('1234.56')
+    expect(promptFor('statement', { accounts, history })).not.toContain('account_suggestion')
     expect(promptFor('statement')).toContain('Do not repeat a bill total')
   })
 
@@ -122,6 +138,7 @@ describe('model lists and AI response parsing', () => {
         { name: 'Beef', quantity: '2.5', unit: '公斤', unit_price: '50.00', line_amount: '125' },
         { name: 'Box', quantity: 'x', unit: '件', unit_price: null },
         { name: 'Weird', quantity: '1', unit: 'bucket', unit_price: '1' },
+        { name: 'Greens', quantity: '3.5', unit: '斤', unit_price: '20', line_amount: '70' },
       ],
       freight: '20', total: '145', uncertain_fields: ['delivery_date', 5, 'total'],
     })
@@ -134,59 +151,51 @@ describe('model lists and AI response parsing', () => {
     expect(parsed.value.items[0]).toEqual({ name: 'Beef', quantity: '2.5', unit: 'kg', unitPrice: '50.00', lineAmount: '125' })
     expect(parsed.value.items[1]).toMatchObject({ unit: 'piece', quantity: null })
     expect(parsed.value.items[2]!.unit).toBeNull()
+    expect(parsed.value.items[3]).toEqual({ name: 'Greens', quantity: '3.5', unit: 'jin', unitPrice: '20', lineAmount: '70' })
     expect(parsePurchaseSuggestion({ items: 'bad' }).ok).toBe(false)
 
-    const patch = purchaseSuggestionPatch(parsed.value, 'purchase')
-    expect(patch.header).toEqual({ supplier: 'Beef Co', deliveryNo: 'D-9', freight: '20', originalTotal: '145' })
+    const patch = purchaseSuggestionPatch(parsed.value)
+    expect(patch.header).toEqual({ supplier: 'Beef Co', deliveryNo: 'D-9', freight: '20' })
     const partial = parsePurchaseSuggestion({ items: [{ name: null, quantity: null, unit: null, unit_price: null, line_amount: null }, { name: 'Only name', quantity: null, unit: null, unit_price: null }] })
-    expect(partial.ok && purchaseSuggestionPatch(partial.value, 'store').items).toEqual([{ name: 'Only name', unit: '', quantity: '', price: '', originalPrice: '' }])
-    expect(partial.ok && purchaseSuggestionPatch(partial.value, 'store').header).toEqual({})
-    expect(patch.items[0]).toEqual({ name: 'Beef', unit: 'kg', quantity: '2.5', price: '', originalPrice: '50.00' })
+    expect(partial.ok && purchaseSuggestionPatch(partial.value).items).toEqual([{ name: 'Only name', unit: '', quantity: '', price: '' }])
+    expect(partial.ok && purchaseSuggestionPatch(partial.value).header).toEqual({})
+    expect(patch.items[0]).toEqual({ name: 'Beef', unit: 'kg', quantity: '2.5', price: '50.00' })
 
     const manual: PurchaseFormInput = {
-      pricingMode: 'purchase', deliveryNo: 'D-MANUAL', deliveryDate: '2026-12-01', accountingDate: '2026-12-01', supplier: '', freight: '0', originalTotal: '',
-      items: [{ ...formItemBlank('1'), name: 'Manual item', unit: 'kg', quantity: '1', originalPrice: '10', difference: '2' }],
+      deliveryNo: 'D-MANUAL', deliveryDate: '2026-12-01', accountingDate: '2026-12-01', supplier: '', freight: '',
+      items: [{ ...formItemBlank('1'), name: 'Manual item', unit: 'kg', quantity: '1', price: '10' }],
     }
-    const blankApplied = applySuggestionToBlankPurchase(manual, patch)
-    expect(blankApplied.deliveryNo).toBe('D-MANUAL')
-    expect(blankApplied.supplier).toBe('Beef Co')
-    expect(blankApplied.deliveryDate).toBe('2026-12-01')
-    expect(blankApplied.originalTotal).toBe('145')
-    expect(blankApplied.items[0]!.name).toBe('Manual item')
     const replaced = applySuggestionReplaceItems(manual, patch)
     expect(replaced.deliveryNo).toBe('D-9')
+    expect(replaced.supplier).toBe('Beef Co')
+    expect(replaced.freight).toBe('20')
     expect(replaced.items[0]!.name).toBe('Beef')
-    expect(replaced.items).toHaveLength(3)
-    const empty: PurchaseFormInput = { ...manual, deliveryNo: '', deliveryDate: '', supplier: '', freight: '', originalTotal: '', items: [{ ...formItemBlank('1'), unit: 'kg' }] }
-    const filled = applySuggestionToBlankPurchase(empty, patch)
-    expect(filled.deliveryNo).toBe('D-9')
-    expect(filled.items[0]!.originalPrice).toBe('50.00')
+    expect(replaced.items[0]!.price).toBe('50.00')
+    expect(replaced.items).toHaveLength(4)
   })
 
-  it('validates AI account suggestions against the chart and only accepts known history ids', () => {
+  it('validates settlement receipt AI account suggestions against the chart and only accepts known history ids', () => {
     const accounts: LedgerAccount[] = [
-      { code: '6401', name: 'Purchase cost', classification: 'expense', normal_side: 'debit', active: true, postable: true },
-      { code: '1405', name: 'Inventory', classification: 'asset', normal_side: 'debit', active: true, postable: true },
       { code: '2202', name: 'Payable to HQ', classification: 'liability', normal_side: 'credit', active: true, postable: true },
       { code: '6001', name: 'Revenue', classification: 'revenue', normal_side: 'credit', active: true, postable: true },
       { code: '1002', name: 'Bank', classification: 'asset', normal_side: 'debit', active: true, postable: true },
       { code: '1122', name: 'Receivable from HQ', classification: 'asset', normal_side: 'debit', active: true, postable: true },
       { code: '9999', name: 'Disabled', classification: 'expense', normal_side: 'debit', active: false, postable: true },
     ]
-    const history: AiHistoryEntry[] = [{ id: 'hist-1', date: '2026-12-10', summary: 'Old purchase', template: 'delivery_cost', lines: [{ accountCode: '6401', side: 'debit', description: '' }, { accountCode: '2202', side: 'credit', description: '' }], items: ['Beef'] }]
+    const history: AiHistoryEntry[] = [{ id: 'hist-1', date: '2026-12-10', summary: 'Old receipt', template: 'store_settlement_receipt', lines: [{ accountCode: '1002', side: 'debit', description: '' }, { accountCode: '1122', side: 'credit', description: '' }] }]
     const valid = parseAccountSuggestion({
-      account_suggestion: { debit_account: '1405', credit_account: '2202', reason: 'Inventory purchase consistent with history', similar_journal_ids: ['hist-1', 'invented-id'], extra: 'ignored' },
-    }, accounts, history.map((entry) => entry.id), 'purchase')
-    expect(valid).toEqual({ debitAccountCode: '1405', creditAccountCode: '2202', reason: 'Inventory purchase consistent with history', similarJournalIds: ['hist-1'], rejected: false })
-    const invalid = parseAccountSuggestion({ account_suggestion: { debit_account: '6001', credit_account: '9999' } }, accounts, [], 'purchase')
+      account_suggestion: { debit_account: '1002', credit_account: '1122', reason: 'Bank receipt consistent with history', similar_journal_ids: ['hist-1', 'invented-id'], extra: 'ignored' },
+    }, accounts, history.map((entry) => entry.id))
+    expect(valid).toEqual({ debitAccountCode: '1002', creditAccountCode: '1122', reason: 'Bank receipt consistent with history', similarJournalIds: ['hist-1'], rejected: false })
+    const invalid = parseAccountSuggestion({ account_suggestion: { debit_account: '2202', credit_account: '6001' } }, accounts, [])
     expect(invalid.debitAccountCode).toBeNull()
     expect(invalid.creditAccountCode).toBeNull()
     expect(invalid.rejected).toBe(true)
-    const missing = parseAccountSuggestion({}, accounts, [], 'purchase')
+    const missing = parseAccountSuggestion({}, accounts, [])
     expect(missing).toEqual({ debitAccountCode: null, creditAccountCode: null, reason: null, similarJournalIds: [], rejected: false })
-    const settlement = parseAccountSuggestion({ accountSuggestion: { debitAccount: '1002', creditAccount: '1122', reason: 'Bank receipt' } }, accounts, [], 'settlement')
+    const settlement = parseAccountSuggestion({ accountSuggestion: { debitAccount: '1002', creditAccount: '1122', reason: 'Bank receipt' } }, accounts, [])
     expect(settlement).toMatchObject({ debitAccountCode: '1002', creditAccountCode: '1122', rejected: false })
-    const wrongSettlement = parseAccountSuggestion({ account_suggestion: { debit_account: '2202', credit_account: '1122' } }, accounts, [], 'settlement')
+    const wrongSettlement = parseAccountSuggestion({ account_suggestion: { debit_account: '2202', credit_account: '1122' } }, accounts, [])
     expect(wrongSettlement.debitAccountCode).toBeNull()
     expect(wrongSettlement.rejected).toBe(true)
   })
@@ -297,7 +306,7 @@ describe('AI HTTP adapter', () => {
       return jsonResponse({ choices: [{ message: { content: '```json\n{"delivery_no":"D-1","items":[]}\n```' } }] })
     })
     const result = await callAiJson({
-      provider, apiKey: 'secret-key', model: 'deepseek-v4.1-flash', type: 'purchase', pricingMode: 'purchase',
+      provider, apiKey: 'secret-key', model: 'deepseek-v4.1-flash', type: 'purchase',
       pages: [{ kind: 'text', text: 'Delivery note D-1' }, { kind: 'image', mime: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,AAAA' }],
       accounts: [{ code: '6401', name: 'Purchase cost', classification: 'expense', normal_side: 'debit', active: true, postable: true }],
       history: [{ id: 'j-1', date: '2026-12-10', summary: 'Old purchase', template: 'delivery_cost', lines: [{ accountCode: '6401', side: 'debit', description: '' }] }],
@@ -320,8 +329,9 @@ describe('AI HTTP adapter', () => {
     const userParts = body.messages[1].content as Array<Record<string, unknown>>
     expect(JSON.stringify(userParts)).toContain('Delivery note D-1')
     expect(JSON.stringify(userParts)).toContain('data:image/jpeg;base64,AAAA')
-    expect(JSON.stringify(userParts)).toContain('6401 | \\"Purchase cost\\"')
-    expect(JSON.stringify(userParts)).toContain('id=j-1')
+    expect(JSON.stringify(userParts)).not.toContain('6401 | \\"Purchase cost\\"')
+    expect(JSON.stringify(userParts)).not.toContain('account_suggestion')
+    expect(JSON.stringify(userParts)).not.toContain('id=j-1')
     expect(String(init.body)).not.toContain('finance_access_required')
     expect(url).not.toContain('secret-key')
 

@@ -124,6 +124,7 @@ function loadCouponCollection(name) {
     CouponConfigField: {},
     CouponStoreField: {},
     CouponActivityIssueAction: {},
+    CouponActivityQrAction: {},
     CouponSelectField: {},
     CouponIssuanceChannelsField: {},
     CouponIssuanceChannels: {},
@@ -189,6 +190,7 @@ test('admin collections and routes expose definition, user coupon, and redemptio
   const activity = readFileSync(new URL('../../business/admin/config/collections/coupon/CouponActivity.js', import.meta.url), 'utf8')
   assert.match(activity, /CouponSelectField/)
   assert.match(activity, /CouponActivityIssueAction/)
+  assert.match(activity, /CouponActivityQrAction/)
   assert.match(activity, /plural: 'coupon-activities'/)
   const activityClaim = readFileSync(new URL('../../business/admin/config/collections/coupon/CouponActivityClaim.js', import.meta.url), 'utf8')
   assert.match(activityClaim, /plural: 'coupon-activity-claims'/)

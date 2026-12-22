@@ -27,7 +27,7 @@ describe('local mapping preferences', () => {
       setItem: (key, value) => { values.set(key, value) },
       removeItem: (key) => { values.delete(key) },
     }
-    const mapping = { purchaseDebit: '6401', payableCredit: '2202', settlementDebit: '1002', settlementCredit: '1122' }
+    const mapping = { settlementDebit: '1002', settlementCredit: '1122' }
     expect(writeLocalMapping(storage, 'user-a', 2, 'CNY', mapping)).toBe(true)
     expect(readLocalMapping(storage, 'user-a', 2, 'CNY')).toEqual(mapping)
     expect(readLocalMapping(storage, 'user-b', 2, 'CNY')).toBeNull()
@@ -36,6 +36,10 @@ describe('local mapping preferences', () => {
     storage.setItem('ns-finance-console.mapping.v1:bad:2:CNY', '{bad')
     expect(readLocalMapping(storage, 'bad', 2, 'CNY')).toBeNull()
     expect(readLocalMapping(null, 'user-a', 2, 'CNY')).toBeNull()
+    storage.setItem('ns-finance-console.mapping.v1:legacy:2:CNY', JSON.stringify({
+      purchaseDebit: '6401', payableCredit: '2202', settlementDebit: '1002', settlementCredit: '1122',
+    }))
+    expect(readLocalMapping(storage, 'legacy', 2, 'CNY')).toEqual({ settlementDebit: '1002', settlementCredit: '1122' })
   })
 })
 
@@ -48,9 +52,12 @@ describe('recoverable purchase draft', () => {
       removeItem: (key) => { values.delete(key) },
     }
     const draft: StoredPurchaseDraft = {
+      entryMode: 'recognize',
+      markup: '5',
+      selectedItemKeys: ['i1'],
       form: {
-        pricingMode: 'purchase', deliveryNo: 'D-001', deliveryDate: '2026-12-12', accountingDate: '2026-12-17', supplier: 'Beef Co', freight: '100', originalTotal: '2569.01',
-        items: [{ key: 'i1', name: 'Beef', unit: 'kg', quantity: '2.5', price: '', originalPrice: '50', difference: '5' }],
+        deliveryNo: 'D-001', deliveryDate: '2026-12-12', accountingDate: '2026-12-17', supplier: 'Beef Co', freight: '12.50',
+        items: [{ key: 'i1', name: 'Beef', unit: 'kg', quantity: '2.5', price: '50', adjustment: '5' }],
       },
       aiSuggestion: null,
     }

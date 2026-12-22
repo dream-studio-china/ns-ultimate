@@ -1,5 +1,6 @@
 import { newCommandId } from '../domain/commands'
 import { extractModelList, parseAiJsonObject, promptFor, type AiContent, type AiDocumentType, type AiHistoryEntry, type AiProvider, type LoadedModel } from '../domain/ai'
+import { OPEN_CODE_GO_PROXY_PREFIX } from '../domain/ai-proxy'
 import type { LedgerAccount } from '../domain/ledger'
 
 export type AiErrorCode = 'ai_cancelled' | 'ai_timeout' | 'ai_empty_output' | 'ai_network_cors' | 'ai_auth' | 'ai_models_unavailable' | 'ai_rate_limited' | 'ai_provider_unavailable' | 'ai_request_failed' | 'ai_invalid_model_list' | 'ai_invalid_response' | 'ai_image_unsupported' | 'ai_missing_key' | 'ai_missing_model'
@@ -18,6 +19,10 @@ function signalWithTimeout(signal: AbortSignal | undefined, timeoutMs: number): 
 }
 
 function endpointAllowed(url: string): boolean {
+  // OpenCode Go rejects cross-origin browser requests. The app sends its fixed
+  // endpoints through the finance-console same-origin proxy instead.
+  if (url === `${OPEN_CODE_GO_PROXY_PREFIX}/openai/v1/chat/completions`) return true
+  if (url === `${OPEN_CODE_GO_PROXY_PREFIX}/v1/models`) return true
   try {
     const parsed = new URL(url)
     return ['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password
@@ -99,7 +104,6 @@ export async function callAiJson(input: {
   apiKey: string
   model: string
   type: AiDocumentType
-  pricingMode?: 'store' | 'purchase'
   pages: AiContent[]
   accounts?: LedgerAccount[]
   history?: AiHistoryEntry[]
@@ -118,7 +122,7 @@ export async function callAiJson(input: {
   const imageParts = pages.filter((page): page is Extract<AiContent, { kind: 'image' }> => page.kind === 'image')
   const userContent: Array<Record<string, unknown>> = [{
     type: 'text',
-    text: promptFor(type, input.pricingMode ?? 'store', { accounts: input.accounts, history: input.history }),
+    text: promptFor(type, { accounts: input.accounts, history: input.history }),
   }]
   for (const [index, page] of textParts.entries()) {
     userContent.push({ type: 'text', text: `Document text ${index + 1}:\n${page.text}` })

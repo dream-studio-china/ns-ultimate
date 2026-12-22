@@ -117,6 +117,13 @@
                   <small>{{ $t('Leave empty to use the mode name') }}</small>
                 </label>
               </div>
+              <div class="mode-section__title">
+                <div>
+                  <h4>{{ $t('Immediate settlement') }}</h4>
+                  <p>{{ $t('Immediate settlement help') }}</p>
+                </div>
+                <el-switch v-model="entry.mode.immediateSettlement" />
+              </div>
             </section>
 
           <section class="mode-section">

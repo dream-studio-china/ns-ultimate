@@ -32,7 +32,7 @@ function toHistoryEntry(detail: JournalDetail): AiHistoryEntry | null {
 }
 
 /**
- * Load a small, store-scoped, read-only reference set of recent posted manual
+ * Load a small, store-scoped, read-only reference set of recent active manual
  * journals for AI account suggestions. Amounts and attachments are never included.
  * Only journals the signed-in user can already read are used.
  */
@@ -43,9 +43,11 @@ export async function loadAiHistoryContext(
   options: { templates?: string[]; limit?: number; signal?: AbortSignal; candidateLimit?: number } = {},
 ): Promise<AiHistoryEntry[]> {
   const { templates = [], limit = 8, candidateLimit = 18, signal } = options
-  const scoped = await loadScopedJournals(client, bookId, storeUuid, { state: 'posted' }, { signal })
+  const scoped = await loadScopedJournals(client, bookId, storeUuid, {}, { signal })
   if (!scoped.complete) return []
-  const rows = scoped.rows.filter((row) => row.origin === 'manual' && !row.reversal_of).slice(0, candidateLimit)
+  const rows = scoped.rows
+    .filter((row) => (row.state === 'draft' || row.state === 'posted') && row.origin === 'manual' && !row.reversal_of)
+    .slice(0, candidateLimit)
   const details: Array<JournalDetail | null> = new Array(rows.length).fill(null)
   let cursor = 0
   const worker = async () => {
@@ -61,7 +63,7 @@ export async function loadAiHistoryContext(
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, Math.max(1, rows.length)) }, () => worker()))
-  const entries = details.filter((detail): detail is JournalDetail => detail !== null && detail.state === 'posted')
+  const entries = details.filter((detail): detail is JournalDetail => detail !== null && (detail.state === 'draft' || detail.state === 'posted'))
     .map(toHistoryEntry)
     .filter((entry): entry is AiHistoryEntry => entry !== null)
   const matching = templates.length ? entries.filter((entry) => entry.template !== null && templates.includes(entry.template)) : []

@@ -37,7 +37,6 @@ const blockerKeys: Record<string, MessageKey> = {
   purchase_anomalies: 'settle_purchase_anomalies',
   purchase_incomplete: 'settle_purchase_incomplete',
   purchase_net_negative: 'settle_purchase_net_negative',
-  pending_drafts: 'settle_pending_drafts',
   unclassified_review: 'settle_unclassified_review',
   mapping_invalid: 'settle_mapping_invalid',
   collections_invalid: 'settle_collections_invalid',
@@ -486,7 +485,7 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
     const expected = calculation && calculation.net > 0n ? calculation.net : null
     if (expected === null) { setReceiptAiError('receiptNoExpectedNet'); return }
     const history = result.history ?? []
-    const accountSuggestion = parseAccountSuggestion(result.raw, workspace.accounts, history.map((entry) => entry.id), 'settlement')
+    const accountSuggestion = parseAccountSuggestion(result.raw, workspace.accounts, history.map((entry) => entry.id))
     setReceiptAi({ suggestion: parsed.value, providerName: result.providerName, model: result.model, accountSuggestion, historyCount: history.length })
     setReceiptAiError(null)
     setReceiptAccountAdopted(false)
@@ -694,8 +693,8 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
           <small>{t('reversalDocsTitle')}: {analysis.reversals.length}</small>
         </div>
         <div className="metric-card card">
-          <span className="metric-label">{t('pendingDraftsTitle')}</span>
-          <strong>{analysis.drafts.length}</strong>
+          <span className="metric-label">{t('unclassifiedTitle')}</span>
+          <strong>{analysis.unclassified.length}</strong>
           <small>{t('ignoredCount', { count: analysis.ignoredCount })}</small>
         </div>
       </div>
@@ -763,8 +762,12 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
                 <thead><tr><th>{t('itemName')}</th><th>{t('quantity')}</th><th>{t('storePrice')}</th><th>{t('lineTotal')}</th></tr></thead>
                 <tbody>{purchase.items.map((item, index) => <tr key={`${item.name}-${index}`}>
                   <td>{item.name}</td>
-                  <td>{formatQuantity(item.unit === 'piece' ? item.quantity : item.grams!, item.unit, locale)}</td>
-                  <td>{item.unit === 'piece' ? formatMoney(item.storePriceMinorPerPiece!, book.currency, book.scale, locale) : `${formatMoney(item.storePriceMinorPerKg!, book.currency, book.scale, locale)} / kg`}</td>
+                  <td>{formatQuantity(item.unit === 'piece' || item.unit === 'jin' ? item.quantity : item.grams!, item.unit, locale)}</td>
+                  <td>{item.unit === 'piece'
+                    ? formatMoney(item.storePriceMinorPerPiece!, book.currency, book.scale, locale)
+                    : item.unit === 'jin'
+                      ? `${formatMoney(item.storePriceMinorPerJin!, book.currency, book.scale, locale)} / ${t('unitJinShort')}`
+                      : `${formatMoney(item.storePriceMinorPerKg!, book.currency, book.scale, locale)} / kg`}</td>
                   <td className="num">{formatMoney(item.lineMinor, book.currency, book.scale, locale)}</td>
                 </tr>)}</tbody>
               </table></div>
@@ -811,14 +814,6 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
         </div>
       </SectionCard>}
 
-      {analysis.drafts.length > 0 && <SectionCard title={t('pendingDraftsTitle')} hint={t('pendingDraftsHint')}>
-        <div className="record-list">{analysis.drafts.map((draft) => <button type="button" className="record-row" key={draft.id} onClick={() => onOpenJournal(draft.id)}>
-          <span className="record-date">{formatDisplayDate(draft.accountingDate, locale)}<small>{draft.template ?? '—'}</small></span>
-          <span className="record-main"><strong>{draft.summary}</strong><small>{t('revisionLabel')} {draft.revision}</small></span>
-          <span className="status-badge status-draft"><i aria-hidden="true" />{t('stateDraft')}</span>
-        </button>)}</div>
-      </SectionCard>}
-
       {analysis.anomalies.length > 0 && <SectionCard title={t('anomaliesTitle')} hint={t('anomaliesEmpty')}>
         <ul className="anomaly-list">{analysis.anomalies.map((anomaly, index) => <li key={`${anomaly.id ?? 'x'}-${index}`}>
           <AlertTriangle size={16} aria-hidden="true" />
@@ -841,7 +836,7 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
           {existingReceipts.map((receipt) => <button type="button" className="record-row" key={receipt.journalId} onClick={() => onOpenJournal(receipt.journalId)}>
             <span className="record-date">{formatDisplayDate(receipt.paymentDate, locale)}<small>{formatMoney(receipt.amountMinor, book.currency, book.scale, locale)}</small></span>
             <span className="record-main"><strong>{receipt.reference}</strong><small>{t('receiptPeriodLabel', { from: receipt.periodStart, to: receipt.periodEnd })} · {receipt.journalId}</small></span>
-            <span className={`status-badge status-${receipt.state}`}><i aria-hidden="true" />{receipt.state === 'posted' ? t('receiptStatePosted') : t('receiptStateDraft')}</span>
+            {receipt.state === 'posted' && <span className="status-badge status-posted"><i aria-hidden="true" />{t('receiptStatePosted')}</span>}
           </button>)}
         </div>}
         {overlappingReceipts.length > 0 && <Notice tone="warn">{t('periodOverlapWarning')}</Notice>}
@@ -903,7 +898,7 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
         <div className="receipt-form-section">
           <h3 className="subheading">{t('receiptSectionTitle')}</h3>
           <p className="field-help">{t('receiptSectionHint')}</p>
-          <Notice tone="info">{t('receiptDraftHint')}</Notice>
+          <Notice tone="info">{t('voucherEffectiveHint')}</Notice>
           {receiptPending && <Notice tone="warn" title={t('pendingLocked')}>
             <p>{t('pendingHint')}</p>
             <div className="button-row">
@@ -969,7 +964,7 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
                 const matches = hasBoth && mapping?.settlementDebit === suggestion.debitAccountCode && mapping?.settlementCredit === suggestion.creditAccountCode
                 const adopt = () => {
                   if (!suggestion.debitAccountCode || !suggestion.creditAccountCode) return
-                  const base = { purchaseDebit: '', payableCredit: '', settlementDebit: '', settlementCredit: '', ...(mapping ?? {}) }
+                  const base = { settlementDebit: '', settlementCredit: '', ...(mapping ?? {}) }
                   const next = { ...base, settlementDebit: suggestion.debitAccountCode, settlementCredit: suggestion.creditAccountCode }
                   const saved = writeLocalMapping(storage, profile.uuid, bookId, book.currency, next)
                   setStorageFailed(!saved)
@@ -1043,7 +1038,7 @@ export function ReconcilePage({ client, profile, bookId, workspace, storeUuid, d
           <div><dt>{t('sharedReceiptTitle')}</dt><dd>{receiptFiles.length}</dd></div>
         </dl>
         <label className="checkbox-row"><input type="checkbox" checked={confirmChecked} disabled={receiptBusy} onChange={(event) => setConfirmChecked(event.target.checked)} /><span>{t('receiptConfirmCheck')}</span></label>
-        <p className="field-help">{t('receiptDraftHint')}</p>
+        <p className="field-help">{t('voucherEffectiveHint')}</p>
       </div>
     </Sheet>
   </div>

@@ -2,6 +2,7 @@ import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
 import DateTimeField from '../../components/common/DateTimeField.vue'
 import CouponActivityIssueAction from '../../components/coupon/CouponActivityIssueAction.vue'
+import CouponActivityQrAction from '../../components/coupon/CouponActivityQrAction.vue'
 import CouponSelectField from '../../components/coupon/CouponSelectField.vue'
 import CouponIssuanceChannelsField from '../../components/coupon/CouponIssuanceChannelsField.vue'
 import CouponIssuanceChannels from '../../components/coupon/CouponIssuanceChannels.js'
@@ -30,7 +31,10 @@ export default {
     list: {
       query: orderByIdDesc,
       disabled_actions: ['batch_edit'],
-      actions: [{ name: 'coupon-activity-issue', position: 'list', component: CouponActivityIssueAction }],
+      actions: [
+        { name: 'coupon-activity-issue', position: 'list', component: CouponActivityIssueAction },
+        { name: 'coupon-activity-qr', position: 'list', component: CouponActivityQrAction }
+      ],
       list_filter: {
         name: t('Name'),
         couponName: inputFilter(t('Coupon name'), "entity.getCoupon().getName() matches ':value'"),

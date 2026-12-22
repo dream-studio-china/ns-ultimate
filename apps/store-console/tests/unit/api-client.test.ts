@@ -192,6 +192,14 @@ describe('store-scoped permissions and adapters', () => {
     })
     expect(result).toEqual({ code: 0, data: null })
   })
+  it('updates dining modes through the administrator store endpoint without dropping sibling settings', async () => {
+    const client = new ApiClient()
+    const settings = { paymentRate: 0.0038, diningModes: { version: 1, modes: [] }, order: { requireAcceptance: true } }
+    const data = vi.spyOn(client, 'data').mockResolvedValue({ uuid: store, name: 'Store', code: 'S1', currency: 'CNY', timezone: 'UTC', settings })
+    const result = await new StoreApi(client, store).updateStoreSettings(settings)
+    expect(data).toHaveBeenCalledWith(`/api/v1/manage/stores/${store}`, expect.anything(), 'PUT', { settings })
+    expect(result.settings).toEqual(settings)
+  })
   it('validates server-wide result pagination and sends bounded search parameters without query expressions', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json(tokens())).mockResolvedValueOnce(json({ code: 0, data: { items: [], total: 0, page: 2, hasNext: false } })).mockResolvedValueOnce(json({ code: 0, data: { items: [], total: 0, page: 99, hasNext: false } }))
     const client = new ApiClient(fetcher)

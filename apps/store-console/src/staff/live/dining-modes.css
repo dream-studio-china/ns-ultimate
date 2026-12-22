@@ -1,0 +1,106 @@
+.dining-modes-workspace { min-width: 0; }
+.dining-modes-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin: 2px 0 18px; }
+.dining-modes-heading > div { min-width: 0; }
+.dining-modes-heading h2 { font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
+.dining-modes-heading p { margin-top: 6px; color: var(--theme-muted); font-size: 11px; line-height: 1.75; }
+.dining-modes-heading .adm-button { flex: 0 0 auto; min-height: 43px; padding-inline: 13px; }
+.dining-modes-workspace > .workspace-notice { margin-bottom: 16px; }
+.dining-modes-empty .adm-button { margin-top: 20px; }
+.dining-mode-list { display: grid; gap: 13px; }
+.dining-mode-card { min-width: 0; border: 1px solid var(--theme-line); border-radius: 18px; background: #fff; padding: 17px 17px 12px; box-shadow: 0 6px 18px color-mix(in srgb, var(--brand) 3%, transparent); }
+.dining-mode-card.is-disabled { background: color-mix(in srgb, var(--theme-paper) 78%, #fff); }
+.dining-mode-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.dining-mode-card-header > div { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.dining-mode-icon { display: grid; place-items: center; width: 43px; height: 43px; flex: 0 0 auto; border-radius: 13px; color: var(--brand); background: var(--theme-soft); }
+.dining-mode-card-header h3 { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.dining-mode-card-header p { margin-top: 3px; color: var(--theme-muted); font-size: 10px; line-height: 1.6; }
+.dining-mode-summary { display: grid; gap: 0; margin: 15px 0 8px; border: 1px solid var(--theme-line); border-radius: 13px; background: var(--theme-paper); overflow: hidden; }
+.dining-mode-summary > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; }
+.dining-mode-summary > div + div { border-top: 1px solid var(--theme-line); }
+.dining-mode-summary dt { display: flex; align-items: center; gap: 6px; color: var(--theme-muted); font-size: 10px; }
+.dining-mode-summary dt svg { flex: 0 0 auto; color: var(--brand); }
+.dining-mode-summary dd { color: var(--theme-ink); font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; }
+.dining-mode-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-top: 3px; }
+.dining-mode-card-actions .adm-button { min-height: 39px; padding-inline: 13px; background: #fff; font-size: 11px; }
+.dining-mode-card-actions > .workspace-icon { width: 39px; height: 39px; }
+
+.mobile-sheet.resource-editor.dining-mode-editor { max-width: 760px; }
+.dining-mode-editor > section { max-height: 94dvh; }
+.dining-mode-editor .live-sheet-content { padding: 0; }
+.dining-mode-editor .live-sheet-content .form-stack { gap: 18px; }
+.dining-mode-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 22px; }
+.dining-mode-fieldset:disabled { opacity: 1; }
+.dining-mode-editor .editor-preview { margin-bottom: 20px; }
+.dining-mode-editor .editor-section-fields { gap: 14px; }
+.dining-two-column-fields, .dining-number-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dining-number-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dining-field-hint, .dining-section-hint, .dining-field-warning, .dining-inline-empty, .dining-rule-note { color: var(--theme-muted); font-size: 10px; line-height: 1.75; }
+.dining-section-hint { margin-top: -4px; }
+.dining-field-warning { color: #9b662d; }
+.dining-inline-empty { padding: 12px 13px; border: 1px dashed var(--theme-line); border-radius: 11px; background: var(--theme-paper); }
+.dining-validation { border: 1px solid #efd4c8; border-radius: 13px; background: #fff5f0; color: #884a36; padding: 12px 13px; font-size: 10px; line-height: 1.7; }
+.dining-validation > strong { display: block; margin-bottom: 6px; font-size: 11px; }
+.dining-validation ul { margin: 0; padding-left: 17px; display: grid; gap: 4px; }
+.dining-validation li span { display: block; color: #aa7864; font-size: 9px; }
+.dining-validation small { display: block; margin-top: 6px; color: #a76b55; }
+.dining-weekday-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.dining-weekday-grid button { min-height: 39px; padding: 5px 2px; border: 1px solid var(--theme-line); border-radius: 10px; background: var(--theme-paper); color: var(--theme-muted); font-size: 10px; }
+.dining-weekday-grid button.active { border-color: color-mix(in srgb, var(--brand) 38%, var(--theme-line)); background: var(--theme-soft); color: var(--brand); font-weight: 600; }
+.dining-time-windows { display: grid; gap: 8px; }
+.dining-time-window { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) 38px; gap: 7px; align-items: end; padding: 9px; border: 1px solid var(--theme-line); border-radius: 12px; background: var(--theme-paper); }
+.dining-time-window label { display: grid; gap: 4px; color: var(--theme-muted); font-size: 9px; }
+.dining-time-window input { min-height: 39px !important; padding: 7px 8px !important; font-size: 12px !important; background: #fff !important; }
+.dining-time-window > span { padding-bottom: 11px; color: var(--theme-faint); font-size: 11px; }
+.dining-time-window > button { width: 38px; height: 39px; }
+
+.dining-check-picker { border: 1px solid var(--theme-line); border-radius: 13px; background: var(--theme-paper); overflow: hidden; }
+.dining-check-picker > summary { display: flex; align-items: center; gap: 8px; min-height: 47px; padding: 0 12px; cursor: pointer; list-style: none; }
+.dining-check-picker > summary::-webkit-details-marker { display: none; }
+.dining-check-picker > summary > span { flex: 1; color: var(--theme-ink); font-size: 12px; font-weight: 550; }
+.dining-check-picker > summary > small { color: var(--theme-muted); font-size: 10px; }
+.dining-check-picker > summary > svg { color: var(--theme-muted); transition: transform .15s; }
+.dining-check-picker[open] > summary > svg { transform: rotate(180deg); }
+.dining-check-picker-body { padding: 0 10px 10px; border-top: 1px solid var(--theme-line); }
+.dining-check-picker-search { display: flex; align-items: center; gap: 6px; margin: 9px 0 8px; padding: 0 9px; border: 1px solid var(--theme-line); border-radius: 10px; background: #fff; color: var(--theme-muted); }
+.dining-check-picker-search input { min-height: 38px !important; border: 0 !important; padding: 5px 0 !important; font-size: 12px !important; background: transparent !important; box-shadow: none !important; }
+.dining-check-picker-search button { display: grid; place-items: center; width: 27px; height: 34px; color: var(--theme-muted); }
+.dining-check-options { display: grid; gap: 5px; max-height: 245px; overflow-y: auto; }
+.dining-check-options > label { display: flex; align-items: flex-start; gap: 9px; padding: 9px 10px; border: 1px solid transparent; border-radius: 10px; background: #fff; cursor: pointer; }
+.dining-check-options > label.is-selected { border-color: color-mix(in srgb, var(--brand) 25%, var(--theme-line)); background: var(--theme-soft); }
+.dining-check-options input, .dining-check input { width: 17px; min-height: 17px !important; height: 17px; margin: 1px 0 0; padding: 0 !important; accent-color: var(--brand); flex: 0 0 auto; }
+.dining-check-options span { min-width: 0; }
+.dining-check-options strong { display: block; color: var(--theme-ink); font-size: 11px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+.dining-check-options small { display: block; margin-top: 2px; color: var(--theme-muted); font-size: 9px; }
+.dining-check-empty { padding: 15px 4px; text-align: center; color: var(--theme-muted); font-size: 10px; }
+
+.dining-choice-target { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 11px; background: var(--theme-soft); }
+.dining-choice-target button { min-height: 38px; border-radius: 8px; color: var(--theme-muted); font-size: 11px; }
+.dining-choice-target button.active { background: #fff; color: var(--brand); font-weight: 600; box-shadow: 0 2px 7px color-mix(in srgb, var(--brand) 7%, transparent); }
+.dining-inline-picker .dining-check-picker { background: #fff; }
+.dining-rule-card { display: grid; gap: 12px; padding: 13px; border: 1px solid var(--theme-line); border-radius: 14px; background: var(--theme-paper); }
+.dining-rule-card-header { display: flex; align-items: center; gap: 7px; }
+.dining-rule-number { display: grid; place-items: center; width: 25px; height: 25px; flex: 0 0 auto; border-radius: 8px; background: var(--theme-soft); color: var(--brand); font-size: 10px; font-weight: 650; }
+.dining-rule-card-header > select { flex: 1; min-width: 0; min-height: 39px; border: 1px solid var(--theme-line); border-radius: 9px; background: #fff; padding: 6px 8px; color: var(--theme-ink); font-size: 11px; }
+.dining-rule-actions { display: inline-flex; align-items: center; gap: 1px; }
+.dining-rule-actions > button { width: 34px; height: 38px; }
+.dining-rule-card .field input, .dining-rule-card .field select { min-height: 42px !important; padding: 9px 11px !important; font-size: 12px !important; }
+.dining-rule-card-footer { display: flex; flex-wrap: wrap; gap: 12px 18px; padding-top: 2px; }
+.dining-check { display: inline-flex; align-items: center; gap: 7px; color: var(--theme-muted); font-size: 10px; line-height: 1.5; cursor: pointer; }
+.dining-rule-note { margin-top: -5px; }
+.dining-add-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.dining-add-actions .adm-button { min-height: 38px; padding-inline: 10px; font-size: 10px; background: #fff; }
+.dining-add-actions .adm-button:disabled { opacity: .38; }
+
+@media (min-width: 700px) {
+  .mobile-sheet.resource-editor.dining-mode-editor { width: min(760px, calc(100% - 48px)); }
+  .dining-mode-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dining-rule-card { padding: 15px; }
+}
+
+@media (max-width: 420px) {
+  .dining-two-column-fields { grid-template-columns: 1fr; }
+  .dining-number-grid { grid-template-columns: 1fr; }
+  .dining-time-window { grid-template-columns: minmax(0, 1fr) 12px minmax(0, 1fr) 34px; }
+  .dining-mode-summary > div { grid-template-columns: 92px minmax(0, 1fr); }
+  .dining-weekday-grid button { font-size: 9px; }
+}

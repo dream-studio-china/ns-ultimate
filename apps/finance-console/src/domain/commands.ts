@@ -2,7 +2,7 @@ import type { Result } from './money'
 
 export interface PendingIntent<Body = unknown> {
   fingerprint: string
-  action: 'create-draft' | 'post'
+  action: 'create-draft' | 'void-draft'
   body: Body
 }
 

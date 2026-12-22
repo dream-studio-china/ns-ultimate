@@ -93,6 +93,7 @@ export function createDiningMode(overrides = {}) {
     name: '',
     enabled: true,
     priority: 10,
+    immediateSettlement: false,
     switchButtonLabel: '',
     availability: {
       allDay: true,
@@ -174,6 +175,7 @@ function normalizeMode(value) {
     name: typeof value?.name === 'string' ? value.name : '',
     enabled: value?.enabled !== false,
     priority: integer(value?.priority, 10),
+    immediateSettlement: value?.immediateSettlement === true,
     switchButtonLabel: typeof value?.switchButtonLabel === 'string' ? value.switchButtonLabel : '',
     availability: {
       ...clone(availability),

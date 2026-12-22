@@ -3,17 +3,14 @@ import { Button, Field, Notice, Sheet } from '../ui'
 import { useI18n } from '../i18n'
 import { mappingErrors, type AccountMapping, type LedgerAccount, type MappingField } from '../domain/ledger'
 
-const fields: Array<{ field: MappingField; labelKey: 'mappingPurchaseDebit' | 'mappingPayableCredit' | 'mappingSettlementDebit' | 'mappingSettlementCredit'; hintKey: 'mappingPurchaseDebitHint' | 'mappingPayableCreditHint' | 'mappingSettlementDebitHint' | 'mappingSettlementCreditHint' }> = [
-  { field: 'purchaseDebit', labelKey: 'mappingPurchaseDebit', hintKey: 'mappingPurchaseDebitHint' },
-  { field: 'payableCredit', labelKey: 'mappingPayableCredit', hintKey: 'mappingPayableCreditHint' },
+const fields: Array<{ field: MappingField; labelKey: 'mappingSettlementDebit' | 'mappingSettlementCredit'; hintKey: 'mappingSettlementDebitHint' | 'mappingSettlementCreditHint' }> = [
   { field: 'settlementDebit', labelKey: 'mappingSettlementDebit', hintKey: 'mappingSettlementDebitHint' },
   { field: 'settlementCredit', labelKey: 'mappingSettlementCredit', hintKey: 'mappingSettlementCreditHint' },
 ]
 
 function fitsAccount(field: MappingField, account: LedgerAccount): boolean {
   if (!account.active || !account.postable) return false
-  if (field === 'purchaseDebit') return (account.classification === 'asset' || account.classification === 'expense') && account.normal_side === 'debit'
-  if (field === 'payableCredit') return account.classification === 'liability' && account.normal_side === 'credit'
+  void field
   return account.classification === 'asset' && account.normal_side === 'debit'
 }
 
@@ -35,8 +32,8 @@ export function MappingSheet({ open, onClose, accounts, initial, onSave }: {
   return <Sheet open={open} onClose={onClose} title={t('mappingTitle')} footer={<>
     <Button variant="secondary" onClick={onClose}>{t('cancel')}</Button>
     <Button disabled={!ready} onClick={() => {
-      if (!ready || !draft.purchaseDebit || !draft.payableCredit || !draft.settlementDebit || !draft.settlementCredit) return
-      onSave({ purchaseDebit: draft.purchaseDebit, payableCredit: draft.payableCredit, settlementDebit: draft.settlementDebit, settlementCredit: draft.settlementCredit })
+      if (!ready || !draft.settlementDebit || !draft.settlementCredit) return
+      onSave({ settlementDebit: draft.settlementDebit, settlementCredit: draft.settlementCredit })
     }}>{t('save')}</Button>
   </>}>
     <div className="stack">

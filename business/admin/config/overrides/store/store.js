@@ -4,8 +4,12 @@ import StoreContactSchema from '../../../../../core/crud-admin/src/configs/colle
 import StoreAddressSchema from './StoreAddress.json'
 import StoreSettingsSchema from './StoreSettings.json'
 import StoreDiningModesAction from '../../components/store/StoreDiningModesAction.vue'
+import StorefrontBannerField from '../../components/store/StorefrontBannerField.vue'
 import StoreOnboardingGuideAction from '../../components/store/StoreOnboardingGuideAction.vue'
 import StoreSetupAuditAction from '../../components/store/StoreSetupAuditAction.vue'
+
+// Keep config evaluation safe when tests strip component imports.
+const storefrontBannerField = typeof StorefrontBannerField === 'undefined' ? undefined : StorefrontBannerField
 
 // Business override of the core Store entity (declared explicitly in
 // business/admin/config/index.js `replace`). Only code, name and status are
@@ -42,7 +46,11 @@ export default {
           fields: [
             // Dining modes are managed from the dedicated Store list action.
             // Keep the value hidden here so editing another setting preserves it.
-            { property: 'diningModes', hidden: true }
+            { property: 'diningModes', hidden: true },
+            // Each store keeps its own 16:9 storefront banner in settings.
+            { property: 'storefrontBanner', component: storefrontBannerField, type: 'image' },
+            // The banner link is edited inside StorefrontBannerField.
+            { property: 'storefrontBannerLink', hidden: true }
           ]
         },
         help: t('Store settings help')
