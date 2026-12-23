@@ -233,3 +233,13 @@ export function addCalendarDays(date: string, days: number): string {
   const value = new Date(Date.UTC(year, month - 1, day + days))
   return value.toISOString().slice(0, 10)
 }
+
+/** Sum each calendar day's fixed-cost allocation across an inclusive date range. */
+export function fixedCostRangeAllocationMinor(plan: FixedCostPlan, from: string, to: string): string {
+  if (!isDailyCostCalendarDate(from) || !isDailyCostCalendarDate(to) || from > to) return '0'
+  let total = 0n
+  for (let date = from; date <= to; date = addCalendarDays(date, 1)) {
+    total += BigInt(fixedCostDailyAllocationMinor(plan, date))
+  }
+  return total.toString()
+}

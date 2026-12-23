@@ -6,7 +6,7 @@ import {
 } from '../../src/staff/adapters/store-ledger'
 import {
   buildDailyCostLines, buildDailyCostMetadata, buildDailyCostSummary, checkDailyCostDate,
-  isDailyCostCalendarDate, loadDailyCostDay, metadataWithinLimit, normalizeDailyCostItems,
+  isDailyCostCalendarDate, loadDailyCostDay, loadDailyCostRange, metadataWithinLimit, normalizeDailyCostItems,
   resolveDailyCostAccounts, summarizeDailyCosts, validDailyCostSummary, type DailyCostItem,
 } from '../../src/staff/daily-costs'
 
@@ -466,5 +466,39 @@ describe('loading a complete daily cost day', () => {
     await expect(loadDailyCostDay(api, DATE, accounts)).resolves.toMatchObject({
       complete: true, postedNet: '0', draftNet: '0', totalNet: '0', entries: [],
     })
+  })
+})
+
+describe('loading a monthly daily-cost range', () => {
+  it('summarizes each day from one register read and totals the month to date', async () => {
+    const first = costRow(1, { accounting_date: '2026-12-01' })
+    const second = costRow(2, { accounting_date: '2026-12-02', summary: '日常采购: 土豆 × 2' })
+    const { api, request, data } = fakeApi({
+      request: (path) => {
+        expect(path).toContain('?from=2026-12-01&to=2026-12-22&page=1&limit=100')
+        return registerPage([first, second], 1, false)
+      },
+      data: (path) => path.endsWith(first.id) ? detail(first) : detail(second, { lines: lines('2500', 'UTILITY_EXPENSE') }),
+    })
+
+    const result = await loadDailyCostRange(api, '2026-12-01', '2026-12-22', accounts)
+    expect(result).toMatchObject({ from: '2026-12-01', to: '2026-12-22', complete: true, totalNet: '12500' })
+    expect(result.days).toHaveLength(22)
+    expect(result.days[0]).toMatchObject({ date: '2026-12-01', totalNet: '10000' })
+    expect(result.days[1]).toMatchObject({ date: '2026-12-02', totalNet: '2500' })
+    expect(result.days[21]?.totalNet).toBe('0')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(data).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects an invalid range without requesting the backend', async () => {
+    const request = vi.fn()
+    const data = vi.fn()
+    const api = { base: `/api/v1/store/${STORE}`, client: { request, data } } as unknown as StoreApi
+    await expect(loadDailyCostRange(api, '2026-12-22', '2026-12-01', accounts)).resolves.toMatchObject({
+      complete: false, totalNet: null, days: [],
+    })
+    expect(request).not.toHaveBeenCalled()
+    expect(data).not.toHaveBeenCalled()
   })
 })

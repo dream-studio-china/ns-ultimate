@@ -613,11 +613,60 @@
 .daily-cost-entry-items { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--ws-line); }
 .daily-cost-entry-items span { display: block; color: var(--theme-muted); font-size: 8px; }
 .daily-cost-entry-items p { margin-top: 4px; color: var(--theme-accent-ink); font-size: 10px; line-height: 1.7; overflow-wrap: anywhere; }
-.daily-cost-voucher-link { padding: 0; border: 0; color: var(--brand); background: none; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
-.daily-cost-voucher-link code { color: inherit; }
+.daily-cost-voucher-link { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; padding: 0; border: 0; color: var(--brand); background: none; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.daily-cost-voucher-link code { min-width: 0; color: inherit; overflow-wrap: anywhere; }
+.daily-cost-voucher-link svg { flex-shrink: 0; }
+.daily-cost-entry-open { min-width: 0; padding: 0; border: 0; color: inherit; background: none; font: inherit; text-align: left; cursor: pointer; }
+.daily-cost-entry-open strong { display: block; color: var(--theme-accent-ink); font-size: 12px; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
+.daily-cost-entry-open:hover strong, .daily-cost-entry-open:focus-visible strong { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
 .daily-cost-entry-incomplete { margin-top: 9px; color: #a44131; font-size: 9px; }
 .daily-cost-void-button { margin-top: 11px; min-height: 35px; padding: 0 12px; border: 1px solid #dfb4a8; border-radius: 10px; color: #a44131; background: #fff; font-size: 10px; }
 .daily-cost-void-button:disabled { opacity: .5; }
+.cost-voucher-detail { display: flex; flex-direction: column; gap: 14px; }
+.cost-voucher-hero { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; padding: 18px; border: 1px solid var(--ws-line); border-radius: 18px; background: #fff; }
+.cost-voucher-hero-main { min-width: 0; flex: 1 1 200px; }
+.cost-voucher-eyebrow { color: var(--theme-muted); font-size: 9px; letter-spacing: .04em; text-transform: uppercase; }
+.cost-voucher-hero h2 { margin: 7px 0 10px; color: var(--theme-ink); font-size: clamp(18px, 4vw, 23px); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.cost-voucher-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--theme-muted); font-size: 10px; }
+.cost-voucher-total { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; min-width: 0; max-width: 100%; }
+.cost-voucher-total small { color: var(--theme-muted); font-size: 9px; }
+.cost-voucher-total strong { color: var(--brand); font-size: clamp(18px, 5vw, 24px); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.03em; overflow-wrap: anywhere; text-align: right; }
+.cost-voucher-card { padding: 15px; border: 1px solid var(--ws-line); border-radius: 17px; background: #fff; }
+.cost-voucher-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.cost-voucher-card-head h3 { color: var(--theme-accent-ink); font-size: 13px; font-weight: 600; }
+.cost-voucher-card-head span { color: var(--theme-muted); font-size: 9px; }
+.cost-voucher-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 9px; padding: 11px 12px; border-radius: 12px; background: var(--theme-paper); }
+.cost-voucher-facts > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cost-voucher-facts small { color: var(--theme-muted); font-size: 8px; }
+.cost-voucher-facts strong { color: var(--theme-accent-ink); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.cost-voucher-items-wrap { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ws-line); overflow-x: auto; }
+.cost-voucher-table-wrap { overflow-x: auto; }
+.cost-voucher-table { width: 100%; border-collapse: collapse; font-size: 10px; table-layout: fixed; }
+.cost-voucher-table th { padding: 8px 6px; background: var(--theme-paper); color: var(--theme-muted); font-weight: 600; text-align: left; border-bottom: 1px solid var(--ws-line); }
+.cost-voucher-table th:first-child { width: 52%; }
+.cost-voucher-table th:nth-child(2) { width: 18%; }
+.cost-voucher-table td { padding: 9px 6px; border-bottom: 1px solid var(--ws-line); vertical-align: top; line-height: 1.5; overflow-wrap: anywhere; }
+.cost-voucher-table tbody tr:last-child td { border-bottom: 0; }
+.cost-voucher-table td strong { display: block; color: var(--theme-accent-ink); font-weight: 600; }
+.cost-voucher-table td small { display: block; margin-top: 2px; color: var(--theme-muted); font-size: 8px; }
+.cost-voucher-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
+.cost-voucher-table tfoot td { padding-top: 11px; border-top: 1px solid var(--ws-line); border-bottom: 0; color: var(--theme-accent-ink); font-weight: 600; }
+.cost-voucher-table tfoot td.num { color: var(--brand); font-size: 13px; }
+.cost-voucher-items-table { table-layout: auto; width: max-content; min-width: 100%; }
+.cost-voucher-items-table th, .cost-voucher-items-table td { padding: 8px 5px; white-space: nowrap; overflow-wrap: normal; }
+.cost-voucher-items-table th:first-child, .cost-voucher-items-table th:nth-child(2) { width: auto; }
+.cost-voucher-items-table tfoot td { padding-top: 9px; }
+.cost-voucher-items-table tfoot .cost-voucher-freight-row td { color: var(--theme-muted); font-weight: 500; }
+.cost-voucher-items-table tfoot .cost-voucher-freight-row td.num { color: var(--theme-accent-ink); font-size: 11px; }
+.cost-voucher-technical > summary { cursor: pointer; color: var(--theme-accent-ink); font-size: 12px; font-weight: 600; min-height: 24px; display: flex; align-items: center; }
+.cost-voucher-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 9px 12px; margin-top: 12px; }
+.cost-voucher-meta-grid > div { min-width: 0; padding: 8px; border-radius: 9px; background: var(--theme-paper); }
+.cost-voucher-meta-grid dt { color: var(--theme-muted); font-size: 8px; }
+.cost-voucher-meta-grid dd { margin-top: 3px; color: var(--theme-accent-ink); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.cost-voucher-meta-grid code { color: inherit; font-size: 9px; overflow-wrap: anywhere; }
+.cost-voucher-raw { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--ws-line); }
+.cost-voucher-raw summary { cursor: pointer; color: var(--theme-muted); font-size: 10px; }
+.cost-voucher-raw pre { margin-top: 8px; padding: 10px; border-radius: 10px; background: var(--theme-paper); color: var(--theme-muted); font-size: 9px; line-height: 1.6; overflow: auto; max-height: 240px; }
 .fixed-cost-form-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .fixed-cost-form-heading strong { color: var(--theme-accent-ink); font-size: 13px; font-weight: 650; }
 .fixed-cost-form-heading button { min-height: 34px; padding: 0 10px; border: 1px solid var(--ws-line); border-radius: 9px; color: var(--theme-muted); background: #fff; font-size: 10px; }

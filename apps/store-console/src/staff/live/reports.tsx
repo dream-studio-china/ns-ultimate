@@ -7,7 +7,6 @@ import {
   isValidReportDateTimeRange,
   loadTradeReportingOrders,
   ordersForRefundReporting,
-  readReportingDay,
   readReportTimePreference,
   summarizeReport,
   todayReportDateTimeRange,
@@ -18,6 +17,7 @@ import {
 } from '../reporting'
 import { loadRefundSummary } from '../refund-summary'
 import { ListFeedback, PageHeading, usePage } from './ui'
+import { useReportingDay } from './use-reporting-day'
 
 function formatDateKey(key: string, locale: string): string {
   const date = new Date(`${key}T12:00:00Z`)
@@ -37,7 +37,7 @@ export function LiveReports({ api, access, openDailyReport, openOrders, openCash
   const [range, setRange] = useState<ReportRange>('today')
   const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => initialReportDateTimeRange(access))
   const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(() => initialReportDateTimeRange(access))
-  const reportingDay = useMemo(() => readReportingDay(access.store.uuid), [access.store.uuid])
+  const reportingDay = useReportingDay(access.store.uuid)
   const load = useCallback(async () => ({
     items: await loadTradeReportingOrders(api),
     page: 1,

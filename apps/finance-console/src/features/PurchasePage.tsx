@@ -7,7 +7,7 @@ import { MAX_ATTACHMENTS, type FileRejection } from '../domain/files'
 import {
   MATERIAL_PURCHASE_ACCOUNT_CODE, MATERIAL_PURCHASE_CLEARING_ACCOUNT_CODE, applyPurchaseAdjustments, buildPurchaseDraft, formItemBlank,
   materialPurchaseAccountError, materialPurchaseClearingAccountError, parseDeliveryMetadata,
-  type FinanceWorkspace, type JournalCreatePayload, type PurchaseEntryMode, type PurchaseFormInput, type PurchaseItemInput,
+  type FinanceWorkspace, type JournalCreatePayload, type JournalDetail, type PurchaseEntryMode, type PurchaseFormInput, type PurchaseItemInput,
 } from '../domain/ledger'
 import { metadataTemplate } from '../domain/reconciliation'
 import { parseQuantity, lineAmountMinor, parseDecimalToMinor, localToday, formatMoney, MAX_INT64, addChecked } from '../domain/money'
@@ -15,7 +15,7 @@ import {
   parsePurchaseSuggestion, purchaseSuggestionPatch, applySuggestionReplaceItems,
   type PurchaseAiSuggestion, type PurchaseSuggestionPatch,
 } from '../domain/ai'
-import { newCommandId, shouldRetainIntent, type PendingIntent } from '../domain/commands'
+import { newCommandId, shouldRetainIntent } from '../domain/commands'
 import { browserSessionStorage } from '../domain/storage'
 import { useI18n, type MessageKey } from '../i18n'
 import { Button, CopyButton, ErrorNotice, Field, Notice, SectionCard, Sheet } from '../ui'
@@ -117,10 +117,25 @@ function formatOptionalNumber(value: string, scale: number, locale: string): str
   return parsed.ok ? formatMoney(parsed.value, '', scale, locale).trimStart() : text
 }
 
-interface CreatedState {
+interface CreatedVoucherState {
   id: string
   number: string | null
+}
+
+interface CreatedState {
+  hq: CreatedVoucherState
+  store: CreatedVoucherState
   limited: boolean
+}
+
+interface PurchasePendingEntry {
+  role: 'hq' | 'store'
+  payload: JournalCreatePayload
+}
+
+interface PurchasePending {
+  fingerprint: string
+  entries: PurchasePendingEntry[]
 }
 
 function emptyPurchaseForm(timezone: string): PurchaseFormInput {
@@ -187,7 +202,7 @@ export function PurchasePage({ client, profile, bookId, workspace, storeUuid, in
   const [fileError, setFileError] = useState<MessageKey | null>(null)
   const [fileBusy, setFileBusy] = useState(false)
   const [previewFile, setPreviewFile] = useState<InspectedFile | null>(null)
-  const [pending, setPending] = useState<PendingIntent<JournalCreatePayload> | null>(null)
+  const [pending, setPending] = useState<PurchasePending | null>(null)
   const [busy, setBusy] = useState(false)
   const [requestError, setRequestError] = useState<unknown>(null)
   const [phase, setPhase] = useState<'idle' | 'creating'>('idle')
@@ -430,6 +445,32 @@ export function PurchasePage({ client, profile, bookId, workspace, storeUuid, in
     return { ok: true, form: { ...current, items: adjusted.items } }
   }
 
+  function buildPurchasePair(selectedStoreUuid: string, storeForm: PurchaseFormInput): { ok: true; hq: JournalCreatePayload; store: JournalCreatePayload } | { ok: false; errors: string[] } {
+    const hq = buildPurchaseDraft({
+      form: { ...formRef.current, items: formRef.current.items.map((item) => ({ ...item })) },
+      book,
+      storeUuid: null,
+      accounts: workspace.accounts,
+      attachments: [],
+      commandId: newCommandId(),
+    })
+    const store = buildPurchaseDraft({
+      form: storeForm,
+      book,
+      storeUuid: selectedStoreUuid,
+      accounts: workspace.accounts,
+      attachments: [],
+      commandId: newCommandId(),
+    })
+    if (!hq.ok || !store.ok) {
+      return {
+        ok: false,
+        errors: [...new Set([...(hq.ok ? [] : hq.errors), ...(store.ok ? [] : store.errors)])],
+      }
+    }
+    return { ok: true, hq: hq.payload, store: store.payload }
+  }
+
   async function submitFresh() {
     if (lock.current || locked) return
     if (!storeUuid) { setErrors(['store_required']); return }
@@ -437,7 +478,7 @@ export function PurchasePage({ client, profile, bookId, workspace, storeUuid, in
     setRequestError(null)
     const prepared = preparedPurchaseForm()
     if (!prepared.ok) { setErrors(prepared.errors); scrollErrors(); return }
-    const precheck = buildPurchaseDraft({ form: prepared.form, book, storeUuid, accounts: workspace.accounts, attachments: [], commandId: newCommandId() })
+    const precheck = buildPurchasePair(storeUuid, prepared.form)
     if (!precheck.ok) { setErrors(precheck.errors); scrollErrors(); return }
     const signature = JSON.stringify([
       formRef.current.deliveryNo.trim().toLowerCase(),
@@ -468,12 +509,14 @@ export function PurchasePage({ client, profile, bookId, workspace, storeUuid, in
     lock.current = true
     setBusy(true)
     try {
-      const built = buildPurchaseDraft({ form: prepared.form, book, storeUuid, accounts: workspace.accounts, attachments: [], commandId: newCommandId() })
+      const built = buildPurchasePair(storeUuid, prepared.form)
       if (!built.ok) { setErrors(built.errors); scrollErrors(); setPhase('idle'); lock.current = false; setBusy(false); return }
-      const intent: PendingIntent<JournalCreatePayload> = {
-        action: 'create-draft',
-        fingerprint: JSON.stringify(['create-draft', built.payload]),
-        body: built.payload,
+      const intent: PurchasePending = {
+        fingerprint: JSON.stringify(['create-purchase-pair', built.hq, built.store]),
+        entries: [
+          { role: 'hq', payload: built.hq },
+          { role: 'store', payload: built.store },
+        ],
       }
       setPending(intent)
       setPhase('creating')
@@ -487,13 +530,21 @@ export function PurchasePage({ client, profile, bookId, workspace, storeUuid, in
     }
   }
 
-  async function sendIntent(intent: PendingIntent<JournalCreatePayload>) {
+  async function sendIntent(intent: PurchasePending) {
     setBusy(true)
     setPhase('creating')
     setRequestError(null)
+    let completed = 0
     try {
-      const detail = await createJournalDraft(client, bookId, intent.body)
-      if (detail.id && detail.store_uuid && detail.store_uuid !== storeUuid) throw new ApiError('invalid')
+      const results: Array<{ role: PurchasePendingEntry['role']; detail: JournalDetail }> = []
+      for (const entry of intent.entries) {
+        const detail = await createJournalDraft(client, bookId, entry.payload)
+        results.push({ role: entry.role, detail })
+        completed += 1
+      }
+      const hq = results.find((entry) => entry.role === 'hq')?.detail
+      const store = results.find((entry) => entry.role === 'store')?.detail
+      if (!hq || !store || hq.store_uuid !== null || store.store_uuid !== storeUuid) throw new ApiError('invalid')
       if (!aliveRef.current) return
       setPending(null)
       setDupWarning(null)
@@ -501,12 +552,16 @@ export function PurchasePage({ client, profile, bookId, workspace, storeUuid, in
       setDupCheckedFor('')
       if (storeUuid) clearPurchaseDraft(browserSessionStorage(), profile.uuid, bookId, storeUuid)
       setDraftRestored(false)
-      const limited = !hasAudit || detail.attachments === undefined || detail.metadata === undefined
-      setCreated({ id: detail.id, number: detail.number, limited })
-      rememberSessionPurchase({ deliveryNo: formRef.current.deliveryNo, supplier: formRef.current.supplier, digests: sourceFiles.map((file) => file.digest), journalId: detail.id })
+      const limited = !hasAudit || [hq, store].some((detail) => detail.attachments === undefined || detail.metadata === undefined)
+      setCreated({
+        hq: { id: hq.id, number: hq.number },
+        store: { id: store.id, number: store.number },
+        limited,
+      })
+      rememberSessionPurchase({ deliveryNo: formRef.current.deliveryNo, supplier: formRef.current.supplier, digests: sourceFiles.map((file) => file.digest), journalId: store.id })
     } catch (error) {
       const status = error instanceof ApiError ? error.status : null
-      if (!shouldRetainIntent(status)) setPending(null)
+      if (completed === 0 && !shouldRetainIntent(status)) setPending(null)
       setRequestError(error)
     } finally {
       setBusy(false)
@@ -597,13 +652,25 @@ export function PurchasePage({ client, profile, bookId, workspace, storeUuid, in
       <SectionCard className="success-card">
         <div className="success-icon" aria-hidden="true"><CheckCircle2 size={32} /></div>
         <h2>{t('purchaseSuccess')}</h2>
-        <dl className="breakdown-list">
-          <div><dt>{t('recordId')}</dt><dd><code>{created.id}</code><CopyButton value={created.id} /></dd></div>
-          <div><dt>{t('numberLabel')}</dt><dd>{created.number ?? '—'}</dd></div>
-        </dl>
+        <div className="created-voucher-list">
+          <div className="created-voucher-item">
+            <strong>{t('hqPurchaseVoucher')}</strong>
+            <dl className="breakdown-list">
+              <div><dt>{t('recordId')}</dt><dd><code>{created.hq.id}</code><CopyButton value={created.hq.id} /></dd></div>
+              <div><dt>{t('numberLabel')}</dt><dd>{created.hq.number ?? '—'}</dd></div>
+            </dl>
+          </div>
+          <div className="created-voucher-item">
+            <strong>{t('storeDeliveryVoucher')}</strong>
+            <dl className="breakdown-list">
+              <div><dt>{t('recordId')}</dt><dd><code>{created.store.id}</code><CopyButton value={created.store.id} /></dd></div>
+              <div><dt>{t('numberLabel')}</dt><dd>{created.store.number ?? '—'}</dd></div>
+            </dl>
+          </div>
+        </div>
         {created.limited && <Notice tone="warn">{t('purchaseSuccessLimited')}</Notice>}
         <div className="button-row">
-          <Button onClick={() => onOpenJournal(created.id)}><ReceiptText size={16} aria-hidden="true" />{t('viewCreatedDraft')}</Button>
+          <Button onClick={() => onOpenJournal(created.store.id)}><ReceiptText size={16} aria-hidden="true" />{t('viewCreatedDraft')}</Button>
           <Button variant="secondary" onClick={resetForAnother}>{t('createAnother')}</Button>
         </div>
       </SectionCard>

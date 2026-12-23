@@ -355,6 +355,9 @@ input:disabled, select:disabled, textarea:disabled { background: var(--paper); c
 .success-icon { width: 64px; height: 64px; display: grid; place-items: center; border-radius: 20px; background: var(--success-soft); color: var(--success); }
 .success-card h2 { font-size: 22px; }
 .success-card dl { width: 100%; }
+.created-voucher-list { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.created-voucher-item { display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.created-voucher-item > strong { font-size: 13px; }
 
 /* AI */
 .ai-settings-sheet .sheet-body { min-height: 0; }

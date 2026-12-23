@@ -6,15 +6,20 @@ import {
   mergeReportingOrders,
   ordersForRefundReporting,
   readReportTimePreference,
+  readReportingDay,
   reportDateTimeKey,
   reportMonthRange,
   reportTimeRangeStorageKey,
   reportWindow,
+  reportingCycle,
+  reportingDayStorageKey,
+  reportingMonthRange,
   shiftReportMonth,
   summarizeDailyReport,
   summarizeReport,
   todayReportDateTimeRange,
   writeReportTimePreference,
+  writeReportingDay,
   type ReportDateTimeRange,
   type ReportingOrder,
 } from '../../src/staff/reporting'
@@ -184,6 +189,24 @@ describe('reporting date-time ranges', () => {
     expect(reportMonthRange('2024-02')).toEqual(range('2024-02-01', '00:00:00', '2024-02-29', '23:59:59'))
     expect(shiftReportMonth('2026-01', -1)).toBe('2025-12')
     expect(shiftReportMonth('2026-12', 1)).toBe('2027-01')
+  })
+
+  it('adapts reporting cycles and month ranges to the saved reporting day', () => {
+    expect(reportingMonthRange('2026-10', 10)).toEqual(range('2026-10-10', '00:00:00', '2026-11-09', '23:59:59'))
+    expect(reportingMonthRange('2026-10', 1)).toEqual(range('2026-10-01', '00:00:00', '2026-10-31', '23:59:59'))
+    expect(reportingMonthRange('2026-02', 4)).toEqual(range('2026-02-04', '00:00:00', '2026-03-03', '23:59:59'))
+    expect(reportingCycle('2026-10-22', 10)).toEqual({
+      start: '2026-10-10', end: '2026-11-09', startTime: '00:00:00', endTime: '23:59:59',
+    })
+    expect(reportingCycle('2026-10-05', 10)).toEqual({
+      start: '2026-09-10', end: '2026-10-09', startTime: '00:00:00', endTime: '23:59:59',
+    })
+    const storage = { value: null as string | null, getItem() { return this.value }, setItem(_key: string, value: string) { this.value = value } }
+    expect(readReportingDay('store-a', storage)).toBe(1)
+    expect(writeReportingDay('store-a', 10, storage)).toBe(true)
+    expect(storage.value).toBe('10')
+    expect(readReportingDay('store-a', storage)).toBe(10)
+    expect(reportingDayStorageKey('store-a')).toBe('ns-store-console.reporting-day.v1:store-a')
   })
 
   it('groups settled amounts by day and deducts confirmed refunds', () => {

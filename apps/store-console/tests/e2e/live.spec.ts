@@ -83,21 +83,28 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
   const accountingDate = new Intl.DateTimeFormat('en-CA', { timeZone: store.timezone }).format(new Date())
   const hqPurchaseId = '00000000-0000-4000-8000-000000000010'
   const dailyCostId = '00000000-0000-4000-8000-000000000011'
+  const voidedPurchaseId = '00000000-0000-4000-8000-000000000031'
+  const voidedDailyCostId = '00000000-0000-4000-8000-000000000032'
   const accountingRows = [
     { id: hqPurchaseId, summary: '牛顺总部送货', accounting_date: accountingDate, number: 'J-001', state: 'posted', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
     { id: dailyCostId, summary: '日常采购', accounting_date: accountingDate, number: 'J-002', state: 'posted', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
+    { id: voidedPurchaseId, summary: '作废采购', accounting_date: accountingDate, number: 'J-003', state: 'voided', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
+    { id: voidedDailyCostId, summary: '作废日常采购', accounting_date: accountingDate, number: 'J-004', state: 'voided', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
   ]
-  const accountingDetails = new Map(accountingRows.map((entry) => [entry.id, {
-    ...entry,
-    reversed_by: null,
-    lines: [
-      { position: 1, account_code: 'PURCHASE_COST', side: 'debit', amount: entry.id === hqPurchaseId ? '12345' : '2300' },
-      { position: 2, account_code: 'STAFF_ADVANCE_PAYABLE', side: 'credit', amount: entry.id === hqPurchaseId ? '12345' : '2300' },
-    ],
-    metadata: entry.id === hqPurchaseId
-      ? { schema: 1, data: { template: 'hq_delivery_purchase', sourceNumber: 'DEL-001', supplierName: '牛顺总部', items: [{ name: '牛肉', quantity: '20' }] } }
-      : { schema: 1, data: { template: 'daily_cost', category: { id: 'purchase', label: '物料采购', account_code: 'PURCHASE_COST' }, items: [{ name: '牛肉', quantity: '2' }] } },
-  }]))
+  const accountingDetails = new Map(accountingRows.map((entry) => {
+    const dailyCost = entry.id === dailyCostId || entry.id === voidedDailyCostId
+    return [entry.id, {
+      ...entry,
+      reversed_by: null,
+      lines: [
+        { position: 1, account_code: 'PURCHASE_COST', side: 'debit', amount: dailyCost ? '2300' : '12345' },
+        { position: 2, account_code: 'STAFF_ADVANCE_PAYABLE', side: 'credit', amount: dailyCost ? '2300' : '12345' },
+      ],
+      metadata: dailyCost
+        ? { schema: 1, data: { template: 'daily_cost', category: { id: 'purchase', label: '物料采购', account_code: 'PURCHASE_COST' }, items: [{ name: '牛肉', quantity: '2' }] } }
+        : { schema: 1, data: { template: 'hq_delivery_purchase', sourceNumber: 'DEL-001', supplierName: '牛顺总部', freightMinor: '345', items: [{ name: '牛肉', quantity: '20', unit: 'kg', storePriceMinorPerKg: '600', lineMinor: '12000' }] } },
+    }]
+  }))
   const counterVersion = options.freshCancelVersion ? 'b'.repeat(64) : version
   const counterView = () => ({ counter: { uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, enabled: true }, session: null, ordersVisible: true, orders: [reportingOrder], openAmount: 0, orderedAmount: 1590, openOrderCount: 0, currency: 'CNY', canEnd: true, version: counterVersion, paymentHold: false })
   await page.route('**/api/**', async (route) => {
@@ -722,6 +729,41 @@ test('daily report shows net collection by day with month and custom date naviga
   await page.getByRole('button', { name: '返回经营数据', exact: true }).click()
   await expect(page.getByRole('heading', { name: '经营数据', exact: true })).toBeVisible()
   await expect(page).toHaveURL(/view=reports/)
+})
+
+test('saved reporting day adapts report month range and daily report cycle', async ({ page }) => {
+  await mockApi(page)
+  await login(page, '/', 'tables')
+  await page.getByRole('navigation').getByRole('button', { name: '我的', exact: true }).click()
+  const reportingDaySelect = page.getByLabel('统计日', { exact: true })
+  await reportingDaySelect.selectOption('10')
+  await expect(reportingDaySelect).toHaveValue('10')
+
+  const storeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const [year, month, day] = storeToday.split('-').map(Number)
+  const lastDay = (valueYear: number, valueMonth: number) => new Date(Date.UTC(valueYear, valueMonth, 0)).getUTCDate()
+  const effectiveCutoff = Math.min(10, lastDay(year!, month!))
+  let startYear = year!
+  let startMonth = month!
+  if (day! < effectiveCutoff) {
+    startMonth -= 1
+    if (startMonth === 0) { startMonth = 12; startYear -= 1 }
+  }
+  const startDate = `${startYear}-${String(startMonth).padStart(2, '0')}-${String(Math.min(10, lastDay(startYear, startMonth))).padStart(2, '0')}`
+  const nextYear = startMonth === 12 ? startYear + 1 : startYear
+  const nextMonth = startMonth === 12 ? 1 : startMonth + 1
+  const nextStart = new Date(Date.UTC(nextYear, nextMonth - 1, Math.min(10, lastDay(nextYear, nextMonth))))
+  nextStart.setUTCDate(nextStart.getUTCDate() - 1)
+  const endDate = nextStart.toISOString().slice(0, 10)
+  const shortDate = (key: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: '2-digit', day: '2-digit' }).format(new Date(`${key}T12:00:00Z`))
+
+  await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
+  await page.getByRole('button', { name: '本月', exact: true }).click()
+  await expect(page.locator('.report-window-label')).toContainText(`${shortDate(startDate)} 00:00:00 - ${shortDate(endDate)} 23:59:59`)
+
+  await page.getByRole('button', { name: '日线报表', exact: true }).click()
+  await expect(page.getByLabel('选择月份', { exact: true })).toHaveValue(startDate.slice(0, 7))
+  await expect(page.locator('.daily-report-period-label')).toContainText(`${startDate} — ${endDate}`)
 })
 
 test('kitchen-only staff toggle sold-out products with product edit permission', async ({ page }) => {
@@ -1624,14 +1666,58 @@ test('cost analysis opens first and integrates fixed costs with headquarters pur
 
   await page.reload()
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
-  await expect(page.locator('.cost-break-grid > div').filter({ hasText: '今日固定成本分摊' })).toContainText('5.00')
-  await expect(page.locator('.cost-break-grid > div').filter({ hasText: '今日固定成本分摊' })).not.toContainText('CNY')
+  const costGrid = page.locator('.cost-break-grid')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月固定成本' })).toContainText('5.00')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月固定成本' })).not.toContainText('CNY')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月日常成本' })).toContainText('23.00')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月肉类采购成本' })).toContainText('123.45')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月总成本' })).toContainText('151.45')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月营业额' })).toContainText('15.90')
+  await expect(costGrid.locator('> div').filter({ hasText: '当前状态' })).toContainText('未到保本线')
+  await expect(costGrid.locator('> div').filter({ hasText: '盈利金额' })).toContainText('0.00')
+  await expect(costGrid.locator('> div').filter({ hasText: '保本差额' })).toContainText('135.55')
   await expect(page.locator('.cost-hero')).not.toContainText('CNY')
+  await expect(page.getByText('已过账净额', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('有效草稿', { exact: true })).toHaveCount(0)
 
   await tabs.nth(1).click()
   await expect(page.getByText('牛顺总部送货', { exact: true })).toBeVisible()
   await expect(page.getByText('DEL-001', { exact: true })).toBeVisible()
   await expect(page.getByText('日常采购', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('作废采购', { exact: true })).toHaveCount(0)
+  const purchaseRow = page.locator('.daily-cost-list > li').filter({ hasText: '牛顺总部送货' })
+  await purchaseRow.getByRole('button', { name: '查看凭证详情', exact: true }).click()
+  const voucherDialog = page.getByRole('dialog', { name: '凭证详情', exact: true })
+  await expect(voucherDialog.locator('.cost-voucher-hero')).toContainText('牛顺总部送货')
+  await expect(voucherDialog.locator('.cost-voucher-hero')).toContainText('J-001')
+  await expect(voucherDialog.locator('.cost-voucher-table')).toContainText('PURCHASE_COST')
+  await expect(voucherDialog.locator('.cost-voucher-table')).toContainText('物料采购')
+  await expect(voucherDialog.locator('.cost-voucher-facts')).toContainText('DEL-001')
+  await expect(voucherDialog.locator('.cost-voucher-facts')).toContainText('牛顺总部')
+  const purchaseItemsTable = voucherDialog.locator('.cost-voucher-items-table')
+  await expect(purchaseItemsTable.locator('thead th')).toHaveText(['品名', '数量', '单价', '小计'])
+  await expect(purchaseItemsTable.locator('tbody tr').first().locator('td')).toHaveText(['牛肉', '20 kg', '6.00/kg', '120.00'])
+  await expect(purchaseItemsTable.locator('.cost-voucher-freight-row')).toContainText('运费')
+  await expect(purchaseItemsTable.locator('.cost-voucher-freight-row')).toContainText('3.45')
+  await expect(purchaseItemsTable.locator('tfoot tr').last()).toContainText('合计')
+  await expect(purchaseItemsTable.locator('tfoot tr').last()).toContainText('123.45')
+  await voucherDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+  await tabs.nth(2).click()
+  await expect(page.getByText('日常采购', { exact: true })).toBeVisible()
+  await expect(page.getByText('作废日常采购', { exact: true })).toHaveCount(0)
+  const dailyRow = page.locator('.daily-cost-list > li').filter({ hasText: '日常采购' })
+  await dailyRow.getByRole('button', { name: '查看凭证详情', exact: true }).click()
+  const dailyDialog = page.getByRole('dialog', { name: '凭证详情', exact: true })
+  await expect(dailyDialog.locator('.cost-voucher-hero')).toContainText('日常采购')
+  await expect(dailyDialog.locator('.cost-voucher-facts')).toContainText('物料采购')
+  const dailyItemsTable = dailyDialog.locator('.cost-voucher-items-table')
+  await expect(dailyItemsTable.locator('thead th')).toHaveText(['品名', '数量', '单价', '小计'])
+  await expect(dailyItemsTable.locator('tbody tr').first().locator('td')).toHaveText(['牛肉', '2', '—', '—'])
+  await expect(dailyItemsTable.locator('tfoot')).toContainText('合计')
+  await expect(dailyItemsTable.locator('tfoot')).toContainText('23.00')
+  await expect(dailyDialog.locator('.cost-voucher-table').filter({ hasText: 'PURCHASE_COST' })).toBeVisible()
+  await dailyDialog.getByRole('button', { name: '关闭', exact: true }).click()
 })
 
 test('redesigned workspace remains usable across phone, tablet and desktop layouts', async ({ page }) => {

@@ -5,7 +5,7 @@ import type {
 } from '../../src/staff/adapters/store-ledger'
 import {
   isHeadquartersPurchaseDetail, journalVoucherAmountMinor, loadHeadquartersPurchaseVouchers,
-  summarizeHeadquartersPurchaseVouchers,
+  summarizeHeadquartersPurchaseVouchers, summarizeMonthlyPurchaseCost, type HeadquartersPurchaseVoucher,
 } from '../../src/staff/cost-ledger'
 
 const STORE = '00000000-0000-4000-8000-000000000001'
@@ -42,6 +42,14 @@ function detail(value: number, overrides: Partial<StoreLedgerJournalDetail> = {}
 
 function detailResult(...entries: StoreLedgerJournalDetail[]) {
   return new Map(entries.map(entry => [entry.id, { ok: true as const, detail: entry }]))
+}
+
+function purchaseVoucher(id: string, overrides: Partial<HeadquartersPurchaseVoucher> = {}): HeadquartersPurchaseVoucher {
+  return {
+    id, accountingDate: DATE, summary: '总部送货', state: 'posted', origin: 'manual', number: null, revision: 1,
+    reversalOf: null, amountMinor: '12345', sourceNumber: null, deliveryDate: null, supplierName: null,
+    itemNames: [], incomplete: false, ...overrides,
+  }
 }
 
 describe('headquarters purchase voucher recognition', () => {
@@ -99,6 +107,23 @@ describe('headquarters purchase voucher recognition', () => {
       supplierName: '牛顺总部', itemNames: ['牛肉'], incomplete: false,
     })
     expect(result.vouchers[1]).toMatchObject({ origin: 'reversal', reversalOf: purchase.id, amountMinor: '12345' })
+  })
+
+  it('sums valid monthly purchase costs and nets reversals while excluding voided and out-of-range vouchers', () => {
+    const result = summarizeMonthlyPurchaseCost([
+      purchaseVoucher(uuid(1), { amountMinor: '12000' }),
+      purchaseVoucher(uuid(2), { accountingDate: '2026-12-20', origin: 'reversal', amountMinor: '2000' }),
+      purchaseVoucher(uuid(3), { state: 'voided', amountMinor: '99999' }),
+      purchaseVoucher(uuid(4), { accountingDate: '2026-11-30', amountMinor: '88888' }),
+      purchaseVoucher(uuid(5), { accountingDate: '2026-11-01', amountMinor: '77777' }),
+    ], '2026-12-01', '2026-12-31')
+    expect(result).toEqual({ count: 2, complete: true, amountMinor: '10000' })
+
+    const incomplete = summarizeMonthlyPurchaseCost([
+      purchaseVoucher(uuid(6), { amountMinor: '500' }),
+      purchaseVoucher(uuid(7), { amountMinor: null, incomplete: true }),
+    ], '2026-12-01', '2026-12-31')
+    expect(incomplete).toEqual({ count: 2, complete: false, amountMinor: null })
   })
 
   it('marks duplicate rows and unreconciled details as incomplete', () => {

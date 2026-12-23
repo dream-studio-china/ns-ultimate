@@ -1,22 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, ChevronRight, Landmark, ReceiptText, Store, WalletCards } from 'lucide-react'
-import { ApiError, type ApiClient } from '../api/client'
+import type { ApiClient } from '../api/client'
 import {
   LedgerDataIncompleteError,
   loadAllJournalDetails,
   loadBookDraftJournalDetails,
-  readAllManageInvoices,
-  readAllManageOrders,
   type BookDraftJournalDetails,
 } from '../api/finance'
 import { trustedAttachmentOrigins } from '../api/media'
 import {
   summarizeHeadquartersCost,
-  summarizeHeadquartersRevenue,
   type HeadquartersCostSummary,
-  type HeadquartersRevenueSummary,
 } from '../domain/headquarters'
-import { analyzeStorePeriod, type AnalyzedPeriod } from '../domain/reconciliation'
+import { analyzeStorePeriod, metadataTemplate, type AnalyzedPeriod } from '../domain/reconciliation'
 import { formatDisplayDate, formatMoney, isIsoDate, localToday, monthStart } from '../domain/money'
 import type { BoundStore, FinanceWorkspace, JournalDetail, JournalListStateFilter, PurchaseEntryMode } from '../domain/ledger'
 import { filterJournalList } from '../domain/ledger'
@@ -43,33 +39,9 @@ interface HomeProps {
 const EMPTY_HQ_DETAILS: Awaited<ReturnType<typeof loadAllJournalDetails>> = { details: [], complete: false, unknownIds: [], tooMany: false }
 const EMPTY_DRAFTS: BookDraftJournalDetails = { details: [], complete: false, failedIds: [], tooMany: false }
 
-function incompleteRevenue(reason: string): HeadquartersRevenueSummary {
-  return {
-    complete: false,
-    reason,
-    orderCount: 0,
-    missingItemOrderIds: [],
-    grossAmountMinor: null,
-    discountAmountMinor: null,
-    refundAmountMinor: null,
-    netAmountMinor: null,
-  }
-}
-
 function guarded<T>(promise: Promise<T>, fallback: T): Promise<{ value: T; complete: boolean }> {
   return promise.then((value) => ({ value, complete: true })).catch((error: unknown) => {
     if (error instanceof LedgerDataIncompleteError) return { value: fallback, complete: false }
-    throw error
-  })
-}
-
-function guardedOptional<T>(promise: Promise<T>, fallback: T): Promise<{ value: T; complete: boolean }> {
-  return promise.then((value) => ({ value, complete: true })).catch((error: unknown) => {
-    if (error instanceof LedgerDataIncompleteError) return { value: fallback, complete: false }
-    if (error instanceof ApiError) {
-      if (error.kind === 'aborted' || error.kind === 'unauthorized') throw error
-      return { value: fallback, complete: false }
-    }
     throw error
   })
 }
@@ -106,8 +78,8 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
   const [hqDetails, setHqDetails] = useState<JournalDetail[]>([])
   const [hqIncomplete, setHqIncomplete] = useState(false)
   const [hqTooMany, setHqTooMany] = useState(false)
-  const [headquartersRevenue, setHeadquartersRevenue] = useState<HeadquartersRevenueSummary | null>(null)
   const [headquartersCost, setHeadquartersCost] = useState<HeadquartersCostSummary | null>(null)
+  const [storePurchaseCost, setStorePurchaseCost] = useState<HeadquartersCostSummary | null>(null)
   const [costSheetOpen, setCostSheetOpen] = useState(false)
   const [storeDetails, setStoreDetails] = useState<JournalDetail[]>([])
   const [storeComplete, setStoreComplete] = useState(true)
@@ -129,42 +101,49 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
       const params = { from: range.from, to: range.to }
       if (scope === 'hq') {
         const options = { signal }
-        const [hqLoaded, ordersLoaded, invoicesLoaded, draftsLoaded] = await Promise.all([
+        // Headquarters revenue overview (management orders/invoices) is temporarily disabled.
+        const [hqLoaded, draftsLoaded] = await Promise.all([
           guarded(loadAllJournalDetails(client, bookId, null, params, { ...options, concurrency: 4, maxRows: 2000 }), EMPTY_HQ_DETAILS),
-          guardedOptional(readAllManageOrders(client, options), []),
-          guardedOptional(readAllManageInvoices(client, options), []),
           guarded(loadBookDraftJournalDetails(client, bookId, params, { ...options, concurrency: 4, maxRows: 2000 }), EMPTY_DRAFTS),
         ])
         if (signal?.aborted || sequence !== requestSeq.current) return
         const hqResult = hqLoaded.value
-        setHqDetails(hqResult.tooMany ? [] : hqResult.details)
+        const hqComplete = hqLoaded.complete && hqResult.complete && !hqResult.tooMany
+        const hqDetailsLoaded = hqResult.tooMany ? [] : hqResult.details
+        setHqDetails(hqDetailsLoaded)
         setHqTooMany(hqResult.tooMany)
-        setHqIncomplete(!hqLoaded.complete || !hqResult.complete || hqResult.tooMany)
+        setHqIncomplete(!hqComplete)
 
-        const revenueWindow = {
-          from: range.from,
-          to: range.to,
-          timezone: book.timezone,
-          currency: book.currency,
-          storeUuids: workspace.store_uuids,
-        }
-        setHeadquartersRevenue(ordersLoaded.complete && invoicesLoaded.complete
-          ? summarizeHeadquartersRevenue({ orders: ordersLoaded.value, invoices: invoicesLoaded.value, window: revenueWindow })
-          : incompleteRevenue('load_incomplete'))
-
-        const drafts = draftsLoaded.value
         const cost = summarizeHeadquartersCost({
-          details: drafts.details,
+          details: hqDetailsLoaded,
           accounts: workspace.accounts,
           from: range.from,
           to: range.to,
         })
-        setHeadquartersCost(draftsLoaded.complete
+        setHeadquartersCost(hqComplete
           ? cost
           : {
               ...cost,
               complete: false,
-              reason: drafts.tooMany ? 'too_many_rows' : cost.reason ?? 'journal_detail_unavailable',
+              reason: cost.reason ?? (hqResult.tooMany ? 'too_many_rows' : 'journal_detail_unavailable'),
+              totalCostMinor: null,
+            })
+
+        const drafts = draftsLoaded.value
+        const storePurchaseDrafts = drafts.details.filter((detail) =>
+          typeof detail.store_uuid === 'string' && metadataTemplate(detail.metadata) === 'delivery_cost')
+        const storeCost = summarizeHeadquartersCost({
+          details: storePurchaseDrafts,
+          accounts: workspace.accounts,
+          from: range.from,
+          to: range.to,
+        })
+        setStorePurchaseCost(draftsLoaded.complete && !drafts.tooMany
+          ? storeCost
+          : {
+              ...storeCost,
+              complete: false,
+              reason: drafts.tooMany ? 'too_many_rows' : storeCost.reason ?? 'journal_detail_unavailable',
               totalCostMinor: null,
             })
         setStoreDetails([])
@@ -177,8 +156,8 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
         setStoreTooMany(result.tooMany)
         setHqDetails([])
         setHqTooMany(false)
-        setHeadquartersRevenue(null)
         setHeadquartersCost(null)
+        setStorePurchaseCost(null)
         setCostSheetOpen(false)
         setAnalysis(result.tooMany ? null : analyzeStorePeriod(result.details, {
           from: range.from,
@@ -193,14 +172,14 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
       setError(cause)
       setHqDetails([])
       setHqTooMany(false)
-      setHeadquartersRevenue(null)
       setHeadquartersCost(null)
+      setStorePurchaseCost(null)
       setStoreDetails([])
       setAnalysis(null)
     } finally {
       if (!signal?.aborted && sequence === requestSeq.current) setLoading(false)
     }
-  }, [bookId, client, range.from, range.to, scope, storeUuid, workspace.accounts, workspace.store_uuids])
+  }, [bookId, client, range.from, range.to, scope, storeUuid, workspace.accounts])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -220,8 +199,14 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
   const activeCount = storeDetails.filter((row) => row.state !== 'voided').length
   const stateLabels: Record<StateFilter, MessageKey> = { all: 'allStates', draft: 'stateDraft', posted: 'statePosted' }
   const accountOptions = useMemo(() => [...workspace.accounts].sort((left, right) => left.code.localeCompare(right.code)), [workspace.accounts])
-  const revenueComplete = headquartersRevenue?.complete === true
   const costComplete = headquartersCost?.complete === true
+  const storeCostComplete = storePurchaseCost?.complete === true
+  const headquartersProfitMinor = costComplete && storeCostComplete
+    && headquartersCost?.totalCostMinor !== null && headquartersCost?.totalCostMinor !== undefined
+    && storePurchaseCost?.totalCostMinor !== null && storePurchaseCost?.totalCostMinor !== undefined
+    ? storePurchaseCost.totalCostMinor - headquartersCost.totalCostMinor
+    : null
+  const headquartersProfitComplete = headquartersProfitMinor !== null
   const costDrafts = headquartersCost?.drafts ?? []
   const accountsByCode = useMemo(() => new Map(workspace.accounts.map((account) => [account.code, account])), [workspace.accounts])
   const storeNames = useMemo(() => new Map((workspace.stores ?? []).map((entry) => [entry.uuid, entry.name ? `${entry.name}${entry.code ? ` · ${entry.code}` : ''}` : entry.uuid])), [workspace.stores])
@@ -279,39 +264,62 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
       {scope === 'store' && storeIncomplete && <Notice tone="warn" title={t('incompleteAttribution')}>
         {storeTooMany ? t('tooManyRows') : t('incompleteAttributionHint')}
       </Notice>}
+      {/* Revenue metrics (gross revenue, discounts, refunds, net received) are temporarily hidden and the management order and payment invoice endpoints are not called
       {scope === 'hq' && headquartersRevenue && !headquartersRevenue.complete && <Notice tone="warn" title={t('revenueDataIncomplete')}>
         {t('revenueDataIncompleteHint')}
       </Notice>}
+      */}
       {scope === 'hq' && headquartersCost && !headquartersCost.complete && <Notice tone="warn" title={t('costDataIncomplete')}>
         {t('costDataIncompleteHint')}
       </Notice>}
-      {scope === 'hq' ? <div className="metric-grid">
-        <div className="metric-card card">
-          <span className="metric-label">{t('totalRevenue')}</span>
-          <strong className="money-value">{showMoney(headquartersRevenue?.grossAmountMinor, revenueComplete)}</strong>
-          <small>{t('paidOrderCount', { count: headquartersRevenue?.orderCount ?? 0 })}</small>
+      {scope === 'hq' && storePurchaseCost && !storePurchaseCost.complete && <Notice tone="warn" title={t('storeCostDataIncomplete')}>
+        {t('storeCostDataIncompleteHint')}
+      </Notice>}
+      {scope === 'hq' ? <>
+        {/* Revenue metrics are temporarily hidden
+        <div className="metric-grid">
+          <div className="metric-card card">
+            <span className="metric-label">{t('totalRevenue')}</span>
+            <strong className="money-value">{showMoney(headquartersRevenue?.grossAmountMinor, revenueComplete)}</strong>
+            <small>{t('paidOrderCount', { count: headquartersRevenue?.orderCount ?? 0 })}</small>
+          </div>
+          <div className="metric-card card">
+            <span className="metric-label">{t('discountAmount')}</span>
+            <strong className="money-value">{showMoney(headquartersRevenue?.discountAmountMinor, revenueComplete)}</strong>
+            <small>{t('discountHint')}</small>
+          </div>
+          <div className="metric-card card">
+            <span className="metric-label">{t('refundAmount')}</span>
+            <strong className="money-value">{showMoney(headquartersRevenue?.refundAmountMinor, revenueComplete)}</strong>
+            <small>{t('refundHint')}</small>
+          </div>
+          <div className="metric-card card highlight">
+            <span className="metric-label">{t('netRevenue')}</span>
+            <strong className="money-value">{showMoney(headquartersRevenue?.netAmountMinor, revenueComplete)}</strong>
+            <small>{t('netRevenueHint')}</small>
+          </div>
         </div>
-        <div className="metric-card card">
-          <span className="metric-label">{t('discountAmount')}</span>
-          <strong className="money-value">{showMoney(headquartersRevenue?.discountAmountMinor, revenueComplete)}</strong>
-          <small>{t('discountHint')}</small>
+        */}
+        <div className="metric-grid">
+          <button type="button" className="metric-card card metric-button" disabled={!headquartersCost} onClick={() => setCostSheetOpen(true)}>
+            <span className="metric-label metric-action-label">{t('totalCost')}<ChevronRight size={16} aria-hidden="true" /></span>
+            <strong className="money-value">{showMoney(headquartersCost?.totalCostMinor, costComplete)}</strong>
+            <small>{costComplete ? t('draftCostHint', { count: headquartersCost?.draftCount ?? 0 }) : t('costDataIncomplete')}</small>
+          </button>
+          <div className="metric-card card">
+            <span className="metric-label">{t('storePurchaseCost')}</span>
+            <strong className="money-value">{showMoney(storePurchaseCost?.totalCostMinor, storeCostComplete)}</strong>
+            <small>{storeCostComplete ? t('storePurchaseCostHint', { count: storePurchaseCost?.draftCount ?? 0 }) : t('storeCostDataIncomplete')}</small>
+          </div>
         </div>
-        <div className="metric-card card">
-          <span className="metric-label">{t('refundAmount')}</span>
-          <strong className="money-value">{showMoney(headquartersRevenue?.refundAmountMinor, revenueComplete)}</strong>
-          <small>{t('refundHint')}</small>
+        <div className="metric-grid">
+          <div className="metric-card card">
+            <span className="metric-label">{t('headquartersPurchaseProfit')}</span>
+            <strong className="money-value">{showMoney(headquartersProfitMinor, headquartersProfitComplete)}</strong>
+            <small>{t('headquartersPurchaseProfitHint')}</small>
+          </div>
         </div>
-        <div className="metric-card card highlight">
-          <span className="metric-label">{t('netRevenue')}</span>
-          <strong className="money-value">{showMoney(headquartersRevenue?.netAmountMinor, revenueComplete)}</strong>
-          <small>{t('netRevenueHint')}</small>
-        </div>
-        <button type="button" className="metric-card card metric-button" disabled={!headquartersCost} onClick={() => setCostSheetOpen(true)}>
-          <span className="metric-label metric-action-label">{t('totalCost')}<ChevronRight size={16} aria-hidden="true" /></span>
-          <strong className="money-value">{showMoney(headquartersCost?.totalCostMinor, costComplete)}</strong>
-          <small>{costComplete ? t('draftCostHint', { count: headquartersCost?.draftCount ?? 0 }) : t('costDataIncomplete')}</small>
-        </button>
-      </div> : <div className="metric-grid">
+      </> : <div className="metric-grid">
         <div className="metric-card card">
           <span className="metric-label">{t('activeRecords')}</span>
           <strong>{storeMetricsAvailable ? activeCount : '—'}</strong>

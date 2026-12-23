@@ -1012,20 +1012,6 @@ function defaultRuleLines(entries: RuleCatalogEntry[], participantCount: number,
   })
 }
 
-function mergeModeLines(lines: ModeCartLine[]): ModeCartLine[] {
-  const merged = new Map<string, ModeCartLine>()
-  for (const line of lines) {
-    const current = merged.get(line.uuid)
-    merged.set(line.uuid, current ? {
-      ...current,
-      quantity: Math.min(99, current.quantity + line.quantity),
-      ruleUuids: [...new Set([...current.ruleUuids, ...line.ruleUuids])],
-      locked: current.locked || line.locked,
-    } : { ...line })
-  }
-  return [...merged.values()]
-}
-
 function ModeRuleGuide({ mode, lines, issues }: { mode: DiningMode; lines: DiningLine[]; issues: DiningRuleIssue[] }) {
   const { t } = useI18n()
   if (!mode.rules.length) return null
@@ -1665,7 +1651,8 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
     () => resolveTableDiningMode(table, access.store.settings?.diningModes),
     [access.store.settings?.diningModes, table],
   )
-  const diningMode = useDiningModeState(access.store.settings?.diningModes, access.store.timezone, boundDiningMode)
+  // Only reuse a mode already recorded on the table; never bind a new mode implicitly.
+  const diningMode = useDiningModeState(access.store.settings?.diningModes, access.store.timezone, boundDiningMode, false)
   const ruleCatalog = useRuleCatalog(api, access.store.code, isAdd ? null : diningMode.selected)
   const [items, setItems] = useState<ModernCartLine[]>(initialLines)
   const [notes, setNotes] = useState(order?.notes ?? '')
@@ -1687,17 +1674,12 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
   }), [isAdd, manualQuantities, participantCount, removedRules, ruleCatalog.items])
   const orderLines = useMemo(() => mergeModernLines([...ruleLines, ...items]), [items, ruleLines])
   const issues = isAdd ? [] : validateDiningRules(diningMode.selected, orderLines)
-  const load = useCallback(async (page: number) => {
-    if (isAdd) {
-      const result = await api.legacyCatalogAll('', access.store.code, undefined, true)
-      return { ...result, items: result.items.map((item) => ({ ...item, specificationUuid: item.uuid, specificationName: item.name })) }
-    }
-    if (diningMode.configured && diningMode.selected) {
-      const result = await api.legacyCatalogAll('', access.store.code, diningMode.selected.catalog)
-      return { ...result, items: result.items.map((item) => ({ ...item, specificationUuid: item.uuid, specificationName: item.name })) }
-    }
-    return api.orderableCatalog(page)
-  }, [access.store.code, api, diningMode.configured, diningMode.selected, isAdd])
+  const load = useCallback(async (_page: number) => {
+    // Orders without a recorded dining mode can add any sellable product across all categories.
+    const catalog = !isAdd && diningMode.selected ? diningMode.selected.catalog : undefined
+    const result = await api.legacyCatalogAll('', access.store.code, catalog, true)
+    return { ...result, items: result.items.map((item) => ({ ...item, specificationUuid: item.uuid, specificationName: item.name })) }
+  }, [access.store.code, api, diningMode.selected, isAdd])
   const menu = usePage(load, isAdd || !diningMode.configured || Boolean(diningMode.selected))
   const categories = useMemo(() => categoryOptions(menu.items as LegacyCatalogItem[], t('uncategorized')), [menu.items, t])
   const visibleMenu = useMemo(() => {
@@ -1841,9 +1823,6 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
     setItems((current) => current.some((line) => line.uuid === item.uuid)
       ? current.map((line) => line.uuid === item.uuid ? { ...line, quantity: Math.min(99, line.quantity + 1) } : line)
       : [...current, { ...item, quantity: 1 }])
-  }
-  const clearItem = (specificationUuid: string) => {
-    setItems((current) => current.filter((item) => item.uuid !== specificationUuid))
   }
   const decreaseItem = (specificationUuid: string) => {
     setItems((current) => current.flatMap((item) => {
