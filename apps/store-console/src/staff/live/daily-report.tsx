@@ -8,8 +8,9 @@ import {
   dailyReportCalendarMarker,
   isValidReportDateTimeRange,
   loadTradeReportingOrders,
-  reportMonthKey,
-  reportMonthRange,
+  reportDateKey,
+  reportingCycle,
+  reportingMonthRange,
   shiftReportMonth,
   summarizeDailyReport,
   summarizeReport,
@@ -17,6 +18,7 @@ import {
   type DailyReportCalendarMarkerName,
 } from '../reporting'
 import { PageHeading, usePage } from './ui'
+import { useReportingDay } from './use-reporting-day'
 
 type PeriodMode = 'month' | 'custom'
 
@@ -38,19 +40,26 @@ function monthDate(month: string): Date {
 
 export function LiveDailyReport({ api, access, onBack }: { api: StoreApi; access: StoreAccess; onBack: () => void }) {
   const { t, locale } = useI18n()
-  const initialMonth = reportMonthKey(new Date(), access.store.timezone)
-  const initialRange = reportMonthRange(initialMonth)
+  const reportingDay = useReportingDay(access.store.uuid)
+  const currentMonth = useMemo(() => reportingCycle(reportDateKey(new Date(), access.store.timezone), reportingDay).start.slice(0, 7), [access.store.timezone, reportingDay])
+  const initialRange = useMemo(() => reportingMonthRange(currentMonth, reportingDay), [currentMonth, reportingDay])
   const [mode, setMode] = useState<PeriodMode>('month')
-  const [month, setMonth] = useState(initialMonth)
+  const [month, setMonth] = useState(currentMonth)
   const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(initialRange)
   const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(initialRange)
+  useEffect(() => {
+    setMonth(currentMonth)
+    setCustomDraft(initialRange)
+    setCustomApplied(initialRange)
+    setMode('month')
+  }, [currentMonth, initialRange, reportingDay])
   const load = useCallback(async () => ({
     items: await loadTradeReportingOrders(api),
     page: 1,
     hasNext: false,
   }), [api])
   const list = usePage(load)
-  const range = useMemo(() => mode === 'month' ? reportMonthRange(month) : customApplied, [customApplied, mode, month])
+  const range = useMemo(() => mode === 'month' ? reportingMonthRange(month, reportingDay) : customApplied, [customApplied, mode, month, reportingDay])
   const customRange = useMemo(() => allDayDateRange(customDraft.startDate, customDraft.endDate), [customDraft.endDate, customDraft.startDate])
   const customValid = isValidReportDateTimeRange(customRange) && customDraft.startDate <= customDraft.endDate
   const settledOrders = useMemo(() => summarizeReport(list.items, 'custom', 1, new Date(), access.store.timezone, range).settledOrders, [access.store.timezone, list.items, range])
@@ -77,12 +86,15 @@ export function LiveDailyReport({ api, access, onBack }: { api: StoreApi; access
   const rangeLabel = range.startDate === range.endDate
     ? new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(new Date(`${range.startDate}T12:00:00Z`))
     : `${range.startDate} — ${range.endDate}`
+  const periodLabel = mode === 'month'
+    ? reportingDay === 1 ? monthLabel : `${monthLabel} · ${rangeLabel}`
+    : rangeLabel
   const dayLabel = (date: string) => new Intl.DateTimeFormat(locale, { month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`))
   const weekdayLabel = (date: string) => new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`))
   const changeMonth = (amount: number) => {
     const next = shiftReportMonth(month, amount)
     setMonth(next)
-    setCustomDraft(reportMonthRange(next))
+    setCustomDraft(reportingMonthRange(next, reportingDay))
     setMode('month')
   }
   const ready = !list.loading && !refunds.loading
@@ -114,7 +126,7 @@ export function LiveDailyReport({ api, access, onBack }: { api: StoreApi; access
         </div>
         {!customValid && <p className="report-date-range-error" role="alert">{t('reportInvalidRange')}</p>}
       </form>
-      <p className="daily-report-period-label">{mode === 'month' ? monthLabel : rangeLabel}</p>
+      <p className="daily-report-period-label">{periodLabel}</p>
     </section>
 
     {list.error && <div className="workspace-error" role="alert"><AlertCircle size={20} /><p>{t(list.error)}</p></div>}

@@ -178,6 +178,38 @@ async function loadDetails(api: StoreApi, ids: readonly string[]): Promise<Map<s
   return results
 }
 
+export type MonthlyPurchaseCost = {
+  count: number
+  complete: boolean
+  amountMinor: string | null
+}
+
+/**
+ * Net valid headquarters-purchase cost for an inclusive accounting-date range.
+ * Reversal vouchers reduce the purchase cost; voided vouchers are excluded.
+ */
+export function summarizeMonthlyPurchaseCost(
+  vouchers: readonly HeadquartersPurchaseVoucher[],
+  from: string,
+  to: string,
+): MonthlyPurchaseCost {
+  let count = 0
+  let complete = true
+  let total = 0n
+  for (const voucher of vouchers) {
+    if (voucher.state === 'voided') continue
+    if (voucher.accountingDate < from || voucher.accountingDate > to) continue
+    count += 1
+    if (voucher.incomplete || voucher.amountMinor === null) {
+      complete = false
+      continue
+    }
+    const amount = BigInt(voucher.amountMinor)
+    total += voucher.origin === 'reversal' ? -amount : amount
+  }
+  return { count, complete, amountMinor: complete ? total.toString() : null }
+}
+
 export async function loadHeadquartersPurchaseVouchers(api: StoreApi): Promise<{ vouchers: HeadquartersPurchaseVoucher[]; complete: boolean }> {
   let last: { vouchers: HeadquartersPurchaseVoucher[]; complete: boolean } = { vouchers: [], complete: false }
   for (let pass = 0; pass < 2; pass += 1) {

@@ -8,6 +8,9 @@ const productId = '10000000-0000-4000-8000-000000000005'
 const categoryId = '10000000-0000-4000-8000-000000000006'
 const soldOutSpecId = '10000000-0000-4000-8000-000000000014'
 const soldOutProductId = '10000000-0000-4000-8000-000000000015'
+const drinksCategoryId = '10000000-0000-4000-8000-000000000016'
+const teaProductId = '10000000-0000-4000-8000-000000000017'
+const teaSpecId = '10000000-0000-4000-8000-000000000018'
 const invoiceId = '10000000-0000-4000-8000-000000000007'
 const excludedCategoryId = '10000000-0000-4000-8000-000000000008'
 const orderId = '10000000-0000-4000-8000-000000000009'
@@ -89,6 +92,7 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
     if (path === '/api/v1/app/products') {
       const products: Record<string, unknown>[] = [{ id: 1, uuid: productId, name: 'Soup', status: 'active', recommendationLevel: options.recommended ? 2 : 0, metadata: null, category: { id: 1, uuid: categoryId, name: 'Menu', enabled: true }, specifications: [{ id: 1, uuid: specId, name: 'Regular', price: 1590, status: 'active', sort: 0 }] }]
       if (options.soldOutProduct) products.push({ id: 2, uuid: soldOutProductId, name: 'Sold out Special', status: 'active', recommendationLevel: 0, isSoldout: true, metadata: null, category: { id: 1, uuid: categoryId, name: 'Menu', enabled: true }, specifications: [{ id: 2, uuid: soldOutSpecId, name: 'Regular', price: 1990, status: 'active', sort: 0 }] })
+      if (options.restrictedDiningCatalog) products.push({ id: 3, uuid: teaProductId, name: 'Tea', status: 'active', recommendationLevel: 0, metadata: null, category: { id: 2, uuid: drinksCategoryId, name: 'Drinks', enabled: true }, specifications: [{ id: 3, uuid: teaSpecId, name: 'Hot', price: 990, status: 'active', sort: 0 }] })
       return route.fulfill({ json: { code: 0, data: products, paginator: { page: 1, has_next: false } } })
     }
     if (method === 'GET' && path === `/api/v1/public/orders/${orderId}/payment`) return respond({ orderUuid: orderId, invoice: { uuid: invoiceId, status: 'failed' } })
@@ -247,8 +251,11 @@ test('add order navigates in the current page, shows sold-out state, then return
   await expect(page.getByRole('heading', { name: '加单', exact: true })).toBeVisible()
   await expect(page.getByRole('navigation')).toHaveCount(0)
   await expect(page.locator('.standalone-order-editor')).toBeVisible()
+  await expect(page.locator('.dining-mode-picker')).toHaveCount(0)
   // The table mode only exposes an unrelated category, but an add-round still
   // has to offer the store's full sellable catalog.
+  await expect(page.getByRole('button', { name: 'Drinks', exact: true })).toBeVisible()
+  await expect(page.locator('.dining-menu li').filter({ hasText: 'Tea' })).toBeVisible()
   const soldOutRow = page.locator('.dining-menu li').filter({ hasText: 'Sold out Special' })
   await expect(soldOutRow).toHaveClass(/is-sold-out/)
   await expect(soldOutRow.getByText('已售罄', { exact: true })).toBeVisible()
@@ -262,7 +269,29 @@ test('add order navigates in the current page, shows sold-out state, then return
   const postIndex = requests.findIndex((request) => request.path === '/api/v1/app/orders' && request.method === 'POST')
   expect(postIndex).toBeGreaterThanOrEqual(0)
   expect(requests.filter((request) => request.path === '/api/v1/app/orders' && request.method === 'POST')).toHaveLength(1)
+  expect(requests[postIndex]!.body?.metadata).toEqual({ counterUuid: counterId, guests: 3 })
   expect(requests.slice(postIndex + 1).some((request) => request.method === 'GET' && request.path.includes('/counter-operations/counters'))).toBe(true)
+})
+
+test('new ordering does not bind a dining mode and lists every category', async ({ page }) => {
+  const requests = await setup(page, { empty: true, restrictedDiningCatalog: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '点餐', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '点餐', exact: true })).toBeVisible()
+  await expect(page.locator('.dining-mode-picker')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Drinks', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible()
+  await expect(page.locator('.dining-menu li').filter({ hasText: 'Tea' })).toBeVisible()
+  await page.getByRole('button', { name: '加菜 Tea Hot', exact: true }).click()
+  await page.getByRole('button', { name: '增加数量 Tea Hot', exact: true }).click()
+  await expect(page.locator('.dining-menu li').filter({ hasText: 'Tea' }).locator('.dining-product-quantity strong')).toHaveText('×2')
+  await page.getByRole('button', { name: '确认下单', exact: true }).click()
+  await expect(page.getByRole('button', { name: '创建订单', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '创建订单', exact: true }).click()
+  await expect(page.locator('.dining-detail')).toContainText('Window table')
+  const posted = requests.filter((request) => request.path === '/api/v1/app/orders' && request.method === 'POST')
+  expect(posted).toHaveLength(1)
+  expect(posted[0]!.body?.metadata).toEqual({ counterUuid: counterId, guests: 1 })
 })
 
 test('desktop table details can scroll the final order batch fully into view', async ({ page }) => {
