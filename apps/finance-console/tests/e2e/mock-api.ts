@@ -376,9 +376,10 @@ export async function installMockApi(page: Page, options: MockOptions = {}): Pro
         return json(route, { message: 'temporarily_unavailable' }, 503)
       }
       const id = uuid(++nextId)
+      const storeUuid = typeof payload.store_uuid === 'string' ? payload.store_uuid : null
       const journal: MockJournal = {
         id, accounting_date: String(payload.accounting_date), summary: String(payload.summary), origin: 'manual', state: 'draft', revision: 1,
-        number: null, reversal_of: null, store_uuid: String(payload.store_uuid), lines: payload.lines as MockJournal['lines'],
+        number: null, reversal_of: null, store_uuid: storeUuid, lines: payload.lines as MockJournal['lines'],
         attachments: payload.attachments as string[], metadata: payload.metadata as Record<string, unknown>,
       }
       control.journals.push(journal)

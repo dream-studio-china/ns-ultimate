@@ -90,6 +90,22 @@ describe('purchase draft creation', () => {
     expect(compactMetadataBytes(result.metadata)).toBeLessThanOrEqual(8192)
   })
 
+  it('builds an unadjusted headquarters-attributed procurement draft when storeUuid is null', () => {
+    const result = buildPurchaseDraft({ form: form(), book, storeUuid: null, accounts, attachments: [], commandId: command })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.storeTotalMinor).toBe(13750n)
+    expect(result.payload).toMatchObject({
+      origin: 'manual', accounting_date: '2026-12-15', summary: 'HQ purchase D-001 2026-12-15',
+      attachments: [], store_uuid: null, command_id: command, evidence: '',
+      lines: [
+        { account_code: 'PURCHASE_COST', side: 'debit', amount: '13750' },
+        { account_code: 'HQ_CLEARING', side: 'credit', amount: '13750' },
+      ],
+    })
+    expect(result.metadata.data.items[0]).toMatchObject({ name: 'Beef', storePriceMinorPerKg: '5500', lineMinor: '13750' })
+  })
+
   it('adds freight to the purchase total, journal amounts and delivery metadata', () => {
     const result = buildPurchaseDraft({ form: form({ freight: '12.50' }), book, storeUuid, accounts, attachments: [attachment], commandId: command })
     expect(result.ok).toBe(true)

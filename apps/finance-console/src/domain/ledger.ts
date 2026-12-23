@@ -183,7 +183,7 @@ export interface JournalCreatePayload {
   evidence: ''
   attachments: string[]
   metadata: { schema: 1; data: Record<string, unknown> }
-  store_uuid: string
+  store_uuid: string | null
   command_id: string
 }
 
@@ -245,14 +245,15 @@ export function compactMetadataBytes(metadata: unknown): number {
 export function buildPurchaseDraft(input: {
   form: PurchaseFormInput
   book: AccountingBook
-  storeUuid: string
+  storeUuid: string | null
   accounts: LedgerAccount[]
   attachments: string[]
   commandId: string
 }): PurchaseBuildResult {
   const errors: string[] = []
   const { form, book, storeUuid, accounts, attachments, commandId } = input
-  if (!isUuid(storeUuid)) errors.push('store_required')
+  const headquarters = storeUuid === null
+  if (storeUuid !== null && !isUuid(storeUuid)) errors.push('store_required')
   const deliveryNo = form.deliveryNo.trim()
   if (!deliveryNo) errors.push('delivery_no_required')
   else if (byteLength(deliveryNo) > 120) errors.push('delivery_no_too_long')
@@ -344,7 +345,7 @@ export function buildPurchaseDraft(input: {
     },
   }
   if (compactMetadataBytes(metadata) > 8192) return { ok: false, errors: ['metadata_too_large'] }
-  const summary = `Store purchase ${deliveryNo} ${form.deliveryDate}`
+  const summary = `${headquarters ? 'HQ purchase' : 'Store purchase'} ${deliveryNo} ${form.deliveryDate}`
   if (byteLength(summary) > 240) return { ok: false, errors: ['summary_too_long'] }
   const payload: JournalCreatePayload = {
     origin: 'manual',

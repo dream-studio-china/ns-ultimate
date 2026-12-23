@@ -149,30 +149,43 @@ test('defaults to Chinese, persists language choice, separates HQ and store attr
   expect(control.voidBodies).toHaveLength(1)
 })
 
-test('headquarters ledger summarizes period revenue and clickable draft cost details without state controls', async ({ page }) => {
+test('headquarters ledger summarizes purchase costs and clickable draft cost details without state controls', async ({ page }) => {
   const control = await installMockApi(page, {
     journals: [
-      purchaseSeed({ id: uuid(421), accounting_date: '2026-12-11', summary: 'Draft cost A', state: 'draft', number: null }),
+      purchaseSeed({ id: uuid(421), accounting_date: '2026-12-11', summary: 'Draft cost A', state: 'draft', number: null, store_uuid: null }),
       purchaseSeed({ id: uuid(422), accounting_date: '2026-12-12', summary: 'Posted cost ignored', state: 'posted' }),
+      purchaseSeed({
+        id: uuid(423), accounting_date: '2026-12-11', summary: 'Store delivery draft', state: 'draft', number: null,
+        lines: [
+          { account_code: '6401', side: 'debit', amount: '360000' },
+          { account_code: '2202', side: 'credit', amount: '360000' },
+        ],
+      }),
     ],
   })
   await login(page)
   await chooseBookAndScope(page, 'hq')
 
-  const metric = (label: string) => page.locator('.metric-card').filter({ hasText: label }).first()
-  await expect(metric('总营业额').locator('strong')).toHaveText('CNY 100.00')
-  await expect(metric('优惠金额').locator('strong')).toHaveText('CNY 10.00')
-  await expect(metric('退款金额').locator('strong')).toHaveText('CNY 10.00')
-  await expect(metric('实收金额').locator('strong')).toHaveText('CNY 80.00')
+  await expect(page.getByText('总营业额')).toHaveCount(0)
+  await expect(page.getByText('优惠金额')).toHaveCount(0)
+  await expect(page.getByText('退款金额')).toHaveCount(0)
+  await expect(page.getByText('实收金额')).toHaveCount(0)
 
-  const costCard = page.locator('button.metric-card').filter({ hasText: '总成本' })
+  const costCard = page.locator('button.metric-card').filter({ hasText: '总部采购成本' })
   await expect(costCard.locator('strong')).toHaveText('CNY 3,000.00')
   await expect(costCard).toContainText('点击查看 1 张成本凭证')
+  const storeCostCard = page.locator('.metric-card').filter({ hasText: '门店采购成本' }).first()
+  await expect(storeCostCard.locator('strong')).toHaveText('CNY 3,600.00')
+  await expect(storeCostCard).toContainText('1 张门店配送凭证')
+  const profitCard = page.locator('.metric-card').filter({ hasText: '总部采购利润' }).first()
+  await expect(profitCard.locator('strong')).toHaveText('CNY 600.00')
+  await expect(profitCard).toContainText('门店采购成本 − 总部采购成本')
   await costCard.click()
 
   const sheet = page.locator('.sheet-panel').filter({ hasText: '成本凭证明细' })
   await expect(sheet.getByText('Draft cost A')).toBeVisible()
   await expect(sheet.getByText('Posted cost ignored')).toHaveCount(0)
+  await expect(sheet.getByText('Store delivery draft')).toHaveCount(0)
   await expect(sheet.locator('tbody tr').first()).toContainText('6401')
   await expect(sheet.locator('tbody tr').first()).toContainText('Purchase cost')
   await expect(sheet.getByText('CNY 3,000.00').first()).toBeVisible()
@@ -181,11 +194,13 @@ test('headquarters ledger summarizes period revenue and clickable draft cost det
 
   await sheet.getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: '今天', exact: true }).click()
-  await expect(metric('总营业额').locator('strong')).toHaveText('CNY 0.00')
   await expect(costCard.locator('strong')).toHaveText('CNY 0.00')
+  await expect(storeCostCard.locator('strong')).toHaveText('CNY 0.00')
+  await expect(profitCard.locator('strong')).toHaveText('CNY 0.00')
 })
 
-test('headquarters ledger withholds revenue amounts when order or refund data is incomplete', async ({ page }) => {
+// Revenue overview metrics and their management order/invoice reads are temporarily disabled.
+test.skip('headquarters ledger withholds revenue amounts when order or refund data is incomplete', async ({ page }) => {
   await installMockApi(page, { invoices: [headquartersInvoiceSeed({ refundedAmount: -1 })] })
   await login(page)
   await chooseBookAndScope(page, 'hq')
@@ -195,20 +210,18 @@ test('headquarters ledger withholds revenue amounts when order or refund data is
   await expect(revenueCard.locator('strong')).toHaveText('—')
 })
 
-test('headquarters ledger withholds revenue and does not reload-loop when management order access is forbidden', async ({ page }) => {
+test('headquarters overview hides revenue metrics and does not request management order or invoice endpoints', async ({ page }) => {
   const control = await installMockApi(page, { manageStatus: 403 })
   await login(page)
   await chooseBookAndScope(page, 'hq')
 
-  await expect(page.getByText('营业收入数据不完整')).toBeVisible()
   await expect(page.getByText('HQ capital contribution')).toBeVisible()
-  const revenueCard = page.locator('.metric-card').filter({ hasText: '总营业额' }).first()
-  await expect(revenueCard.locator('strong')).toHaveText('—')
-  const orderCalls = control.requests.filter((request) => request.path.startsWith('/api/v1/manage/orders'))
-  expect(orderCalls.length).toBeGreaterThan(0)
-  const count = orderCalls.length
-  await page.waitForTimeout(300)
-  expect(control.requests.filter((request) => request.path.startsWith('/api/v1/manage/orders')).length).toBe(count)
+  for (const label of ['总营业额', '优惠金额', '退款金额', '实收金额', '营业收入数据不完整']) {
+    await expect(page.getByText(label)).toHaveCount(0)
+  }
+  const managementCalls = control.requests.filter((request) =>
+    request.path.startsWith('/api/v1/manage/orders') || request.path.startsWith('/api/v1/manage/invoices'))
+  expect(managementCalls).toHaveLength(0)
 })
 
 test('home voucher list hides voided journals and filters by state and account', async ({ page }) => {
@@ -319,12 +332,23 @@ test('manual purchase entry calculates the total, creates a fixed-route draft wi
 
   await page.getByRole('button', { name: '确认保存' }).click()
   await expect(page.getByRole('heading', { name: '已创建凭证' }).first()).toBeVisible()
+  await expect(page.getByText('总部采购凭证（原价）')).toBeVisible()
+  await expect(page.getByText('门店配送凭证（加价后）')).toBeVisible()
   expect(control.uploadRequests).toBe(0)
-  expect(control.createBodies).toHaveLength(1)
-  const payload = control.createBodies[0]!
+  expect(control.createBodies).toHaveLength(2)
+  const hqPayload = control.createBodies.find((body) => body.store_uuid === null)!
+  const payload = control.createBodies.find((body) => body.store_uuid === STORE_A)!
   const metadata = payload.metadata as { schema: number; data: Record<string, unknown> }
   const deliveryNo = String(metadata.data.deliveryNo)
   expect(deliveryNo).toMatch(/^M-\d{8}-[A-F0-9]{6}$/)
+  expect(hqPayload).toMatchObject({
+    origin: 'manual', accounting_date: '2026-12-15', summary: `HQ purchase ${deliveryNo} 2026-12-15`,
+    store_uuid: null, evidence: '', lines: [
+      { account_code: 'PURCHASE_COST', side: 'debit', amount: '17000' },
+      { account_code: 'HQ_CLEARING', side: 'credit', amount: '17000' },
+    ],
+    attachments: [],
+  })
   expect(payload).toMatchObject({
     origin: 'manual', accounting_date: '2026-12-15', summary: `Store purchase ${deliveryNo} 2026-12-15`,
     store_uuid: STORE_A, evidence: '', lines: [
@@ -333,7 +357,10 @@ test('manual purchase entry calculates the total, creates a fixed-route draft wi
     ],
     attachments: [],
   })
+  expect(hqPayload.command_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   expect(payload.command_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  expect(hqPayload.command_id).not.toBe(payload.command_id)
+  expect(hqPayload.metadata).toEqual(payload.metadata)
   expect(metadata).toEqual({
     schema: 1,
     data: {
@@ -368,7 +395,7 @@ test('manual purchase entry calculates the total, creates a fixed-route draft wi
   expect(control.voidBodies).toHaveLength(1)
   expect(control.voidBodies[0]).toMatchObject({ id: createdJournal.id, revision: 1, reason: '金额填错' })
   expect(control.voidBodies[0]!.command_id).toMatch(/^[0-9a-f-]{36}$/)
-  expect(control.createBodies).toHaveLength(1)
+  expect(control.createBodies).toHaveLength(2)
 })
 
 test('AI settings default to OpenCode Go, auto-load and persist a model, isolate custom provider input', async ({ page }) => {
@@ -506,8 +533,17 @@ test('upload recognition renders an editable table, supports jin and applies per
   await page.getByRole('button', { name: '确认保存' }).click()
   await expect(page.getByRole('heading', { name: '已创建凭证' }).first()).toBeVisible()
   expect(control.uploadRequests).toBe(0)
-  expect(control.createBodies).toHaveLength(1)
-  const payload = control.createBodies[0]!
+  expect(control.createBodies).toHaveLength(2)
+  const hqPayload = control.createBodies.find((body) => body.store_uuid === null)!
+  const payload = control.createBodies.find((body) => body.store_uuid === STORE_A)!
+  expect(hqPayload).toMatchObject({
+    origin: 'manual', accounting_date: '2026-12-14', summary: 'HQ purchase D-AI-01 2026-12-14',
+    store_uuid: null, evidence: '', attachments: [],
+    lines: [
+      { account_code: 'PURCHASE_COST', side: 'debit', amount: '23500' },
+      { account_code: 'HQ_CLEARING', side: 'credit', amount: '23500' },
+    ],
+  })
   expect(payload).toMatchObject({
     origin: 'manual', accounting_date: '2026-12-14', summary: 'Store purchase D-AI-01 2026-12-14',
     store_uuid: STORE_A, evidence: '', attachments: [],
@@ -526,6 +562,18 @@ test('upload recognition renders an editable table, supports jin and applies per
         { name: 'Greens', quantity: '3.5', unit: 'jin', grams: '1750', storePriceMinorPerJin: '2200', storePriceMinorPerKg: '4400', lineMinor: '7700' },
       ],
       freightMinor: '2000', totalMinor: '25450',
+    },
+  })
+  expect(hqPayload.metadata).toEqual({
+    schema: 1,
+    data: {
+      template: 'delivery_cost', deliveryNo: 'D-AI-01', deliveryDate: '2026-12-14', supplier: '测试牛肉供应商',
+      items: [
+        { name: 'Beef', quantity: '2.5', unit: 'kg', grams: '2500', storePriceMinorPerKg: '5000', lineMinor: '12500' },
+        { name: 'Box', quantity: '2', unit: 'piece', storePriceMinorPerPiece: '1000', lineMinor: '2000' },
+        { name: 'Greens', quantity: '3.5', unit: 'jin', grams: '1750', storePriceMinorPerJin: '2000', storePriceMinorPerKg: '4000', lineMinor: '7000' },
+      ],
+      freightMinor: '2000', totalMinor: '23500',
     },
   })
   const saved = JSON.stringify(payload)
@@ -708,12 +756,20 @@ test('confirm save does not upload source images; an unknown create result locks
   const firstPayload = control.createBodies[0]
   await page.getByRole('button', { name: '原样重试' }).first().click()
   await expect(page.getByRole('heading', { name: '已创建凭证' }).first()).toBeVisible()
-  expect(control.createBodies).toHaveLength(2)
+  expect(control.createBodies).toHaveLength(3)
   expect(control.createBodies[1]).toEqual(firstPayload)
+  expect(control.createBodies[2]).toMatchObject({ store_uuid: STORE_A })
   expect(control.uploadRequests).toBe(0)
   expect(control.uploads).toBe(0)
   expect(firstPayload).toMatchObject({
-    attachments: [],
+    attachments: [], store_uuid: null,
+    lines: [
+      { account_code: 'PURCHASE_COST', side: 'debit', amount: '23500' },
+      { account_code: 'HQ_CLEARING', side: 'credit', amount: '23500' },
+    ],
+  })
+  expect(control.createBodies[2]).toMatchObject({
+    attachments: [], store_uuid: STORE_A,
     lines: [
       { account_code: 'PURCHASE_COST', side: 'debit', amount: '26500' },
       { account_code: 'HQ_CLEARING', side: 'credit', amount: '26500' },
