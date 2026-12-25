@@ -52,7 +52,8 @@ export function LoadingState({ label }: { label: string }) {
 
 export function StateBadge({ state }: { state: 'draft' | 'posted' | 'voided' }) {
   const { t } = useI18n()
-  const label = state === 'draft' ? t('stateDraft') : state === 'posted' ? t('statePosted') : t('stateVoided')
+  if (state === 'draft') return null
+  const label = state === 'posted' ? t('statePosted') : t('stateVoided')
   return <span className={`status-badge status-${state}`}><i aria-hidden="true" />{label}</span>
 }
 

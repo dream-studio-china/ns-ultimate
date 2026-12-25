@@ -56,14 +56,6 @@ export interface SettlementReceiptRecord {
   netMinor: bigint
 }
 
-export interface PeriodDraft {
-  id: string
-  revision: number
-  accountingDate: string
-  summary: string
-  template: string | null
-}
-
 export interface PeriodAnomaly {
   id?: string
   reason: string
@@ -85,7 +77,6 @@ export interface AnalyzedPeriod {
   storeUuid: string
   purchases: PurchaseEntry[]
   reversals: ReversalEntry[]
-  drafts: PeriodDraft[]
   anomalies: PeriodAnomaly[]
   unclassified: UnclassifiedEntry[]
   settlementReceipts: SettlementReceiptRecord[]
@@ -296,7 +287,6 @@ export function analyzeStorePeriod(allDetails: JournalDetail[], options: {
     .sort((left, right) => left.accounting_date.localeCompare(right.accounting_date) || left.id.localeCompare(right.id))
   const purchases: PurchaseEntry[] = []
   const reversals: ReversalEntry[] = []
-  const drafts: PeriodDraft[] = []
   const anomalies: PeriodAnomaly[] = []
   const unclassified: UnclassifiedEntry[] = []
   const settlementReceipts: SettlementReceiptRecord[] = []
@@ -308,25 +298,7 @@ export function analyzeStorePeriod(allDetails: JournalDetail[], options: {
       ignoredCount += 1
       continue
     }
-    if (detail.state === 'draft') {
-      drafts.push({
-        id: detail.id,
-        revision: detail.revision,
-        accountingDate: detail.accounting_date,
-        summary: detail.summary,
-        template,
-      })
-      if (template === DELIVERY_TEMPLATE) {
-        const valid = validateDeliveryJournal(detail, trustedOrigins, baseOrigin)
-        if (!valid.ok) anomalies.push({ id: detail.id, reason: `draft_${valid.reason}`, template })
-      } else if (template === SETTLEMENT_TEMPLATE) {
-        const parsed = parseSettlementReceiptMetadata(detail.metadata, detail.id, detail.revision, 'draft')
-        if (!parsed.ok) anomalies.push({ id: detail.id, reason: `settlement_${parsed.reason}`, template })
-        else settlementReceipts.push(parsed.record)
-      }
-      continue
-    }
-    if (detail.state !== 'posted') {
+    if (detail.state !== 'draft' && detail.state !== 'posted') {
       ignoredCount += 1
       continue
     }
@@ -400,7 +372,7 @@ export function analyzeStorePeriod(allDetails: JournalDetail[], options: {
       continue
     }
     if (template === SETTLEMENT_TEMPLATE) {
-      const parsed = parseSettlementReceiptMetadata(detail.metadata, detail.id, detail.revision, 'posted')
+      const parsed = parseSettlementReceiptMetadata(detail.metadata, detail.id, detail.revision, detail.state === 'posted' ? 'posted' : 'draft')
       if (!parsed.ok) anomalies.push({ id: detail.id, reason: `settlement_${parsed.reason}`, template })
       else settlementReceipts.push(parsed.record)
       continue
@@ -468,7 +440,6 @@ export function analyzeStorePeriod(allDetails: JournalDetail[], options: {
     storeUuid,
     purchases,
     reversals,
-    drafts,
     anomalies,
     unclassified,
     settlementReceipts,
@@ -639,7 +610,6 @@ export function evaluateSettlement(context: {
   if (analysis.anomalies.length > 0) blockers.push('purchase_anomalies')
   if (analysis.netPurchasesMinor === null) blockers.push('purchase_incomplete')
   if (analysis.netPurchasesMinor !== null && analysis.netPurchasesMinor < 0n) blockers.push('purchase_net_negative')
-  if (analysis.drafts.length > 0) blockers.push('pending_drafts')
   if (analysis.unclassified.length > 0 && !inputs.unclassifiedAcknowledged) blockers.push('unclassified_review')
   if (Object.keys(mappingErrors(accounts, mapping ?? {}, ['settlementDebit', 'settlementCredit'])).length > 0) blockers.push('mapping_invalid')
 

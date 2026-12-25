@@ -228,7 +228,7 @@ export type DailyCostDay = {
 const asRecord = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 const asText = (value: unknown): string | null => typeof value === 'string' && value.trim() ? value.trim() : null
 
-function dailyCostSnapshot(detail: StoreLedgerJournalDetail) {
+export function dailyCostSnapshot(detail: StoreLedgerJournalDetail) {
   const metadata = detail.metadata
   if (!metadata || metadata.schema !== 1) return null
   const data = metadata.data
@@ -401,11 +401,11 @@ export function summarizeDailyCosts(
 
 type RegisterRows = { rows: StoreLedgerJournalRegister[]; stable: boolean }
 
-async function allStoreJournalRows(api: StoreApi, date: string): Promise<RegisterRows> {
+async function allStoreJournalRowsRange(api: StoreApi, from: string, to: string): Promise<RegisterRows> {
   const rows: StoreLedgerJournalRegister[] = []
   const seenPages = new Set<string>()
   for (let page = 1; page <= 10_000; page += 1) {
-    const result = await readStoreJournalRegisterPage(api, { from: date, to: date, page, limit: 100 })
+    const result = await readStoreJournalRegisterPage(api, { from, to, page, limit: 100 })
     const signature = result.data.map(row => `${row.id}:${row.revision}:${row.state}`).join('|')
     if (signature && seenPages.has(signature)) return { rows, stable: false }
     if (signature) seenPages.add(signature)
@@ -414,6 +414,16 @@ async function allStoreJournalRows(api: StoreApi, date: string): Promise<Registe
     if (result.data.length === 0) return { rows, stable: false }
   }
   return { rows, stable: false }
+}
+
+async function allStoreJournalRows(api: StoreApi, date: string): Promise<RegisterRows> {
+  return allStoreJournalRowsRange(api, date, date)
+}
+
+function addCalendarDay(date: string): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const value = new Date(Date.UTC(year, month - 1, day + 1))
+  return value.toISOString().slice(0, 10)
 }
 
 async function loadDetails(api: StoreApi, ids: readonly string[]): Promise<Map<string, DetailResult>> {
@@ -451,4 +461,74 @@ export async function loadDailyCostDay(api: StoreApi, date: string, accounts: re
     if (result?.complete) return result
   }
   return last ?? { date, complete: false, postedNet: null, draftNet: null, totalNet: null, entries: [] }
+}
+
+export type DailyCostRange = {
+  from: string
+  to: string
+  complete: boolean
+  postedNet: string | null
+  draftNet: string | null
+  totalNet: string | null
+  days: DailyCostDay[]
+}
+
+/** Load and summarize every calendar day in an inclusive date range with one register read. */
+export async function loadDailyCostRange(
+  api: StoreApi,
+  from: string,
+  to: string,
+  accounts: readonly StoreLedgerAccount[],
+): Promise<DailyCostRange> {
+  if (!isDailyCostCalendarDate(from) || !isDailyCostCalendarDate(to) || from > to) {
+    return { from, to, complete: false, postedNet: null, draftNet: null, totalNet: null, days: [] }
+  }
+  async function attempt(): Promise<DailyCostRange | null> {
+    const { rows, stable } = await allStoreJournalRowsRange(api, from, to)
+    if (!stable) return null
+    const ids = rows.flatMap(row => row.origin === 'manual' || row.origin === 'reversal'
+      ? [row.id, ...(row.origin === 'reversal' && row.reversal_of ? [row.reversal_of] : [])]
+      : [])
+    const details = await loadDetails(api, ids)
+    const rowsByDate = new Map<string, StoreLedgerJournalRegister[]>()
+    let complete = true
+    for (const row of rows) {
+      if (row.accounting_date < from || row.accounting_date > to) {
+        complete = false
+        continue
+      }
+      const dayRows = rowsByDate.get(row.accounting_date) ?? []
+      dayRows.push(row)
+      rowsByDate.set(row.accounting_date, dayRows)
+    }
+    const days: DailyCostDay[] = []
+    let postedNet = 0n
+    let draftNet = 0n
+    let totalNet = 0n
+    for (let date = from; date <= to; date = addCalendarDay(date)) {
+      const day = summarizeDailyCosts(rowsByDate.get(date) ?? [], details, accounts, date)
+      days.push(day)
+      if (!day.complete || day.postedNet === null || day.draftNet === null || day.totalNet === null) {
+        complete = false
+        continue
+      }
+      postedNet += BigInt(day.postedNet)
+      draftNet += BigInt(day.draftNet)
+      totalNet += BigInt(day.totalNet)
+    }
+    return {
+      from, to, complete, days,
+      postedNet: complete ? postedNet.toString() : null,
+      draftNet: complete ? draftNet.toString() : null,
+      totalNet: complete ? totalNet.toString() : null,
+    }
+  }
+
+  let last: DailyCostRange | null = null
+  for (let pass = 0; pass < 2; pass += 1) {
+    const result = await attempt()
+    if (result) last = result
+    if (result?.complete) return result
+  }
+  return last ?? { from, to, complete: false, postedNet: null, draftNet: null, totalNet: null, days: [] }
 }

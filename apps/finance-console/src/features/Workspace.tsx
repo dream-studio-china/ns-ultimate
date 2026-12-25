@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Home, Landmark, LogOut, ReceiptText, RefreshCw, Scale, Store, UserRound, WalletCards, WifiOff } from 'lucide-react'
 import { ApiError, type ApiClient } from '../api/client'
 import { readWorkspace } from '../api/finance'
-import type { FinanceWorkspace, BoundStore } from '../domain/ledger'
+import type { FinanceWorkspace, BoundStore, PurchaseEntryMode } from '../domain/ledger'
 import { isUuid } from '../domain/ledger'
 import { visibleWorkspacePages } from '../domain/capabilities'
 import { useI18n, type MessageKey } from '../i18n'
@@ -57,7 +57,7 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
   const online = useOnline()
   const { openSettings } = useAi()
   const safeInitialStore = initialStore && isUuid(initialStore) ? initialStore : null
-  const safeInitialPage: WorkspacePage = initialPage === 'purchase' || initialPage === 'reconcile' || initialPage === 'mine' ? initialPage : 'home'
+  const safeInitialPage: WorkspacePage = initialPage === 'purchase' || initialPage === 'mine' ? initialPage : 'home'
   const [workspace, setWorkspace] = useState<FinanceWorkspace | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<unknown>(null)
@@ -65,6 +65,7 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
   const [scope, setScope] = useState<Scope | null>(initialScope)
   const [storeUuid, setStoreUuid] = useState<string | null>(null)
   const [page, setPage] = useState<WorkspacePage>(safeInitialPage)
+  const [purchaseEntryMode, setPurchaseEntryMode] = useState<PurchaseEntryMode | null>(null)
   const [journalId, setJournalId] = useState<string | null>(initialScope && initialJournal && isUuid(initialJournal) ? initialJournal : null)
   const [dataVersion, setDataVersion] = useState(0)
   const [storePickerOpen, setStorePickerOpen] = useState(false)
@@ -80,9 +81,16 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
   }, [])
   const writeLocked = writeLocks > 0
   const lockValue = useMemo(() => ({ locked: writeLocked, begin: beginWrite }), [beginWrite, writeLocked])
+  const selection = useRef({ scope, storeUuid })
+  const lastForbiddenReload = useRef(0)
+  useEffect(() => { selection.current = { scope, storeUuid } }, [scope, storeUuid])
 
   useEffect(() => {
     client.setForbiddenHandler(() => {
+      // A persistent 403 must not trap the workspace in an endless reload loop.
+      const now = Date.now()
+      if (now - lastForbiddenReload.current < 3000) return
+      lastForbiddenReload.current = now
       setReloadNonce((value) => value + 1)
       setDataVersion((value) => value + 1)
     })
@@ -96,10 +104,16 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
     void readWorkspace(client, bookId, { signal: controller.signal }).then((result) => {
       if (controller.signal.aborted) return
       setWorkspace(result)
-      if (initialScope === 'store' && safeInitialStore && result.store_uuids.includes(safeInitialStore)) {
+      const boundStores = result.store_uuids
+      const current = selection.current
+      if (initialScope === 'store' && safeInitialStore && boundStores.includes(safeInitialStore)) {
         setStoreUuid(safeInitialStore)
+      } else if (boundStores.length === 1 && (current.scope === null || (current.scope === 'store' && !current.storeUuid))) {
+        // A book bound to exactly one store enters that store ledger directly; writes still send its UUID explicitly.
+        setScope('store')
+        setStoreUuid(boundStores[0]!)
       } else {
-        setStoreUuid((current) => current && result.store_uuids.includes(current) ? current : null)
+        setStoreUuid((store) => store && boundStores.includes(store) ? store : null)
       }
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
@@ -114,6 +128,12 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
   const stores = useStoreChoices(workspace)
   const currentStore = stores.find((entry) => entry.uuid === storeUuid) ?? null
 
+  const navigate = useCallback((next: WorkspacePage, options: { purchaseEntryMode?: PurchaseEntryMode } = {}) => {
+    setJournalId(null)
+    setPurchaseEntryMode(next === 'purchase' ? options.purchaseEntryMode ?? null : null)
+    setPage(next)
+  }, [])
+
   const visiblePages = useMemo<WorkspacePage[]>(() => visibleWorkspacePages(workspace?.capabilities ?? [], scope, storeUuid), [scope, storeUuid, workspace?.capabilities])
 
   useEffect(() => {
@@ -121,7 +141,10 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
     // restored page is not authorised; otherwise a reload of ?page=purchase briefly
     // looks unauthorised and is sent back to Home.
     if (!workspace) return
-    if (!visiblePages.includes(page)) setPage('home')
+    if (!visiblePages.includes(page)) {
+      setPurchaseEntryMode(null)
+      setPage('home')
+    }
   }, [page, visiblePages, workspace])
 
   useEffect(() => {
@@ -140,8 +163,9 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
     setScope(next)
     setPage('home')
     setJournalId(null)
+    setPurchaseEntryMode(null)
     setStorePickerOpen(false)
-    setStoreUuid(null)
+    setStoreUuid(next === 'store' && stores.length === 1 ? stores[0]!.uuid : null)
     setDataVersion((value) => value + 1)
   }
 
@@ -151,6 +175,7 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
     setStoreUuid(uuid)
     setPage('home')
     setJournalId(null)
+    setPurchaseEntryMode(null)
     setStorePickerOpen(false)
     setDataVersion((value) => value + 1)
   }
@@ -209,10 +234,10 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
       return <StoreChooser stores={stores} storageHasNames={Boolean(workspace.stores)} onChoose={chooseStore} />
     }
     if (page === 'home') {
-      return <HomePage client={client} bookId={bookId} workspace={workspace} scope={scope} storeUuid={storeUuid} store={currentStore} dataVersion={dataVersion} onOpenJournal={openJournal} onNavigate={setPage} onOpenStorePicker={() => setStorePickerOpen(true)} />
+      return <HomePage client={client} bookId={bookId} workspace={workspace} scope={scope} storeUuid={storeUuid} store={currentStore} dataVersion={dataVersion} onOpenJournal={openJournal} onNavigate={navigate} onOpenStorePicker={() => setStorePickerOpen(true)} />
     }
     if (page === 'purchase') {
-      return <PurchasePage client={client} profile={profile} bookId={bookId} workspace={workspace} storeUuid={storeUuid} onOpenJournal={openJournal} onOpenStorePicker={() => setStorePickerOpen(true)} />
+      return <PurchasePage client={client} profile={profile} bookId={bookId} workspace={workspace} storeUuid={storeUuid} initialEntryMode={purchaseEntryMode} onOpenJournal={openJournal} onOpenStorePicker={() => setStorePickerOpen(true)} />
     }
     if (page === 'reconcile') {
       return <ReconcilePage client={client} profile={profile} bookId={bookId} workspace={workspace} storeUuid={storeUuid} dataVersion={dataVersion} onOpenJournal={openJournal} onOpenStorePicker={() => setStorePickerOpen(true)} />
@@ -240,13 +265,13 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
           <nav className="side-links">
             {visiblePages.map((key) => {
               const Icon = pageMeta[key].icon
-              return <button type="button" key={key} disabled={writeLocked} className={page === key && !journalId ? 'active' : ''} aria-current={page === key && !journalId ? 'page' : undefined} onClick={() => { setJournalId(null); setPage(key) }}>
+              return <button type="button" key={key} disabled={writeLocked} className={page === key && !journalId ? 'active' : ''} aria-current={page === key && !journalId ? 'page' : undefined} onClick={() => navigate(key)}>
                 <Icon size={19} aria-hidden="true" /><span>{t(pageMeta[key].key)}</span>
               </button>
             })}
           </nav>
           <div className="side-foot">
-            <button type="button" className="side-action" disabled={writeLocked} onClick={() => { setJournalId(null); setPage('mine'); openSettings() }}><WalletCards size={17} aria-hidden="true" /><span>{t('aiRecognition')}</span></button>
+            <button type="button" className="side-action" disabled={writeLocked} onClick={() => { navigate('mine'); openSettings() }}><WalletCards size={17} aria-hidden="true" /><span>{t('aiRecognition')}</span></button>
             <button type="button" className="side-action" disabled={writeLocked} onClick={guardedSwitchBook}><RefreshCw size={17} aria-hidden="true" /><span>{t('switchBook')}</span></button>
           </div>
         </aside>
@@ -270,7 +295,7 @@ export function Workspace({ client, profile, bookId, initialScope, initialStore,
         {visiblePages.map((key) => {
           const Icon = pageMeta[key].icon
           const active = page === key && !journalId
-          return <button type="button" key={key} disabled={writeLocked} aria-current={active ? 'page' : undefined} className={active ? 'active' : ''} onClick={() => { setJournalId(null); setPage(key) }}>
+          return <button type="button" key={key} disabled={writeLocked} aria-current={active ? 'page' : undefined} className={active ? 'active' : ''} onClick={() => navigate(key)}>
             <span><Icon size={21} strokeWidth={active ? 2 : 1.6} aria-hidden="true" /></span><small>{t(pageMeta[key].key)}</small>
           </button>
         })}

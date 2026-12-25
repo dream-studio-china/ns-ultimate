@@ -7,6 +7,7 @@ const orderId = '00000000-0000-4000-8000-000000000004'
 const specId = '00000000-0000-4000-8000-000000000005'
 const counterId = '00000000-0000-4000-8000-000000000006'
 const tradeOrderId = '00000000-0000-4000-8000-000000000007'
+const diningModeId = '00000000-0000-4000-8000-000000000021'
 const store = { uuid: storeId, name: 'Contract store', code: 'S1', currency: 'CNY', timezone: 'Asia/Shanghai' }
 const secondStore = { uuid: '00000000-0000-4000-8000-000000000008', name: 'Second contract store', code: 'S2', role: 'manager' }
 
@@ -21,6 +22,18 @@ const reportingCreatedAt = (() => {
 const version = 'a'.repeat(64)
 const operationalProduct = (item: Record<string, unknown>) => ({ version, isSoldout: false, description: null, sortOrder: 0, recommendationLevel: 0, extensionEditable: true, settings: { kitchenPrinterEnable: false, kitchenTicketDisabled: false, startSaleTime: '', endSaleTime: '' }, ...item })
 const operationalOrder = (item: Record<string, unknown>) => ({ version, allowedActions: [], verificationRequired: false, rejectionReason: null, ...item })
+const configuredDiningMode = {
+  uuid: diningModeId,
+  name: 'Hotpot',
+  enabled: true,
+  priority: 20,
+  immediateSettlement: true,
+  switchButtonLabel: '火锅',
+  availability: { allDay: true, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], timeWindows: [] },
+  catalog: { categoryUuids: [categoryId], productUuids: [] },
+  rules: [],
+  checkoutRules: [],
+}
 function operationalList(route: Route, records: Record<string, unknown>[], hasNext = false) {
   const url = new URL(route.request().url())
   const q = (url.searchParams.get('q') ?? '').toLowerCase()
@@ -31,8 +44,14 @@ function operationalList(route: Route, records: Record<string, unknown>[], hasNe
   return route.fulfill({ json: { code: 0, data: { items, total: items.length, page: Number(url.searchParams.get('page') ?? 1), hasNext } } })
 }
 
-async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?: boolean; membership?: string; malformed?: boolean; denyWrite?: boolean; orderOperations?: boolean; refundAccess?: boolean; cancelAccess?: boolean; confirmedOrder?: boolean; confirmedInvoiceOrder?: boolean; freshCancelVersion?: boolean; auditor?: boolean; accounting?: boolean; grants?: string[]; kitchenPrint?: boolean; kitchenTicketDisabled?: boolean; kitchenTicketDisabledSupported?: boolean; productCount?: number; soldOut?: boolean; productCover?: string; extensionEditable?: boolean; specifications?: { uuid: string; name: string; price: number; status: string; sort: number }[]; storeChoices?: { uuid: string; name: string; code: string; role?: string }[]; extraHistoricalOrders?: { uuid: string; totalAmount: number; createdAt?: string; status?: string; paymentStatus?: string | null }[] } = {}) {
+async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?: boolean; membership?: string; malformed?: boolean; denyWrite?: boolean; orderOperations?: boolean; refundAccess?: boolean; cancelAccess?: boolean; confirmedOrder?: boolean; confirmedInvoiceOrder?: boolean; freshCancelVersion?: boolean; auditor?: boolean; accounting?: boolean; admin?: boolean; grants?: string[]; kitchenPrint?: boolean; kitchenTicketDisabled?: boolean; kitchenTicketDisabledSupported?: boolean; productCount?: number; soldOut?: boolean; productCover?: string; extensionEditable?: boolean; specifications?: { uuid: string; name: string; price: number; status: string; sort: number }[]; storeChoices?: { uuid: string; name: string; code: string; role?: string }[]; storeSettings?: Record<string, unknown>; diningModes?: unknown; extraHistoricalOrders?: { uuid: string; totalAmount: number; createdAt?: string; status?: string; paymentStatus?: string | null }[] } = {}) {
   const requests: { path: string; search: string; method: string; body: Record<string, unknown> | null; rawBody: string }[] = []
+  const initialSettings: Record<string, unknown> = { ...(options.storeSettings ?? {}) }
+  if (options.diningModes !== undefined) initialSettings.diningModes = options.diningModes
+  let storeRecord: typeof store & { settings?: Record<string, unknown> } = {
+    ...store,
+    ...(Object.keys(initialSettings).length ? { settings: initialSettings } : {}),
+  }
   let products: { uuid: string; name: string; category: { uuid: string } | null; status: string; [key: string]: unknown }[] = Array.from({ length: options.productCount ?? 1 }, (_, index) => ({
     uuid: index === 0 ? productId : `00000000-0000-4000-8000-${String(index + 2).padStart(12, '0')}`,
     name: index === 0 ? 'API product' : `API product ${index + 1}`,
@@ -64,21 +83,28 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
   const accountingDate = new Intl.DateTimeFormat('en-CA', { timeZone: store.timezone }).format(new Date())
   const hqPurchaseId = '00000000-0000-4000-8000-000000000010'
   const dailyCostId = '00000000-0000-4000-8000-000000000011'
+  const voidedPurchaseId = '00000000-0000-4000-8000-000000000031'
+  const voidedDailyCostId = '00000000-0000-4000-8000-000000000032'
   const accountingRows = [
     { id: hqPurchaseId, summary: '牛顺总部送货', accounting_date: accountingDate, number: 'J-001', state: 'posted', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
     { id: dailyCostId, summary: '日常采购', accounting_date: accountingDate, number: 'J-002', state: 'posted', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
+    { id: voidedPurchaseId, summary: '作废采购', accounting_date: accountingDate, number: 'J-003', state: 'voided', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
+    { id: voidedDailyCostId, summary: '作废日常采购', accounting_date: accountingDate, number: 'J-004', state: 'voided', revision: 2, origin: 'manual', reversal_of: null, store_uuid: storeId },
   ]
-  const accountingDetails = new Map(accountingRows.map((entry) => [entry.id, {
-    ...entry,
-    reversed_by: null,
-    lines: [
-      { position: 1, account_code: 'PURCHASE_COST', side: 'debit', amount: entry.id === hqPurchaseId ? '12345' : '2300' },
-      { position: 2, account_code: 'STAFF_ADVANCE_PAYABLE', side: 'credit', amount: entry.id === hqPurchaseId ? '12345' : '2300' },
-    ],
-    metadata: entry.id === hqPurchaseId
-      ? { schema: 1, data: { template: 'hq_delivery_purchase', sourceNumber: 'DEL-001', supplierName: '牛顺总部', items: [{ name: '牛肉', quantity: '20' }] } }
-      : { schema: 1, data: { template: 'daily_cost', category: { id: 'purchase', label: '物料采购', account_code: 'PURCHASE_COST' }, items: [{ name: '牛肉', quantity: '2' }] } },
-  }]))
+  const accountingDetails = new Map(accountingRows.map((entry) => {
+    const dailyCost = entry.id === dailyCostId || entry.id === voidedDailyCostId
+    return [entry.id, {
+      ...entry,
+      reversed_by: null,
+      lines: [
+        { position: 1, account_code: 'PURCHASE_COST', side: 'debit', amount: dailyCost ? '2300' : '12345' },
+        { position: 2, account_code: 'STAFF_ADVANCE_PAYABLE', side: 'credit', amount: dailyCost ? '2300' : '12345' },
+      ],
+      metadata: dailyCost
+        ? { schema: 1, data: { template: 'daily_cost', category: { id: 'purchase', label: '物料采购', account_code: 'PURCHASE_COST' }, items: [{ name: '牛肉', quantity: '2' }] } }
+        : { schema: 1, data: { template: 'hq_delivery_purchase', sourceNumber: 'DEL-001', supplierName: '牛顺总部', freightMinor: '345', items: [{ name: '牛肉', quantity: '20', unit: 'kg', storePriceMinorPerKg: '600', lineMinor: '12000' }] } },
+    }]
+  }))
   const counterVersion = options.freshCancelVersion ? 'b'.repeat(64) : version
   const counterView = () => ({ counter: { uuid: counterId, name: 'Real A01', code: 'A01', capacity: 4, enabled: true }, session: null, ordersVisible: true, orders: [reportingOrder], openAmount: 0, orderedAmount: 1590, openOrderCount: 0, currency: 'CNY', canEnd: true, version: counterVersion, paymentHold: false })
   await page.route('**/api/**', async (route) => {
@@ -101,9 +127,9 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
     if (path === '/api/auth/logout') return route.fulfill({ status: 204 })
     expect(request.headers().authorization).toBe('Bearer test-staff-access')
     if (path === '/api/v1/app/me/stores') return respond(options.storeChoices ?? [store], true)
-    if (path === `/api/v1/app/stores/${storeId}`) return respond(store)
+    if (path === `/api/v1/app/stores/${storeId}`) return respond(storeRecord)
     if (path.endsWith('/membership')) return respond({ status: options.membership ?? 'active', role: 'manager' })
-    if (path === '/api/v1/app/users/me') return respond({ uuid: storeId, username: 'contract-staff', roles: ['ROLE_USER'] })
+    if (path === '/api/v1/app/users/me') return respond({ uuid: storeId, username: 'contract-staff', roles: [options.admin ? 'ROLE_ADMIN' : 'ROLE_USER'] })
     if (path === '/api/v1/app/users/change-password' && method === 'POST') return respond(null)
     if (path === '/api/v1/app/authorization/me') {
       if (options.grants) return respond({ permissions: options.grants, storeScopes: Object.fromEntries(options.grants.map((code) => [code, [storeId]])) })
@@ -122,6 +148,13 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
       return respond({ permissions: Object.keys(scopes), storeScopes: scopes })
     }
     if (options.denyWrite && method !== 'GET') return route.fulfill({ status: 403, json: { code: 403, message: 'denied' } })
+    if (path === `/api/v1/manage/stores/${storeId}` && method === 'PUT') {
+      if (!options.admin) return route.fulfill({ status: 403, json: { code: 403, message: 'access_denied' } })
+      const settings = body?.settings
+      if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return route.fulfill({ status: 400, json: { code: 400, message: 'invalid_settings' } })
+      storeRecord = { ...storeRecord, settings: settings as Record<string, unknown> }
+      return respond(storeRecord)
+    }
     if (actualPath.endsWith('/counter-operations/counters')) return respond({ items: [{ ...counterView(), version }], total: 1, page: 1, hasNext: false })
     if (actualPath === `/api/v1/store/${storeId}/accounting/workspace` && method === 'GET') {
       return respond({
@@ -352,6 +385,88 @@ test('live catalog, separate variants, categories, tables and read-only orders u
   expect(storage).not.toContain('test-only-password')
   expect(storage).toContain('ns-store-console.auth.tokens')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('kitchen administrators can add and persist dining modes while preserving other store settings', async ({ page }) => {
+  const requests = await mockApi(page, {
+    admin: true,
+    storeSettings: { paymentRate: 0.0038, order: { requireAcceptance: true } },
+  })
+  await login(page, '/?view=kitchen')
+  await page.getByRole('button', { name: '点餐模式', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '点餐模式', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '新增模式', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: '新增点餐模式', exact: true })
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('模式名称', { exact: true }).fill('Late-night hotpot')
+  await dialog.getByLabel('优先级', { exact: true }).fill('35')
+  await dialog.getByLabel('切换按钮文字', { exact: true }).fill('夜宵火锅')
+  const immediateSettlement = dialog.getByRole('switch', { name: '是否现结', exact: true })
+  await expect(immediateSettlement).toHaveAttribute('aria-checked', 'false')
+  await immediateSettlement.click()
+  await expect(immediateSettlement).toHaveAttribute('aria-checked', 'true')
+  await dialog.locator('.dining-check-picker').filter({ hasText: '按分类选择' }).locator('summary').click()
+  await dialog.getByRole('checkbox', { name: /API category/ }).check()
+  for (const name of ['添加固定商品', '添加按人数商品', '添加自选组合', '添加人数确认', '添加必点核对', '添加分类推荐']) {
+    await expect(dialog.getByRole('button', { name, exact: true })).toBeVisible()
+  }
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('点餐模式已保存并立即生效。', { exact: true })).toBeVisible()
+  await expect(page.locator('.dining-mode-card')).toContainText('Late-night hotpot')
+
+  const update = requests.find((request) => request.path === `/api/v1/manage/stores/${storeId}` && request.method === 'PUT')
+  expect(update?.body).toEqual({
+    settings: {
+      paymentRate: 0.0038,
+      order: { requireAcceptance: true },
+      diningModes: {
+        version: 1,
+        modes: [{
+          uuid: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          name: 'Late-night hotpot',
+          enabled: true,
+          priority: 35,
+          immediateSettlement: true,
+          switchButtonLabel: '夜宵火锅',
+          availability: { allDay: true, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], timeWindows: [] },
+          catalog: { categoryUuids: [categoryId], productUuids: [] },
+          rules: [],
+          checkoutRules: [],
+        }],
+      },
+    },
+  })
+})
+
+test('kitchen dining modes stay view-only for store staff without an administrator role', async ({ page }) => {
+  const requests = await mockApi(page, { diningModes: { version: 1, modes: [configuredDiningMode] } })
+  await login(page, '/?view=kitchen')
+  await page.getByRole('button', { name: '点餐模式', exact: true }).click()
+
+  await expect(page.getByText('当前账号仅可查看', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '新增模式', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '新增第一个点餐模式', exact: true })).toHaveCount(0)
+  const card = page.locator('.dining-mode-card')
+  await expect(card).toContainText('Hotpot')
+  await card.getByRole('button', { name: '详情', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: '查看点餐模式', exact: true })
+  await expect(dialog.getByLabel('模式名称', { exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toHaveCount(0)
+  await dialog.locator('.sheet-footer').getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(requests.some((request) => request.path === `/api/v1/manage/stores/${storeId}`)).toBe(false)
 })
 
 test('table configuration downloads ordering QR codes with table names', async ({ page }) => {
@@ -614,6 +729,41 @@ test('daily report shows net collection by day with month and custom date naviga
   await page.getByRole('button', { name: '返回经营数据', exact: true }).click()
   await expect(page.getByRole('heading', { name: '经营数据', exact: true })).toBeVisible()
   await expect(page).toHaveURL(/view=reports/)
+})
+
+test('saved reporting day adapts report month range and daily report cycle', async ({ page }) => {
+  await mockApi(page)
+  await login(page, '/', 'tables')
+  await page.getByRole('navigation').getByRole('button', { name: '我的', exact: true }).click()
+  const reportingDaySelect = page.getByLabel('统计日', { exact: true })
+  await reportingDaySelect.selectOption('10')
+  await expect(reportingDaySelect).toHaveValue('10')
+
+  const storeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const [year, month, day] = storeToday.split('-').map(Number)
+  const lastDay = (valueYear: number, valueMonth: number) => new Date(Date.UTC(valueYear, valueMonth, 0)).getUTCDate()
+  const effectiveCutoff = Math.min(10, lastDay(year!, month!))
+  let startYear = year!
+  let startMonth = month!
+  if (day! < effectiveCutoff) {
+    startMonth -= 1
+    if (startMonth === 0) { startMonth = 12; startYear -= 1 }
+  }
+  const startDate = `${startYear}-${String(startMonth).padStart(2, '0')}-${String(Math.min(10, lastDay(startYear, startMonth))).padStart(2, '0')}`
+  const nextYear = startMonth === 12 ? startYear + 1 : startYear
+  const nextMonth = startMonth === 12 ? 1 : startMonth + 1
+  const nextStart = new Date(Date.UTC(nextYear, nextMonth - 1, Math.min(10, lastDay(nextYear, nextMonth))))
+  nextStart.setUTCDate(nextStart.getUTCDate() - 1)
+  const endDate = nextStart.toISOString().slice(0, 10)
+  const shortDate = (key: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: '2-digit', day: '2-digit' }).format(new Date(`${key}T12:00:00Z`))
+
+  await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
+  await page.getByRole('button', { name: '本月', exact: true }).click()
+  await expect(page.locator('.report-window-label')).toContainText(`${shortDate(startDate)} 00:00:00 - ${shortDate(endDate)} 23:59:59`)
+
+  await page.getByRole('button', { name: '日线报表', exact: true }).click()
+  await expect(page.getByLabel('选择月份', { exact: true })).toHaveValue(startDate.slice(0, 7))
+  await expect(page.locator('.daily-report-period-label')).toContainText(`${startDate} — ${endDate}`)
 })
 
 test('kitchen-only staff toggle sold-out products with product edit permission', async ({ page }) => {
@@ -1516,14 +1666,58 @@ test('cost analysis opens first and integrates fixed costs with headquarters pur
 
   await page.reload()
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
-  await expect(page.locator('.cost-break-grid > div').filter({ hasText: '今日固定成本分摊' })).toContainText('5.00')
-  await expect(page.locator('.cost-break-grid > div').filter({ hasText: '今日固定成本分摊' })).not.toContainText('CNY')
+  const costGrid = page.locator('.cost-break-grid')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月固定成本' })).toContainText('5.00')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月固定成本' })).not.toContainText('CNY')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月日常成本' })).toContainText('23.00')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月肉类采购成本' })).toContainText('123.45')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月总成本' })).toContainText('151.45')
+  await expect(costGrid.locator('> div').filter({ hasText: '本月营业额' })).toContainText('15.90')
+  await expect(costGrid.locator('> div').filter({ hasText: '当前状态' })).toContainText('未到保本线')
+  await expect(costGrid.locator('> div').filter({ hasText: '盈利金额' })).toContainText('0.00')
+  await expect(costGrid.locator('> div').filter({ hasText: '保本差额' })).toContainText('135.55')
   await expect(page.locator('.cost-hero')).not.toContainText('CNY')
+  await expect(page.getByText('已过账净额', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('有效草稿', { exact: true })).toHaveCount(0)
 
   await tabs.nth(1).click()
   await expect(page.getByText('牛顺总部送货', { exact: true })).toBeVisible()
   await expect(page.getByText('DEL-001', { exact: true })).toBeVisible()
   await expect(page.getByText('日常采购', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('作废采购', { exact: true })).toHaveCount(0)
+  const purchaseRow = page.locator('.daily-cost-list > li').filter({ hasText: '牛顺总部送货' })
+  await purchaseRow.getByRole('button', { name: '查看凭证详情', exact: true }).click()
+  const voucherDialog = page.getByRole('dialog', { name: '凭证详情', exact: true })
+  await expect(voucherDialog.locator('.cost-voucher-hero')).toContainText('牛顺总部送货')
+  await expect(voucherDialog.locator('.cost-voucher-hero')).toContainText('J-001')
+  await expect(voucherDialog.locator('.cost-voucher-table')).toContainText('PURCHASE_COST')
+  await expect(voucherDialog.locator('.cost-voucher-table')).toContainText('物料采购')
+  await expect(voucherDialog.locator('.cost-voucher-facts')).toContainText('DEL-001')
+  await expect(voucherDialog.locator('.cost-voucher-facts')).toContainText('牛顺总部')
+  const purchaseItemsTable = voucherDialog.locator('.cost-voucher-items-table')
+  await expect(purchaseItemsTable.locator('thead th')).toHaveText(['品名', '数量', '单价', '小计'])
+  await expect(purchaseItemsTable.locator('tbody tr').first().locator('td')).toHaveText(['牛肉', '20 kg', '6.00/kg', '120.00'])
+  await expect(purchaseItemsTable.locator('.cost-voucher-freight-row')).toContainText('运费')
+  await expect(purchaseItemsTable.locator('.cost-voucher-freight-row')).toContainText('3.45')
+  await expect(purchaseItemsTable.locator('tfoot tr').last()).toContainText('合计')
+  await expect(purchaseItemsTable.locator('tfoot tr').last()).toContainText('123.45')
+  await voucherDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+  await tabs.nth(2).click()
+  await expect(page.getByText('日常采购', { exact: true })).toBeVisible()
+  await expect(page.getByText('作废日常采购', { exact: true })).toHaveCount(0)
+  const dailyRow = page.locator('.daily-cost-list > li').filter({ hasText: '日常采购' })
+  await dailyRow.getByRole('button', { name: '查看凭证详情', exact: true }).click()
+  const dailyDialog = page.getByRole('dialog', { name: '凭证详情', exact: true })
+  await expect(dailyDialog.locator('.cost-voucher-hero')).toContainText('日常采购')
+  await expect(dailyDialog.locator('.cost-voucher-facts')).toContainText('物料采购')
+  const dailyItemsTable = dailyDialog.locator('.cost-voucher-items-table')
+  await expect(dailyItemsTable.locator('thead th')).toHaveText(['品名', '数量', '单价', '小计'])
+  await expect(dailyItemsTable.locator('tbody tr').first().locator('td')).toHaveText(['牛肉', '2', '—', '—'])
+  await expect(dailyItemsTable.locator('tfoot')).toContainText('合计')
+  await expect(dailyItemsTable.locator('tfoot')).toContainText('23.00')
+  await expect(dailyDialog.locator('.cost-voucher-table').filter({ hasText: 'PURCHASE_COST' })).toBeVisible()
+  await dailyDialog.getByRole('button', { name: '关闭', exact: true }).click()
 })
 
 test('redesigned workspace remains usable across phone, tablet and desktop layouts', async ({ page }) => {

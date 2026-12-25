@@ -508,8 +508,10 @@ export function can(access: StoreAccess, resource: string, action: string): bool
 }
 export class StoreApi {
   readonly base: string
+  readonly storeUuid: string
   constructor(readonly client: ApiClient, storeUuid: string) {
-    this.base = `/api/v1/store/${uuid.parse(storeUuid)}`
+    this.storeUuid = uuid.parse(storeUuid)
+    this.base = `/api/v1/store/${this.storeUuid}`
   }
 
   static async access(client: ApiClient, storeUuid: string): Promise<StoreAccess> {
@@ -841,6 +843,12 @@ export class StoreApi {
   }
   changePassword(currentPassword: string, newPassword: string) {
     return this.client.request('/api/v1/app/users/change-password', 'POST', { currentPassword, newPassword })
+  }
+  updateStoreSettings(settings: Record<string, unknown>): Promise<LiveStore> {
+    // Store.settings is currently writable only through the administrator Store
+    // resource. The caller sends the complete settings object so unrelated store
+    // configuration (payments, ordering and fulfillment) is preserved.
+    return this.client.data(`/api/v1/manage/stores/${this.storeUuid}`, storeSchema, 'PUT', { settings })
   }
   // Existing configuration CRUD stays separate from versioned product/order commands.
   save(resource: 'product-categories' | 'counters', id: string | null, body: Record<string, unknown>) {

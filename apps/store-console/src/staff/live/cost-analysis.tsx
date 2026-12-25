@@ -1,30 +1,30 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Dialog } from 'antd-mobile'
-import { ClipboardCheck, Plus, ReceiptText, RefreshCw, Settings2, Target, Trash2, type LucideIcon } from 'lucide-react'
+import { ChevronRight, ClipboardCheck, Plus, ReceiptText, RefreshCw, Settings2, Target, Trash2, type LucideIcon } from 'lucide-react'
 import { useI18n, type MessageKey } from '../../shared/i18n'
 import { ApiError } from '../adapters/api-client'
 import { can, type StoreAccess, type StoreApi } from '../adapters/live'
 import {
   createStoreJournal, minorFromDecimal, money as formatMinor, newCommandId, postStoreJournal, readLedgerWorkspace,
-  voidStoreJournal, type StoreJournalMetadata, type StoreLedgerJournalDetail,
+  readStoreJournal, voidStoreJournal, type StoreJournalMetadata, type StoreLedgerJournalDetail,
   type StoreLedgerWorkspace,
 } from '../adapters/store-ledger'
-import { loadHeadquartersPurchaseVouchers, type HeadquartersPurchaseVoucher } from '../cost-ledger'
+import { isHeadquartersPurchaseDetail, journalVoucherAmountMinor, loadHeadquartersPurchaseVouchers, summarizeMonthlyPurchaseCost, type HeadquartersPurchaseVoucher, type MonthlyPurchaseCost } from '../cost-ledger'
 import {
-  buildDailyCostLines, buildDailyCostMetadata, buildDailyCostSummary, checkDailyCostDate,
+  buildDailyCostLines, buildDailyCostMetadata, buildDailyCostSummary, checkDailyCostDate, dailyCostSnapshot,
   DAILY_COST_CATEGORY_IDS, DAILY_COST_EXPENSE_ACCOUNT_CODES, DEFAULT_DAILY_COST_CATEGORY,
-  isDailyCostCalendarDate, loadDailyCostDay, metadataWithinLimit, normalizeDailyCostItems,
-  resolveDailyCostAccounts, type DailyCostCategoryId, type DailyCostDay, type DailyCostItem,
+  isDailyCostCalendarDate, loadDailyCostDay, loadDailyCostRange, metadataWithinLimit, normalizeDailyCostItems,
+  resolveDailyCostAccounts, type DailyCostCategoryId, type DailyCostDay, type DailyCostItem, type DailyCostRange,
 } from '../daily-costs'
 import {
-  addCalendarDays, appendFixedCostVersion, disableFixedCostVersion, fixedCostDailyAllocationMinor,
-  fixedCostStorageKey, FIXED_COST_CATEGORIES, readFixedCostPlan, saveFixedCostPlan,
+  addCalendarDays, appendFixedCostVersion, disableFixedCostVersion,
+  fixedCostRangeAllocationMinor, fixedCostStorageKey, FIXED_COST_CATEGORIES, readFixedCostPlan, saveFixedCostPlan,
   summarizeFixedCostRules, type FixedCostCategory, type FixedCostFrequency, type FixedCostPlan,
   type FixedCostReadResult, type FixedCostStorage, type FixedCostVersion,
 } from '../fixed-costs'
-import { loadTradeReportingOrders, ordersForRefundReporting, summarizeReport } from '../reporting'
+import { allDayDateRange, loadTradeReportingOrders, ordersForRefundReporting, summarizeReport } from '../reporting'
 import { loadRefundSummary } from '../refund-summary'
-import { errorKey, Notice, PageHeading } from './ui'
+import { errorKey, LiveSheet, Notice, PageHeading, StatusPill } from './ui'
 
 type CostTab = 'analysis' | 'purchase' | 'entry' | 'fixed'
 type RevenueState =
@@ -34,7 +34,7 @@ type RevenueState =
 type CostAnalysisState =
   | { status: 'loading' }
   | { status: 'error'; error: MessageKey }
-  | { status: 'ready'; workspace: StoreLedgerWorkspace; fixed: FixedCostReadResult; day: DailyCostDay }
+  | { status: 'ready'; workspace: StoreLedgerWorkspace; fixed: FixedCostReadResult; month: DailyCostRange; purchase: MonthlyPurchaseCost }
 
 const expenseLabels: Record<FixedCostCategory, MessageKey> = {
   salary: 'costCategorySalary',
@@ -51,6 +51,7 @@ export function LiveCostAnalysis({ api, access }: { api: StoreApi; access: Store
   const [costSnapshot, setCostSnapshot] = useState<CostAnalysisState>({ status: 'loading' })
   const [costSnapshotVersion, setCostSnapshotVersion] = useState(0)
   const today = useMemo(() => new Intl.DateTimeFormat('sv-SE', { timeZone: access.store.timezone || 'UTC' }).format(new Date()), [access.store.timezone])
+  const monthStart = `${today.slice(0, 8)}01`
   const canReadOrders = can(access, 'counter_order', 'read')
 
   useEffect(() => {
@@ -60,15 +61,17 @@ export function LiveCostAnalysis({ api, access }: { api: StoreApi; access: Store
       return () => { active = false }
     }
     setRevenue({ status: 'loading' })
+    const now = new Date()
+    const range = allDayDateRange(monthStart, today)
     void loadTradeReportingOrders(api).then(async (orders) => {
-      const summary = summarizeReport(orders, 'today', 1, new Date(), access.store.timezone)
-      const refunds = await loadRefundSummary(api, ordersForRefundReporting(orders, 'today', 1, new Date(), access.store.timezone))
+      const summary = summarizeReport(orders, 'custom', 1, now, access.store.timezone, range)
+      const refunds = await loadRefundSummary(api, ordersForRefundReporting(orders, 'custom', 1, now, access.store.timezone, range))
       if (active) setRevenue({ status: 'ready', gross: summary.settledAmount, refunds: refunds.amount, refundFailures: refunds.failed })
     }).catch(() => {
       if (active) setRevenue({ status: 'unavailable' })
     })
     return () => { active = false }
-  }, [access.store.timezone, api, canReadOrders])
+  }, [access.store.timezone, api, canReadOrders, monthStart, today])
 
   useEffect(() => {
     let active = true
@@ -81,21 +84,31 @@ export function LiveCostAnalysis({ api, access }: { api: StoreApi; access: Store
       }
       const storage = browserFixedCostStorage()
       const fixed = readFixedCostPlan(storage, fixedCostStorageKey(access.profile.uuid, access.store.uuid, workspace.book.id), scope)
-      const day = await loadDailyCostDay(api, today, workspace.accounts)
-      if (active) setCostSnapshot({ status: 'ready', workspace, fixed, day })
+      const [month, purchases] = await Promise.all([
+        loadDailyCostRange(api, monthStart, today, workspace.accounts),
+        loadHeadquartersPurchaseVouchers(api),
+      ])
+      const monthlyPurchase = summarizeMonthlyPurchaseCost(purchases.vouchers, monthStart, today)
+      const purchase: MonthlyPurchaseCost = {
+        count: monthlyPurchase.count,
+        complete: purchases.complete && monthlyPurchase.complete,
+        amountMinor: purchases.complete && monthlyPurchase.complete ? monthlyPurchase.amountMinor : null,
+      }
+      if (active) setCostSnapshot({ status: 'ready', workspace, fixed, month, purchase })
     }).catch((cause) => {
       if (active) setCostSnapshot({ status: 'error', error: errorKey(cause) })
     })
     return () => { active = false }
-  }, [access.profile.uuid, access.store.timezone, access.store.uuid, api, costSnapshotVersion, today])
+  }, [access.profile.uuid, access.store.timezone, access.store.uuid, api, costSnapshotVersion, monthStart, today])
 
   const money = (cents: number) => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)
   const completed = revenue.status === 'ready' ? Math.max(0, revenue.gross - revenue.refunds) : null
   const fixedMinor = costSnapshot.status === 'ready' && costSnapshot.fixed.status === 'ready'
-    ? fixedCostDailyAllocationMinor(costSnapshot.fixed.plan, today)
+    ? fixedCostRangeAllocationMinor(costSnapshot.fixed.plan, monthStart, today)
     : null
-  const dayTotal = costSnapshot.status === 'ready' && costSnapshot.day.complete ? costSnapshot.day.totalNet : null
-  const costLineMinor = sumMinorAmounts(fixedMinor, dayTotal)
+  const dayTotal = costSnapshot.status === 'ready' && costSnapshot.month.complete ? costSnapshot.month.totalNet : null
+  const purchaseTotal = costSnapshot.status === 'ready' && costSnapshot.purchase.complete ? costSnapshot.purchase.amountMinor : null
+  const costLineMinor = sumMinorAmounts(sumMinorAmounts(fixedMinor, dayTotal), purchaseTotal)
   const costLineText = costSnapshot.status === 'ready' && costLineMinor !== null
     ? formatMinor(costLineMinor, costSnapshot.workspace.book.scale)
     : '—'
@@ -113,15 +126,15 @@ export function LiveCostAnalysis({ api, access }: { api: StoreApi; access: Store
   return <>
     <PageHeading eyebrow="costEyebrow" title="costAnalysis" subtitle="costAnalysisHint" />
     <Notice>{t('costBackendNotice')}</Notice>
-    <section className="cost-hero" aria-label={t('costCompleted')}>
-      <div><span>{t('costCompleted')}</span><strong>{completed === null ? '—' : money(completed)}</strong><small>{today}</small></div>
+    <section className="cost-hero" aria-label={t('costMonthlyRevenue')}>
+      <div><span>{t('costMonthlyRevenue')}</span><strong>{completed === null ? '—' : money(completed)}</strong><small>{monthStart} ~ {today}</small></div>
       <div><span>{t('refundAmount')}</span><strong>{revenue.status === 'ready' ? money(revenue.refunds) : '—'}</strong></div>
-      <div><span>{t('costBreakEven')}</span><strong>{costLineText}</strong></div>
+      <div><span>{t('costMonthlyTotalCost')}</span><strong>{costLineText}</strong></div>
     </section>
     {revenue.status === 'unavailable' && <p className="cost-footnote" role="status">{t('costRevenueUnavailable')}</p>}
     {revenue.status === 'ready' && revenue.refundFailures > 0 && <p className="cost-footnote" role="status">{t('costRefundPartial').replace('{count}', String(revenue.refundFailures))}</p>}
     <div className="cost-tabs" role="tablist" aria-label={t('costAnalysis')}>{tabs.map(({ key, icon: Icon, label }) => <button type="button" role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} key={key} onClick={() => selectTab(key)}><Icon size={17} />{t(label)}</button>)}</div>
-    {tab === 'analysis' && <CostAnalysisPanel state={costSnapshot} date={today} completed={completed} money={money} />}
+    {tab === 'analysis' && <CostAnalysisPanel state={costSnapshot} from={monthStart} to={today} completed={completed} />}
     {tab === 'purchase' && <HeadquartersPurchasePanel api={api} access={access} />}
     {tab === 'entry' && <CostBookkeeping api={api} access={access} />}
     {tab === 'fixed' && <FixedCostPanel api={api} access={access} onPlanChanged={() => setCostSnapshotVersion(value => value + 1)} />}
@@ -258,6 +271,7 @@ function DailyCostFields({ api, access, workspace, onRefreshWorkspace }: {
   const [refreshVersion, setRefreshVersion] = useState(0)
   const [workspaceRefreshing, setWorkspaceRefreshing] = useState(false)
   const [dayState, setDayState] = useState<DayQuery>({ date, status: 'loading' })
+  const [voucherDetailId, setVoucherDetailId] = useState<string | null>(null)
   const mutex = useRef(false)
   const querySequence = useRef(0)
 
@@ -477,6 +491,7 @@ function DailyCostFields({ api, access, workspace, onRefreshWorkspace }: {
   const displayAmount = (minor: string | null) => minor === null ? '—' : formatMinor(minor, book.scale)
   const submitDisabled = !canWrite || formLocked || Boolean(dateProblemFeedback) || !amountMinor || Boolean(accountFeedback)
   const currentDay = dayState.date === date && dayState.status === 'ready' ? dayState.day : null
+  const validEntries = currentDay ? currentDay.entries.filter(entry => entry.state !== 'voided') : []
   const queryLoading = dayState.date === date && dayState.status === 'loading'
   const queryError = dayState.date === date && dayState.status === 'error' ? dayState.error : null
 
@@ -583,10 +598,12 @@ function DailyCostFields({ api, access, workspace, onRefreshWorkspace }: {
           <div><span>{t('dailyCostDraftNet')}</span><strong>{currentDay.complete ? displayAmount(currentDay.draftNet) : '—'}</strong></div>
           <div className="is-total"><span>{t('dailyCostTotalNet')}</span><strong>{currentDay.complete ? displayAmount(currentDay.totalNet) : '—'}</strong></div>
         </div>
-        {currentDay.complete && currentDay.entries.length === 0 && <p className="daily-cost-empty">{t('dailyCostEmpty')}</p>}
-        {currentDay.entries.length > 0 && <ul className="daily-cost-list">{currentDay.entries.map(entry => <li key={entry.id}>
+        {currentDay.complete && validEntries.length === 0 && <p className="daily-cost-empty">{t('dailyCostEmpty')}</p>}
+        {validEntries.length > 0 && <ul className="daily-cost-list">{validEntries.map(entry => <li key={entry.id}>
           <div className="daily-cost-entry-heading">
-            <strong>{entry.summary}</strong>
+            <button type="button" className="daily-cost-entry-open" onClick={() => setVoucherDetailId(entry.id)}>
+              <strong>{entry.summary}</strong>
+            </button>
             <span className={`daily-cost-state is-${entry.state}`}>{entry.origin === 'reversal' && `${t('dailyCostEntryReversal')} · `}{t(entryStateKeys[entry.state])}</span>
           </div>
           <dl className="daily-cost-entry-meta">
@@ -594,7 +611,7 @@ function DailyCostFields({ api, access, workspace, onRefreshWorkspace }: {
             <div><dt>{t('dailyCostAmount')}</dt><dd>{displayAmount(entry.amountMinor)}</dd></div>
             <div><dt>{t('dailyCostCreator')}</dt><dd>{entry.createdByUuid ?? t('dailyCostUnknown')}</dd></div>
             <div><dt>{t('dailyCostCreatedAt')}</dt><dd>{entry.createdAt ?? t('dailyCostUnknown')}</dd></div>
-            <div><dt>{t('dailyCostVoucher')}</dt><dd><code>{entry.number ? `${entry.number} / ` : ''}{entry.id}</code></dd></div>
+            <div><dt>{t('dailyCostVoucher')}</dt><dd><button type="button" className="daily-cost-voucher-link" aria-label={t('costVoucherViewDetail')} onClick={() => setVoucherDetailId(entry.id)}><code>{entry.number ? `${entry.number} / ` : ''}{entry.id}</code><ChevronRight size={13} aria-hidden="true" /></button></dd></div>
             {entry.reversalOf && <div><dt>{t('dailyCostReversalOf')}</dt><dd><code>{entry.reversalOf}</code></dd></div>}
           </dl>
           {entry.items.length > 0 && <div className="daily-cost-entry-items">
@@ -606,6 +623,7 @@ function DailyCostFields({ api, access, workspace, onRefreshWorkspace }: {
         </li>)}</ul>}
       </>}
     </section>
+    {voucherDetailId && <CostVoucherDetailSheet api={api} journalId={voucherDetailId} workspace={workspace} onClose={() => setVoucherDetailId(null)} />}
   </DailyCostFrame>
 }
 
@@ -625,11 +643,19 @@ function sumMinorAmounts(left: string | null, right: string | null): string | nu
   return (BigInt(left) + BigInt(right)).toString()
 }
 
-function CostAnalysisPanel({ state, date, completed, money }: {
+/** Convert reporting cents (2 decimals) into the ledger book's minor-unit scale. */
+function centsToBookMinor(cents: number, scale: number): string {
+  const value = BigInt(Math.max(0, Math.trunc(cents)))
+  if (scale >= 2) return (value * 10n ** BigInt(scale - 2)).toString()
+  const divisor = 10n ** BigInt(2 - scale)
+  return ((value * 2n + divisor) / (divisor * 2n)).toString()
+}
+
+function CostAnalysisPanel({ state, from, to, completed }: {
   state: CostAnalysisState
-  date: string
+  from: string
+  to: string
   completed: number | null
-  money: (value: number) => string
 }) {
   const { t } = useI18n()
 
@@ -638,32 +664,48 @@ function CostAnalysisPanel({ state, date, completed, money }: {
     {state.status === 'loading' && <p className="daily-cost-loading" role="status">{t('loadingRecords')}</p>}
     {state.status === 'error' && <Notice>{t(state.error)}</Notice>}
     {state.status === 'ready' && (() => {
-      const fixedMinor = state.fixed.status === 'ready' ? fixedCostDailyAllocationMinor(state.fixed.plan, date) : null
-      const dayTotal = state.day.complete ? state.day.totalNet : null
-      const dayPosted = state.day.complete ? state.day.postedNet : null
-      const dayDraft = state.day.complete ? state.day.draftNet : null
-      const costLine = sumMinorAmounts(fixedMinor, dayTotal)
-      const costLineWithoutDrafts = sumMinorAmounts(fixedMinor, dayPosted)
+      const fixedMinor = state.fixed.status === 'ready' ? fixedCostRangeAllocationMinor(state.fixed.plan, from, to) : null
+      const dayTotal = state.month.complete ? state.month.totalNet : null
+      const purchaseTotal = state.purchase.complete ? state.purchase.amountMinor : null
+      const totalCostMinor = sumMinorAmounts(sumMinorAmounts(fixedMinor, dayTotal), purchaseTotal)
       const displayAmount = (minor: string | null) => minor === null
         ? '—'
         : formatMinor(minor, state.workspace.book.scale)
+      const revenueMinor = completed === null ? null : centsToBookMinor(completed, state.workspace.book.scale)
+      let statusText = '—'
+      let profitMinor: string | null = null
+      let gapMinor: string | null = null
+      if (revenueMinor !== null && totalCostMinor !== null) {
+        const difference = BigInt(revenueMinor) - BigInt(totalCostMinor)
+        if (difference >= 0n) {
+          statusText = t('costProfitable')
+          profitMinor = difference.toString()
+          gapMinor = '0'
+        } else {
+          statusText = t('costBelowBreakEven')
+          profitMinor = '0'
+          gapMinor = (-difference).toString()
+        }
+      }
       return <>
         {state.fixed.status === 'empty' && <Notice subtle>{t('costFixedNotConfigured')}</Notice>}
         {state.fixed.status === 'error' && <Notice subtle>{t(fixedCostProblemKey(state.fixed.problem))}</Notice>}
-        {!state.day.complete && <Notice>{t('dailyCostIncomplete')}</Notice>}
+        {!state.month.complete && <Notice>{t('costMonthIncomplete')}</Notice>}
+        {!state.purchase.complete && <Notice>{t('costMonthPurchaseIncomplete')}</Notice>}
         <div className="cost-break-grid">
-          <div><span>{t('costCompleted')}</span><strong>{completed === null ? '—' : money(completed)}</strong></div>
-          <div><span>{t('costFixedToday')}</span><strong>{displayAmount(fixedMinor)}</strong></div>
-          <div><span>{t('costDailyToday')}</span><strong>{displayAmount(dayTotal)}</strong></div>
-          <div><span>{t('costBreakEven')}</span><strong>{displayAmount(costLine)}</strong></div>
-          <div><span>{t('dailyCostPostedNet')}</span><strong>{displayAmount(dayPosted)}</strong></div>
-          <div><span>{t('dailyCostDraftNet')}</span><strong>{displayAmount(dayDraft)}</strong></div>
+          <div><span>{t('costMonthlyRevenue')}</span><strong>{displayAmount(revenueMinor)}</strong></div>
+          <div><span>{t('costMonthlyFixed')}</span><strong>{displayAmount(fixedMinor)}</strong></div>
+          <div><span>{t('costMonthlyDaily')}</span><strong>{displayAmount(dayTotal)}</strong></div>
+          <div><span>{t('costMonthlyPurchase')}</span><strong>{displayAmount(purchaseTotal)}</strong></div>
+          <div><span>{t('costMonthlyTotalCost')}</span><strong>{displayAmount(totalCostMinor)}</strong></div>
+          <div><span>{t('costProfitStatus')}</span><strong>{statusText}</strong></div>
+          <div><span>{t('costProfitAmount')}</span><strong>{displayAmount(profitMinor)}</strong></div>
+          <div><span>{t('costBreakEvenGap')}</span><strong>{displayAmount(gapMinor)}</strong></div>
         </div>
         <p className="cost-formula">{t('costFormula')}</p>
         <div className="cost-issue-list">
           <strong>{t('costCalculationStatus')}</strong>
-          <p>{t('costCalculationDate').replace('{date}', date)}</p>
-          {costLineWithoutDrafts !== null && <p>{t('costLineWithoutDraft').replace('{amount}', displayAmount(costLineWithoutDrafts))}</p>}
+          <p>{t('costCalculationMonth').replace('{from}', from).replace('{to}', to)}</p>
           <p>{t('costFixedLocalNotice')}</p>
         </div>
       </>
@@ -674,19 +716,20 @@ function CostAnalysisPanel({ state, date, completed, money }: {
 type PurchaseState =
   | { status: 'loading' }
   | { status: 'error'; error: MessageKey }
-  | { status: 'ready'; scale: number; vouchers: HeadquartersPurchaseVoucher[]; complete: boolean }
+  | { status: 'ready'; workspace: StoreLedgerWorkspace; vouchers: HeadquartersPurchaseVoucher[]; complete: boolean }
 
 function HeadquartersPurchasePanel({ api, access }: { api: StoreApi; access: StoreAccess }) {
   const { t } = useI18n()
   const [state, setState] = useState<PurchaseState>({ status: 'loading' })
   const [refreshVersion, setRefreshVersion] = useState(0)
+  const [voucherDetailId, setVoucherDetailId] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
     setState({ status: 'loading' })
     void Promise.all([readLedgerWorkspace(api), loadHeadquartersPurchaseVouchers(api)]).then(([workspace, result]) => {
       if (active) setState({
-        status: 'ready', scale: workspace.book.scale,
+        status: 'ready', workspace,
         vouchers: result.vouchers, complete: result.complete,
       })
     }).catch((cause) => {
@@ -697,7 +740,8 @@ function HeadquartersPurchasePanel({ api, access }: { api: StoreApi; access: Sto
 
   const displayAmount = (minor: string | null) => state.status !== 'ready' || minor === null
     ? '—'
-    : formatMinor(minor, state.scale)
+    : formatMinor(minor, state.workspace.book.scale)
+  const validVouchers = state.status === 'ready' ? state.vouchers.filter(voucher => voucher.state !== 'voided') : []
 
   return <section className="cost-panel">
     <header className="cost-panel-heading"><span><ClipboardCheck size={21} /></span><div><h2>{t('costPurchaseTitle')}</h2><p>{t('costPurchaseHint')}</p></div></header>
@@ -713,16 +757,18 @@ function HeadquartersPurchasePanel({ api, access }: { api: StoreApi; access: Sto
       {state.status === 'error' && <div className="daily-cost-query-error"><Notice>{t(state.error)}</Notice><Button block onClick={() => setRefreshVersion(value => value + 1)}>{t('dailyCostRetryQuery')}</Button></div>}
       {state.status === 'ready' && <>
         {!state.complete && <Notice>{t('costPurchaseIncomplete')}</Notice>}
-        {state.complete && state.vouchers.length === 0 && <p className="daily-cost-empty">{t('costPurchaseEmpty')}</p>}
-        {state.vouchers.length > 0 && <ul className="daily-cost-list">{state.vouchers.map((voucher) => <li key={voucher.id}>
+        {state.complete && validVouchers.length === 0 && <p className="daily-cost-empty">{t('costPurchaseEmpty')}</p>}
+        {validVouchers.length > 0 && <ul className="daily-cost-list">{validVouchers.map((voucher) => <li key={voucher.id}>
           <div className="daily-cost-entry-heading">
-            <strong>{voucher.summary}</strong>
+            <button type="button" className="daily-cost-entry-open" onClick={() => setVoucherDetailId(voucher.id)}>
+              <strong>{voucher.summary}</strong>
+            </button>
             <span className={`daily-cost-state is-${voucher.state}`}>{voucher.origin === 'reversal' && `${t('dailyCostEntryReversal')} · `}{t(entryStateKeys[voucher.state])}</span>
           </div>
           <dl className="daily-cost-entry-meta">
             <div><dt>{t('dailyCostDate')}</dt><dd>{voucher.accountingDate}</dd></div>
             <div><dt>{t('dailyCostAmount')}</dt><dd>{displayAmount(voucher.amountMinor)}</dd></div>
-            <div><dt>{t('dailyCostVoucher')}</dt><dd><code>{voucher.number ? `${voucher.number} / ` : ''}{voucher.id}</code></dd></div>
+            <div><dt>{t('dailyCostVoucher')}</dt><dd><button type="button" className="daily-cost-voucher-link" aria-label={t('costVoucherViewDetail')} onClick={() => setVoucherDetailId(voucher.id)}><code>{voucher.number ? `${voucher.number} / ` : ''}{voucher.id}</code><ChevronRight size={13} aria-hidden="true" /></button></dd></div>
             {voucher.sourceNumber && <div><dt>{t('costPurchaseSourceNumber')}</dt><dd>{voucher.sourceNumber}</dd></div>}
             {voucher.deliveryDate && <div><dt>{t('costPurchaseDeliveryDate')}</dt><dd>{voucher.deliveryDate}</dd></div>}
             {voucher.supplierName && <div><dt>{t('costPurchaseSupplier')}</dt><dd>{voucher.supplierName}</dd></div>}
@@ -736,7 +782,278 @@ function HeadquartersPurchasePanel({ api, access }: { api: StoreApi; access: Sto
         </li>)}</ul>}
       </>}
     </section>
+    {voucherDetailId && state.status === 'ready' && <CostVoucherDetailSheet api={api} journalId={voucherDetailId} workspace={state.workspace} onClose={() => setVoucherDetailId(null)} />}
   </section>
+}
+
+type VoucherDetailState =
+  | { status: 'loading' }
+  | { status: 'error'; error: MessageKey }
+  | { status: 'ready'; detail: StoreLedgerJournalDetail }
+
+type VoucherBusinessItem = {
+  name: string
+  quantity: string
+  unitPrice: string
+  subtotal: string
+  subtotalMinor: string | null
+}
+
+const decimalPattern = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
+
+const asRecordValue = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value)
+  ? value as Record<string, unknown>
+  : null
+const asTextValue = (value: unknown): string | null => typeof value === 'string' && value.trim() ? value.trim() : null
+const asDecimalText = (value: unknown): string | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  const text = asTextValue(value)
+  return text && decimalPattern.test(text) ? text : null
+}
+const asMinorText = (value: unknown): string | null => {
+  const text = typeof value === 'number' && Number.isInteger(value) ? String(value) : asTextValue(value)
+  return text && /^-?\d+$/.test(text) ? text : null
+}
+
+function scaledDecimal(digits: bigint, scale: number): string {
+  if (scale === 0) return digits.toString()
+  const raw = digits.toString().padStart(scale + 1, '0')
+  const whole = raw.slice(0, -scale)
+  const fraction = raw.slice(-scale).replace(/0+$/, '')
+  return fraction ? `${whole}.${fraction}` : whole
+}
+
+function multiplyDecimals(left: string, right: string): string | null {
+  if (!decimalPattern.test(left) || !decimalPattern.test(right)) return null
+  const parse = (value: string) => {
+    const negative = value.startsWith('-')
+    const unsigned = negative ? value.slice(1) : value
+    const fraction = unsigned.includes('.') ? unsigned.split('.')[1]!.length : 0
+    const digits = BigInt(unsigned.replace('.', '') || '0')
+    return { digits: negative ? -digits : digits, fraction }
+  }
+  const leftValue = parse(left)
+  const rightValue = parse(right)
+  return scaledDecimal(leftValue.digits * rightValue.digits, leftValue.fraction + rightValue.fraction)
+}
+
+function voucherBusinessItems(value: unknown, scale: number, t: (key: MessageKey) => string): VoucherBusinessItem[] {
+  if (!Array.isArray(value)) return []
+  const rows: VoucherBusinessItem[] = []
+  for (const raw of value) {
+    const item = asRecordValue(raw)
+    if (!item) continue
+    const name = asTextValue(item.name) ?? asTextValue(item.item) ?? asTextValue(item.productName) ?? asTextValue(item.title)
+    if (!name) continue
+    const quantityValue = asDecimalText(item.quantity ?? item.qty ?? item.count)
+    const unit = asTextValue(item.unit)
+    const unitText = !unit ? '' : unit === 'piece' ? t('accountingPiece') : unit === 'jin' ? t('costUnitJin') : unit
+    const quantity = quantityValue ? `${quantityValue}${unitText ? ` ${unitText}` : ''}` : '—'
+
+    const perPiece = asMinorText(item.storePriceMinorPerPiece ?? item.priceMinorPerPiece)
+    const perJin = asMinorText(item.storePriceMinorPerJin ?? item.priceMinorPerJin)
+    const perKg = asMinorText(item.storePriceMinorPerKg ?? item.priceMinorPerKg)
+    const minorPrice = asMinorText(item.unitPriceMinor ?? item.priceMinor ?? item.unit_price_minor ?? item.purchasePriceMinor)
+    const rawPrice = asDecimalText(item.unitPrice ?? item.unit_price ?? item.price ?? item.purchasePrice ?? item.purchase_price ?? item.storePrice)
+    let unitPrice = '—'
+    if (perPiece !== null) unitPrice = `${formatMinor(perPiece, scale)}/${t('accountingPiece')}`
+    else if (perJin !== null) unitPrice = `${formatMinor(perJin, scale)}/${t('costUnitJin')}`
+    else if (perKg !== null) unitPrice = `${formatMinor(perKg, scale)}/kg`
+    else if (minorPrice !== null) unitPrice = formatMinor(minorPrice, scale)
+    else if (rawPrice !== null) unitPrice = rawPrice
+
+    const subtotalMinorRaw = asMinorText(item.lineMinor ?? item.lineAmountMinor ?? item.amountMinor ?? item.subtotalMinor)
+    const rawSubtotal = asDecimalText(item.lineAmount ?? item.line_amount ?? item.lineTotal ?? item.line_total ?? item.subtotal ?? item.amount ?? item.total)
+    let subtotal = '—'
+    let subtotalMinor: string | null = null
+    if (subtotalMinorRaw !== null) {
+      subtotalMinor = subtotalMinorRaw
+      subtotal = formatMinor(subtotalMinorRaw, scale)
+    } else if (rawSubtotal !== null) {
+      subtotal = rawSubtotal
+    } else if (rawPrice !== null && quantityValue !== null) {
+      const computed = multiplyDecimals(rawPrice, quantityValue)
+      if (computed !== null) subtotal = computed
+    }
+    rows.push({ name, quantity, unitPrice, subtotal, subtotalMinor })
+  }
+  return rows
+}
+
+function voucherDebitTotalMinor(detail: StoreLedgerJournalDetail): string | null {
+  const balanced = journalVoucherAmountMinor(detail)
+  if (balanced) return balanced
+  let total = 0n
+  for (const line of detail.lines) {
+    if (!/^\d+$/.test(line.amount)) return null
+    if (line.side === 'debit') total += BigInt(line.amount)
+    else if (line.side !== 'credit') return null
+  }
+  return total.toString()
+}
+
+function VoucherDetailBody({ detail, workspace }: { detail: StoreLedgerJournalDetail; workspace: StoreLedgerWorkspace }) {
+  const { t } = useI18n()
+  const { scale } = workspace.book
+  const accountName = (code: string) => workspace.accounts.find(account => account.code === code)?.name ?? ''
+  const lines = [...detail.lines].sort((left, right) => left.position - right.position)
+  const totalMinor = voucherDebitTotalMinor(detail)
+  const amountText = (minor: string | null) => minor === null ? '—' : formatMinor(minor, scale)
+  const purchase = isHeadquartersPurchaseDetail(detail)
+  const daily = dailyCostSnapshot(detail)
+  const metadata = detail.metadata?.schema === 1 ? detail.metadata.data : null
+  const templateLabel: MessageKey = purchase ? 'costVoucherTemplatePurchase' : daily ? 'costVoucherTemplateDailyCost' : 'costVoucherTemplateJournal'
+  const purchaseSourceNumber = asTextValue(metadata?.deliveryNo) ?? asTextValue(metadata?.deliveryNumber) ?? asTextValue(metadata?.sourceNumber)
+  const purchaseDeliveryDate = asTextValue(metadata?.deliveryDate)
+  const purchaseSupplier = asTextValue(metadata?.supplierName) ?? asTextValue(metadata?.supplier)
+  const rawFreightMinor = asMinorText(metadata?.freightMinor ?? metadata?.freight_minor ?? metadata?.shippingFeeMinor ?? metadata?.shipping_fee_minor)
+  const rawFreightDecimal = asDecimalText(metadata?.freight ?? metadata?.shippingFee ?? metadata?.deliveryFee ?? metadata?.freightAmount)
+  let freightMinor: string | null = rawFreightMinor
+  if (freightMinor === null && rawFreightDecimal !== null) {
+    freightMinor = /^0+(?:\.0+)?$/.test(rawFreightDecimal) ? '0' : minorFromDecimal(rawFreightDecimal, scale)
+  }
+  const freightText = freightMinor !== null ? amountText(freightMinor) : rawFreightDecimal
+  const metadataTotalMinor = asMinorText(metadata?.totalMinor ?? metadata?.total_minor)
+  const metadataItems = Array.isArray(metadata?.items) ? metadata.items : null
+  const metadataPurchase = asRecordValue(metadata?.purchase)
+  const rawItems = purchase
+    ? (metadataItems ?? (metadataPurchase ? [metadataPurchase] : []))
+    : daily
+      ? (metadataItems ?? daily.items)
+      : []
+  const businessItems = purchase || daily ? voucherBusinessItems(rawItems, scale, t) : []
+  const itemsTotalMinor = businessItems.length > 0 && businessItems.every(item => item.subtotalMinor !== null)
+    ? businessItems.reduce((sum, item) => sum + BigInt(item.subtotalMinor!), 0n).toString()
+    : null
+  const itemsWithFreightMinor = itemsTotalMinor !== null
+    ? freightMinor !== null ? (BigInt(itemsTotalMinor) + BigInt(freightMinor)).toString() : itemsTotalMinor
+    : null
+  const businessTotalMinor = metadataTotalMinor ?? itemsWithFreightMinor
+  const businessTotalText = amountText(businessTotalMinor ?? totalMinor)
+  const dailyCategory = daily
+    ? daily.categoryLabel ?? (daily.categoryId && (DAILY_COST_CATEGORY_IDS as readonly string[]).includes(daily.categoryId)
+      ? t(categoryLabelKeys[daily.categoryId as DailyCostCategoryId])
+      : daily.categoryId)
+    : null
+  const hasFacts = purchase
+    ? Boolean(purchaseSourceNumber || purchaseDeliveryDate || purchaseSupplier)
+    : Boolean(daily && (dailyCategory || daily.createdAt || daily.createdByUuid))
+
+  return <div className="cost-voucher-detail">
+    <header className="cost-voucher-hero">
+      <div className="cost-voucher-hero-main">
+        <p className="cost-voucher-eyebrow">{t(templateLabel)} · {t('costVoucherLedger')}</p>
+        <h2>{detail.summary}</h2>
+        <div className="cost-voucher-meta">
+          <span>{detail.accounting_date}</span>
+          {detail.number && <span>{detail.number}</span>}
+          <StatusPill muted={detail.state === 'draft'} tone={detail.state === 'posted' ? 'positive' : undefined}>
+            {detail.origin === 'reversal' && `${t('dailyCostEntryReversal')} · `}{t(entryStateKeys[detail.state])}
+          </StatusPill>
+        </div>
+      </div>
+      <div className="cost-voucher-total">
+        <small>{t('costVoucherAmount')}</small>
+        <strong>{amountText(totalMinor)}</strong>
+      </div>
+    </header>
+
+    {detail.state === 'voided' && <Notice subtle>{t('costVoucherVoidedNotice')}</Notice>}
+
+    {(purchase || daily) && <section className="cost-voucher-card">
+      <header className="cost-voucher-card-head">
+        <h3>{t('costVoucherBusinessInfo')}</h3>
+        <span>{t(templateLabel)}</span>
+      </header>
+      {hasFacts && <div className="cost-voucher-facts">
+        {purchase ? <>
+          {purchaseDeliveryDate && <div><small>{t('costPurchaseDeliveryDate')}</small><strong>{purchaseDeliveryDate}</strong></div>}
+          {purchaseSourceNumber && <div><small>{t('costPurchaseSourceNumber')}</small><strong>{purchaseSourceNumber}</strong></div>}
+          {purchaseSupplier && <div><small>{t('costPurchaseSupplier')}</small><strong>{purchaseSupplier}</strong></div>}
+        </> : daily ? <>
+          {dailyCategory && <div><small>{t('dailyCostCategory')}</small><strong>{dailyCategory}</strong></div>}
+          {daily.createdAt && <div><small>{t('dailyCostCreatedAt')}</small><strong>{daily.createdAt}</strong></div>}
+          {daily.createdByUuid && <div><small>{t('dailyCostCreator')}</small><strong>{daily.createdByUuid}</strong></div>}
+        </> : null}
+      </div>}
+      {(businessItems.length > 0 || freightText !== null) && <div className="cost-voucher-items-wrap">
+        <table className="cost-voucher-table cost-voucher-items-table">
+          <thead><tr><th>{t('costVoucherItemName')}</th><th>{t('dailyCostItemQuantity')}</th><th className="num">{t('unitPrice')}</th><th className="num">{t('costVoucherItemSubtotal')}</th></tr></thead>
+          <tbody>{businessItems.map((item, index) => <tr key={`${item.name}:${index}`}>
+            <td>{item.name}</td>
+            <td>{item.quantity}</td>
+            <td className="num">{item.unitPrice}</td>
+            <td className="num">{item.subtotal}</td>
+          </tr>)}</tbody>
+          <tfoot>
+            {freightText !== null && <tr className="cost-voucher-freight-row"><td colSpan={3}>{t('costVoucherFreight')}</td><td className="num">{freightText}</td></tr>}
+            <tr><td colSpan={3}>{t('costVoucherTotal')}</td><td className="num">{businessTotalText}</td></tr>
+          </tfoot>
+        </table>
+      </div>}
+    </section>}
+
+    <section className="cost-voucher-card">
+      <header className="cost-voucher-card-head">
+        <h3>{t('costVoucherLines')}</h3>
+        <span>{lines.length}</span>
+      </header>
+      {lines.length === 0 ? <p className="daily-cost-empty">{t('dailyCostEmpty')}</p> : <div className="cost-voucher-table-wrap">
+        <table className="cost-voucher-table">
+          <thead><tr><th>{t('costVoucherAccount')}</th><th>{t('costVoucherSide')}</th><th className="num">{t('dailyCostAmount')}</th></tr></thead>
+          <tbody>{lines.map((line, index) => <tr key={`${line.position}:${line.account_code}:${index}`}>
+            <td><strong>{line.account_code}</strong>{accountName(line.account_code) && <small>{accountName(line.account_code)}</small>}</td>
+            <td>{t(line.side === 'debit' ? 'accountingDebit' : 'accountingCredit')}</td>
+            <td className="num">{amountText(line.amount)}</td>
+          </tr>)}</tbody>
+          <tfoot><tr><td colSpan={2}>{t('costVoucherAmount')}</td><td className="num">{amountText(totalMinor)}</td></tr></tfoot>
+        </table>
+      </div>}
+    </section>
+
+    <details className="cost-voucher-card cost-voucher-technical">
+      <summary>{t('costVoucherTechnical')}</summary>
+      <dl className="cost-voucher-meta-grid">
+        <div><dt>{t('recordId')}</dt><dd><code>{detail.id}</code></dd></div>
+        <div><dt>{t('costVoucherRevision')}</dt><dd>{detail.revision}</dd></div>
+        <div><dt>{t('costVoucherOrigin')}</dt><dd>{detail.origin}</dd></div>
+        {detail.reversal_of && <div><dt>{t('costVoucherReversalOf')}</dt><dd><code>{detail.reversal_of}</code></dd></div>}
+        {detail.reversed_by && <div><dt>{t('costVoucherReversedBy')}</dt><dd><code>{detail.reversed_by}</code></dd></div>}
+      </dl>
+      {detail.metadata && <details className="cost-voucher-raw">
+        <summary>{t('costVoucherRawMetadata')}</summary>
+        <pre>{JSON.stringify(detail.metadata, null, 2)}</pre>
+      </details>}
+    </details>
+  </div>
+}
+
+function CostVoucherDetailSheet({ api, journalId, workspace, onClose }: {
+  api: StoreApi; journalId: string; workspace: StoreLedgerWorkspace; onClose: () => void
+}) {
+  const { t } = useI18n()
+  const [attempt, setAttempt] = useState(0)
+  const [state, setState] = useState<VoucherDetailState>({ status: 'loading' })
+
+  useEffect(() => {
+    let active = true
+    setState({ status: 'loading' })
+    void readStoreJournal(api, journalId).then((detail) => {
+      if (active) setState({ status: 'ready', detail })
+    }).catch((cause) => {
+      if (active) setState({ status: 'error', error: errorKey(cause) })
+    })
+    return () => { active = false }
+  }, [api, attempt, journalId])
+
+  return <LiveSheet open title={t('costVoucherDetail')} className="cost-voucher-sheet" onClose={onClose}>
+    {state.status === 'loading' && <p className="daily-cost-loading" role="status">{t('costVoucherLoading')}</p>}
+    {state.status === 'error' && <div className="daily-cost-query-error">
+      <Notice>{t(state.error)}</Notice>
+      <Button block onClick={() => setAttempt(value => value + 1)}>{t('dailyCostRetryQuery')}</Button>
+    </div>}
+    {state.status === 'ready' && <VoucherDetailBody detail={state.detail} workspace={workspace} />}
+  </LiveSheet>
 }
 
 type FixedCostFormState = {

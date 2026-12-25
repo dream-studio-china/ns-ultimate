@@ -1,5 +1,6 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import DateTimeField from '../../components/common/DateTimeField.vue'
 import { textFilter, booleanFilter, campaignSelectFilter, prizeSelectFilter, redemptionScopeFilter } from '../../components/lottery/lottery-filters.mjs'
 import LotteryCampaignSelectField from '../../components/lottery/LotteryCampaignSelectField.vue'
 import LotteryPrizeSelectField from '../../components/lottery/LotteryPrizeSelectField.vue'
@@ -22,6 +23,8 @@ const scopeOptions = [
   { value: 'any_store', label: t('Any active store') }
 ]
 
+const dateTimeField = typeof DateTimeField === 'undefined' ? undefined : DateTimeField
+
 export default {
   LotteryCampaignPrize: {
     entity: { name: 'LotteryCampaignPrize', prefix: '/api/v1/manage', plural: 'lottery-campaign-prizes' },
@@ -37,12 +40,12 @@ export default {
         field('dailyLimit', 'Daily limit', { type: 'integer', required: false }),
         field('perUserTotalLimit', 'Per-user total limit', { type: 'integer', required: false }),
         field('perUserDailyLimit', 'Per-user daily limit', { type: 'integer', required: false }),
-        field('availableFrom', 'Available from', { type: 'datetime', required: false }),
-        field('availableUntil', 'Available until', { type: 'datetime', required: false }),
+        field('availableFrom', 'Available from', { type: 'datetime', component: dateTimeField, required: false }),
+        field('availableUntil', 'Available until', { type: 'datetime', component: dateTimeField, required: false }),
         field('redemptionScope', 'Redemption scope', { type: 'select', required: true, default_value: 'any_store', type_options: { options: scopeOptions } }),
         field('selectedStoreUuids', 'Selected stores', { component: LotteryStoresField, required: false }),
         field('redeemValidDays', 'Redeem within days', { type: 'integer', required: false }),
-        field('redeemValidUntil', 'Redeem before', { type: 'datetime', required: false })
+        field('redeemValidUntil', 'Redeem before', { type: 'datetime', component: dateTimeField, required: false })
       ]
     },
     list: {
