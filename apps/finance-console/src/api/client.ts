@@ -32,6 +32,8 @@ export type ApiEnvelope = z.infer<typeof envelopeSchema>
 export interface RequestOptions {
   signal?: AbortSignal
   timeoutMs?: number
+  /** Let the caller handle this 403 locally instead of triggering a global reload. */
+  suppressForbiddenHandler?: boolean
 }
 
 type FetchLike = typeof fetch
@@ -114,7 +116,7 @@ export class ApiClient {
     }
   }
 
-  private async check(response: Response): Promise<void> {
+  private async check(response: Response, options: RequestOptions = {}): Promise<void> {
     if (response.ok) return
     let serverMessage: string | undefined
     let serverClass: string | undefined
@@ -126,7 +128,7 @@ export class ApiClient {
       }
     } catch { /* Some failures have no JSON body. */ }
     const kind: ApiErrorKind = response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'
-    if (response.status === 403) this.forbiddenHandler()
+    if (response.status === 403 && !options.suppressForbiddenHandler) this.forbiddenHandler()
     throw new ApiError(kind, response.status, serverMessage, serverClass)
   }
 
@@ -198,7 +200,7 @@ export class ApiClient {
       if (epoch !== this.epoch) throw new ApiError('unauthorized')
       if (response.status === 401) this.expire()
     }
-    await this.check(response)
+    await this.check(response, options)
     if (epoch !== this.epoch) throw new ApiError('unauthorized')
     return response
   }

@@ -397,10 +397,22 @@ function reportingCutoff(year: number, month: number, reportingDay: number): str
   return calendarKey(year, month, Math.min(reportingDay, lastDayOfMonth(year, month)))
 }
 
+function reportingCycleWindow(year: number, month: number, reportingDay: number): ReportingWindow {
+  const normalizedDay = Number.isFinite(reportingDay) ? Math.trunc(reportingDay) : 1
+  const cutoff = Math.min(Math.max(1, normalizedDay), 31)
+  const start = reportingCutoff(year, month, cutoff)
+  let nextYear = year
+  let nextMonth = month + 1
+  if (nextMonth === 13) { nextMonth = 1; nextYear += 1 }
+  const nextStart = reportingCutoff(nextYear, nextMonth, cutoff)
+  return allDayWindow(start, addDays(nextStart, -1))
+}
+
 /** A reporting day of 1 is the natural month; other values form rollover monthly cycles. */
 export function reportingCycle(today: string, reportingDay: number): ReportingWindow {
   const [year, month, day] = today.split('-').map(Number)
-  const cutoff = Math.min(Math.max(1, Math.trunc(reportingDay)), 31)
+  const normalizedDay = Number.isFinite(reportingDay) ? Math.trunc(reportingDay) : 1
+  const cutoff = Math.min(Math.max(1, normalizedDay), 31)
   const effectiveCutoff = Math.min(cutoff, lastDayOfMonth(year!, month!))
   const startsThisMonth = day! >= effectiveCutoff
   let startYear = year!
@@ -409,12 +421,24 @@ export function reportingCycle(today: string, reportingDay: number): ReportingWi
     startMonth -= 1
     if (startMonth === 0) { startMonth = 12; startYear -= 1 }
   }
-  const start = reportingCutoff(startYear, startMonth, cutoff)
-  let nextYear = startYear
-  let nextMonth = startMonth + 1
-  if (nextMonth === 13) { nextMonth = 1; nextYear += 1 }
-  const nextStart = reportingCutoff(nextYear, nextMonth, cutoff)
-  return allDayWindow(start, addDays(nextStart, -1))
+  return reportingCycleWindow(startYear, startMonth, cutoff)
+}
+
+/** The reporting cycle whose start date falls in the selected calendar month. */
+export function reportingMonthRange(month: string, reportingDay: number): ReportDateTimeRange {
+  let year = 1970
+  let monthNumber = 1
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month)
+  if (match) {
+    year = Number(match[1])
+    monthNumber = Number(match[2])
+  } else {
+    const [yearValue, monthValue] = month.split('-').map(Number)
+    if (Number.isInteger(yearValue) && yearValue! >= 1) year = yearValue!
+    if (Number.isInteger(monthValue) && monthValue! >= 1 && monthValue! <= 12) monthNumber = monthValue!
+  }
+  const window = reportingCycleWindow(year, monthNumber, reportingDay)
+  return { startDate: window.start, startTime: window.startTime, endDate: window.end, endTime: window.endTime }
 }
 
 export function reportWindow(range: ReportRange, reportingDay: number, now: Date, timeZone: string, customRange?: ReportDateTimeRange): ReportingWindow {
@@ -650,6 +674,8 @@ export function dailyReportCalendarMarker(date: string): DailyReportCalendarMark
   return weekday === 0 || weekday === 6 ? { kind: 'weekend', name: 'weekend' } : null
 }
 
+export const REPORTING_DAY_CHANGE_EVENT = 'ns-store-console:reporting-day-change'
+
 export function reportingDayStorageKey(storeUuid: string): string {
   return `ns-store-console.reporting-day.v1:${storeUuid}`
 }
@@ -668,6 +694,7 @@ export function writeReportingDay(storeUuid: string, day: number, storage?: Pick
   if (!Number.isInteger(day) || day < 1 || day > 31) return false
   try {
     ;(storage ?? window.localStorage).setItem(reportingDayStorageKey(storeUuid), String(day))
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(REPORTING_DAY_CHANGE_EVENT))
     return true
   } catch {
     return false

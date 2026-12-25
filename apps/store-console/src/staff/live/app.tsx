@@ -152,7 +152,7 @@ export function LiveApp() {
       {error && <div className="workspace-error" role="alert"><CircleHelp size={19} /><p>{t(error)}</p></div>}
       {!signedIn ? <Login client={client} done={completeLogin} /> : restoringSession ? <SessionRestore /> : !access ? <StoreSelection client={client} connected={connectStore} autoConnectSingle={autoConnectSingleStore} /> : addOrderRoute ? <StandaloneDiningPage api={api.current!} access={access} counterUuid={addOrderRoute.counterUuid} onExit={exitStandaloneAddOrder} /> : <WorkspaceRefreshProvider>
         <div className="workspace-page" key={`${access.store.uuid}:${page}`}>
-          {page === 'products' && <LiveCatalog api={api.current!} access={access} />}
+          {page === 'products' && <LiveCatalog api={api.current!} access={access} onStoreChange={(store) => setAccess((current) => current && current.store.uuid === store.uuid ? { ...current, store } : current)} />}
           {page === 'tables' && <LiveTables api={api.current!} access={access} />}
           {page === 'orders' && <LiveOrders api={api.current!} access={access} initialRange={ordersInitialRange} />}
           {page === 'reports' && <LiveReports api={api.current!} access={access} openDailyReport={openDailyReport} openOrders={openOrders} openCashier={openCashier} />}

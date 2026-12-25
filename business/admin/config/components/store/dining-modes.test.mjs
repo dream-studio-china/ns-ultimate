@@ -87,6 +87,7 @@ test('normalization creates stable defaults for persisted JSON', () => {
     modes: [{
       uuid: 'mode-id',
       name: 'Direct products',
+      immediateSettlement: true,
       availability: { daysOfWeek: [8, 2, 2], timeWindows: [{}] },
       catalog: { productUuids: ['product-1', 'product-1'] },
       rules: [{ uuid: 'rule-id', type: 'choice_group', specificationUuids: ['spec-1', 'spec-1'] }],
@@ -98,6 +99,7 @@ test('normalization creates stable defaults for persisted JSON', () => {
   })
 
   assert.equal(normalized.version, 1)
+  assert.equal(normalized.modes[0].immediateSettlement, true)
   assert.deepEqual(normalized.modes[0].availability.daysOfWeek, [2])
   assert.deepEqual(normalized.modes[0].availability.timeWindows, [{ start: '08:00', end: '10:00' }])
   assert.deepEqual(normalized.modes[0].catalog.productUuids, ['product-1'])
@@ -105,6 +107,17 @@ test('normalization creates stable defaults for persisted JSON', () => {
   assert.equal(normalized.modes[0].checkoutRules[0].required, false)
   assert.equal(normalized.modes[0].checkoutRules[1].required, true)
   assert.equal(normalized.modes[0].checkoutRules[0].title, 'Drinks check')
+})
+
+test('defaults missing immediate settlement to false', () => {
+  const created = createDiningMode()
+  const normalized = normalizeDiningModesConfig({
+    version: 1,
+    modes: [{ uuid: 'legacy-mode', name: 'Legacy' }]
+  })
+
+  assert.equal(created.immediateSettlement, false)
+  assert.equal(normalized.modes[0].immediateSettlement, false)
 })
 
 test('checkout rule validation rejects missing names, categories and duplicate blocking checks', () => {

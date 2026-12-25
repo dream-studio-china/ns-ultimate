@@ -3,7 +3,11 @@ import { Bot, LogOut, Settings2, Store, UserRound, WalletCards } from 'lucide-re
 import type { ApiClient } from '../api/client'
 import { useAi } from './AiContext'
 import { readLocalMapping, writeLocalMapping } from '../api/mapping-settings'
-import { purchaseMappingValid, settlementMappingValid, type AccountMapping, type BoundStore, type FinanceWorkspace } from '../domain/ledger'
+import {
+  MATERIAL_PURCHASE_ACCOUNT_CODE, MATERIAL_PURCHASE_CLEARING_ACCOUNT_CODE, materialPurchaseAccountError,
+  materialPurchaseClearingAccountError, settlementMappingValid,
+  type AccountMapping, type BoundStore, type FinanceWorkspace,
+} from '../domain/ledger'
 import { browserStorage, type KeyValueStorage } from '../domain/storage'
 import { useI18n, type MessageKey } from '../i18n'
 import { Button, CopyButton, LanguageToggle, Notice, SectionCard, Sheet, ThemePicker } from '../ui'
@@ -44,8 +48,9 @@ export function MinePage({ client, profile, bookId, workspace, scope, store, onS
   const [mappingSaved, setMappingSaved] = useState(false)
   const [storageFailed, setStorageFailed] = useState(false)
   const [logoutOpen, setLogoutOpen] = useState(false)
-  const mappingOk = useMemo(() => purchaseMappingValid(workspace.accounts, mapping) && settlementMappingValid(workspace.accounts, mapping), [mapping, workspace.accounts])
-  const mappingPartial = useMemo(() => mapping !== null && (purchaseMappingValid(workspace.accounts, mapping) || settlementMappingValid(workspace.accounts, mapping)), [mapping, workspace.accounts])
+  const mappingOk = useMemo(() => settlementMappingValid(workspace.accounts, mapping), [mapping, workspace.accounts])
+  const fixedPurchaseAccountOk = materialPurchaseAccountError(workspace.accounts) === null
+  const fixedClearingAccountOk = materialPurchaseClearingAccountError(workspace.accounts) === null
   const futureSettlementAccounts = workspace.capabilities.includes('settlement-accounts:read')
   void client
 
@@ -57,7 +62,7 @@ export function MinePage({ client, profile, bookId, workspace, scope, store, onS
     setMappingOpen(false)
   }
 
-  const mappingStatus = mappingOk ? t('mappingStatusValid') : mapping === null ? t('mappingStatusMissing') : mappingPartial ? t('mappingStatusPartial') : t('mappingStatusInvalid')
+  const mappingStatus = mappingOk ? t('mappingStatusValid') : mapping === null ? t('mappingStatusMissing') : t('mappingStatusInvalid')
   const aiStatus = provider
     ? !apiKey.trim() ? t('aiStatusKeyMissing', { provider: provider.name }) : !model.trim() ? t('aiStatusModelMissing', { provider: provider.name }) : t('aiStatusConfigured', { provider: provider.name, model })
     : t('aiNeedSettings')
@@ -97,10 +102,16 @@ export function MinePage({ client, profile, bookId, workspace, scope, store, onS
 
     <SectionCard title={<><Settings2 size={17} aria-hidden="true" />{t('mappingTitle')}</>} hint={t('mappingEntryHint')} extra={<Button variant="secondary" size="sm" onClick={() => setMappingOpen(true)}>{t('edit')}</Button>}>
       <p className={`mapping-status ${mappingOk ? 'ok' : 'warn'}`}>{mappingStatus}</p>
+      <dl className="breakdown-list compact">
+        <div><dt>{t('materialPurchaseAccount')}</dt><dd>{t('materialPurchaseAccountValue', { code: MATERIAL_PURCHASE_ACCOUNT_CODE })}</dd></div>
+        <div><dt>{t('materialPurchaseClearingAccount')}</dt><dd>{t('materialPurchaseClearingAccountValue', { code: MATERIAL_PURCHASE_CLEARING_ACCOUNT_CODE })}</dd></div>
+        {!fixedPurchaseAccountOk && <div><dt>{t('accountStatusLabel')}</dt><dd>{t('materialPurchaseAccountMissingTitle')}</dd></div>}
+        {!fixedClearingAccountOk && <div><dt>{t('accountStatusLabel')}</dt><dd>{t('materialPurchaseClearingAccountMissingTitle')}</dd></div>}
+      </dl>
       {mapping && <dl className="breakdown-list compact">
-        {(['purchaseDebit', 'payableCredit', 'settlementDebit', 'settlementCredit'] as const).map((field) => {
+        {(['settlementDebit', 'settlementCredit'] as const).map((field) => {
           const account = workspace.accounts.find((entry) => entry.code === mapping[field])
-          return <div key={field}><dt>{t(field === 'purchaseDebit' ? 'mappingPurchaseDebit' : field === 'payableCredit' ? 'mappingPayableCredit' : field === 'settlementDebit' ? 'mappingSettlementDebit' : 'mappingSettlementCredit')}</dt><dd>{account ? t('mappingAccountLabel', { code: account.code, name: account.name }) : mapping[field] || '—'}</dd></div>
+          return <div key={field}><dt>{t(field === 'settlementDebit' ? 'mappingSettlementDebit' : 'mappingSettlementCredit')}</dt><dd>{account ? t('mappingAccountLabel', { code: account.code, name: account.name }) : mapping[field] || '—'}</dd></div>
         })}
       </dl>}
       {mappingSaved && <p className="field-help" role="status">{t('mappingSaved')}</p>}

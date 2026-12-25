@@ -6,6 +6,17 @@
   "type": "object",
   "additionalProperties": true,
   "properties": {
+    "storefrontBanner": {
+      "type": "string",
+      "title": "Storefront banner",
+      "description": "Storefront banner help"
+    },
+    "storefrontBannerLink": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Storefront banner link",
+      "description": "Storefront banner link help"
+    },
     "paymentRate": {
       "type": "number",
       "minimum": 0,
@@ -69,6 +80,11 @@
                 "minimum": 0,
                 "maximum": 9999,
                 "default": 10
+              },
+              "immediateSettlement": {
+                "type": "boolean",
+                "description": "When true, customers are sent directly to payment after confirming an order.",
+                "default": false
               },
               "switchButtonLabel": { "type": "string", "maxLength": 60 },
               "availability": {

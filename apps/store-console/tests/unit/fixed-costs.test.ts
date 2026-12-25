@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   activeFixedCostVersions, addCalendarDays, appendFixedCostVersion, disableFixedCostVersion,
-  emptyFixedCostPlan, fixedCostDailyAllocationMinor, fixedCostStorageKey, fixedCostVersionOn,
+  emptyFixedCostPlan, fixedCostDailyAllocationMinor, fixedCostRangeAllocationMinor, fixedCostStorageKey, fixedCostVersionOn,
   readFixedCostPlan, saveFixedCostPlan, summarizeFixedCostRules, type FixedCostPlan,
   type FixedCostStorage, type FixedCostVersion,
 } from '../../src/staff/fixed-costs'
@@ -96,6 +96,13 @@ describe('fixed cost versions and allocation', () => {
     let total = 0n
     for (let day = 1; day <= 30; day += 1) total += BigInt(fixedCostDailyAllocationMinor(oneCent, `2026-04-${String(day).padStart(2, '0')}`))
     expect(total).toBe(1n)
+  })
+
+  it('sums monthly allocation from month start through the selected day', () => {
+    const plan = planWith([version(1, { amountMinor: '3100', effectiveFrom: '2026-12-01' })])
+    expect(fixedCostRangeAllocationMinor(plan, '2026-12-01', '2026-12-22')).toBe('2200')
+    expect(fixedCostRangeAllocationMinor(plan, '2026-12-01', '2026-12-31')).toBe('3100')
+    expect(fixedCostRangeAllocationMinor(plan, '2026-12-22', '2026-12-01')).toBe('0')
   })
 
   it('respects inclusive effective and end dates and adds daily rules without rounding', () => {

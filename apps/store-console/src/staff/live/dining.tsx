@@ -1012,20 +1012,6 @@ function defaultRuleLines(entries: RuleCatalogEntry[], participantCount: number,
   })
 }
 
-function mergeModeLines(lines: ModeCartLine[]): ModeCartLine[] {
-  const merged = new Map<string, ModeCartLine>()
-  for (const line of lines) {
-    const current = merged.get(line.uuid)
-    merged.set(line.uuid, current ? {
-      ...current,
-      quantity: Math.min(99, current.quantity + line.quantity),
-      ruleUuids: [...new Set([...current.ruleUuids, ...line.ruleUuids])],
-      locked: current.locked || line.locked,
-    } : { ...line })
-  }
-  return [...merged.values()]
-}
-
 function ModeRuleGuide({ mode, lines, issues }: { mode: DiningMode; lines: DiningLine[]; issues: DiningRuleIssue[] }) {
   const { t } = useI18n()
   if (!mode.rules.length) return null
@@ -1665,7 +1651,8 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
     () => resolveTableDiningMode(table, access.store.settings?.diningModes),
     [access.store.settings?.diningModes, table],
   )
-  const diningMode = useDiningModeState(access.store.settings?.diningModes, access.store.timezone, boundDiningMode)
+  // Only reuse a mode already recorded on the table; never bind a new mode implicitly.
+  const diningMode = useDiningModeState(access.store.settings?.diningModes, access.store.timezone, boundDiningMode, false)
   const ruleCatalog = useRuleCatalog(api, access.store.code, isAdd ? null : diningMode.selected)
   const [items, setItems] = useState<ModernCartLine[]>(initialLines)
   const [notes, setNotes] = useState(order?.notes ?? '')
@@ -1687,17 +1674,12 @@ function DiningEditor({ api, access, table, order, mode = order ? 'replace' : 'a
   }), [isAdd, manualQuantities, participantCount, removedRules, ruleCatalog.items])
   const orderLines = useMemo(() => mergeModernLines([...ruleLines, ...items]), [items, ruleLines])
   const issues = isAdd ? [] : validateDiningRules(diningMode.selected, orderLines)
-  const load = useCallback(async (page: number) => {
-    if (isAdd) {
-      const result = await api.legacyCatalogAll('', access.store.code, undefined, true)
-      return { ...result, items: result.items.map((item) => ({ ...item, specificationUuid: item.uuid, specificationName: item.name })) }
-    }
-    if (diningMode.configured && diningMode.selected) {
-      const result = await api.legacyCatalogAll('', access.store.code, diningMode.selected.catalog)
-      return { ...result, items: result.items.map((item) => ({ ...item, specificationUuid: item.uuid, specificationName: item.name })) }
-    }
-    return api.orderableCatalog(page)
-  }, [access.store.code, api, diningMode.configured, diningMode.selected, isAdd])
+  const load = useCallback(async (_page: number) => {
+    // Orders without a recorded dining mode can add any sellable product across all categories.
+    const catalog = !isAdd && diningMode.selected ? diningMode.selected.catalog : undefined
+    const result = await api.legacyCatalogAll('', access.store.code, catalog, true)
+    return { ...result, items: result.items.map((item) => ({ ...item, specificationUuid: item.uuid, specificationName: item.name })) }
+  }, [access.store.code, api, diningMode.selected, isAdd])
   const menu = usePage(load, isAdd || !diningMode.configured || Boolean(diningMode.selected))
   const categories = useMemo(() => categoryOptions(menu.items as LegacyCatalogItem[], t('uncategorized')), [menu.items, t])
   const visibleMenu = useMemo(() => {
@@ -1813,25 +1795,12 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null)
   const [items, setItems] = useState<(LegacyCatalogItem & { quantity: number })[]>([])
   const [notes, setNotes] = useState('')
-  const [participantCount, setParticipantCount] = useState(table.session?.participantCount ?? 1)
-  const [removedRules, setRemovedRules] = useState<Set<string>>(() => new Set())
   const [submitting, setSubmitting] = useState(false)
   const [reviewing, setReviewing] = useState(false)
-  const boundDiningMode = useMemo(
-    () => resolveTableDiningMode(table, access.store.settings?.diningModes),
-    [access.store.settings?.diningModes, table],
-  )
-  const diningMode = useDiningModeState(access.store.settings?.diningModes, access.store.timezone, boundDiningMode)
-  const ruleCatalog = useRuleCatalog(api, access.store.code, isAdd ? null : diningMode.selected)
-  const ruleLines = useMemo(() => defaultRuleLines(ruleCatalog.items, participantCount, removedRules), [participantCount, removedRules, ruleCatalog.items])
-  const manualLines = useMemo<ModeCartLine[]>(() => items.map((item) => ({ ...item, specificationUuid: item.uuid, ruleUuids: [], locked: false })), [items])
-  const orderLines = useMemo(() => mergeModeLines([...ruleLines, ...manualLines]), [manualLines, ruleLines])
-  const issues = isAdd ? [] : validateDiningRules(diningMode.selected, orderLines)
-  // An add-round is independent of the table's ordering mode. Staff must be able to
-  // add any currently sellable store product, not only the selected mode's catalog.
-  const menuCatalog = isAdd ? undefined : diningMode.selected?.catalog
-  const load = useCallback((_page: number) => api.legacyCatalogAll('', access.store.code, menuCatalog, isAdd), [access.store.code, api, isAdd, menuCatalog])
-  const menu = usePage(load, isAdd || !diningMode.configured || Boolean(diningMode.selected))
+  // Ordering and add-rounds no longer bind a dining mode. Staff choose from the
+  // full sellable catalog across every category and adjust quantities directly.
+  const load = useCallback((_page: number) => api.legacyCatalogAll('', access.store.code, undefined, true), [access.store.code, api])
+  const menu = usePage(load)
   const categories = useMemo(() => categoryOptions(menu.items, t('uncategorized')), [menu.items, t])
   const visibleMenu = useMemo(() => {
     const visible = menu.items.filter((item) => {
@@ -1841,91 +1810,59 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
     })
     return { ...menu, items: visible }
   }, [categoryFilter, menu])
-  const totalAmount = [...ruleLines, ...items].reduce((total, item) => total + item.price * item.quantity, 0)
+  const totalAmount = items.reduce((total, item) => total + item.price * item.quantity, 0)
   const title = mode === 'new' ? 'placeNewDining' : 'addDining'
   const hint = mode === 'new' ? 'diningNewHint' : 'diningAddHint'
   const reviewTitle = locale === 'zh-CN' ? '订单确认' : 'Review order'
   const createOrderLabel = locale === 'zh-CN' ? '创建订单' : 'Create order'
   const reviewHint = locale === 'zh-CN' ? '请核对本次下单的商品、数量和金额；点击“创建订单”后才会提交。' : 'Check the products, quantities and total. The order is not submitted until you choose Create order.'
-  const itemQuantity = (item: LegacyCatalogItem) => orderLines.find((line) => line.uuid === item.uuid)?.quantity ?? 0
-  const choiceBlocked = (item: LegacyCatalogItem) => isChoiceSelectionBlocked(diningMode.selected, orderLines, { ...item, specificationUuid: item.uuid, quantity: 1 })
+  const itemQuantity = (item: LegacyCatalogItem) => items.find((line) => line.uuid === item.uuid)?.quantity ?? 0
   const addItem = (item: LegacyCatalogItem) => {
-    if (!item.available || orderLines.length >= 30 && !itemQuantity(item)) return
-    if (itemQuantity(item) >= 99 || choiceBlocked(item)) return
-    const choiceQuantity = diningMode.selected?.rules.find((rule): rule is ChoiceDiningRule => rule.type === 'choice_group' && isChoiceRuleCandidate(rule, { ...item, specificationUuid: item.uuid, quantity: 1 }))?.quantityPerSelection ?? 1
+    if (!item.available || items.length >= 30 && !itemQuantity(item)) return
+    if (itemQuantity(item) >= 99) return
     setItems((current) => current.some((line) => line.uuid === item.uuid)
       ? current.map((line) => line.uuid === item.uuid ? { ...line, quantity: Math.min(99, line.quantity + 1) } : line)
-      : [...current, { ...item, quantity: choiceQuantity }])
-  }
-  const switchMode = (next: DiningMode) => {
-    diningMode.setSelectedUuid(next.uuid)
-    setItems([])
-    setRemovedRules(new Set())
-    setCategoryFilter(null)
-  }
-  const removeRuleLine = (line: ModeCartLine) => setRemovedRules((current) => new Set([...current, ...line.ruleUuids]))
-  const clearItem = (specificationUuid: string) => {
-    const manual = items.find((item) => item.uuid === specificationUuid)
-    if (manual) {
-      setItems((current) => current.filter((item) => item.uuid !== specificationUuid))
-      return
-    }
-    const automatic = ruleLines.find((line) => line.uuid === specificationUuid)
-    if (automatic && !automatic.locked) removeRuleLine(automatic)
+      : [...current, { ...item, quantity: 1 }])
   }
   const decreaseItem = (specificationUuid: string) => {
-    const manual = items.find((item) => item.uuid === specificationUuid)
-    if (manual) {
-      if (manual.quantity > 1) setItems((current) => current.map((item) => item.uuid === specificationUuid ? { ...item, quantity: item.quantity - 1 } : item))
-      else setItems((current) => current.filter((item) => item.uuid !== specificationUuid))
-      return
-    }
-    const automatic = ruleLines.find((line) => line.uuid === specificationUuid)
-    if (automatic && !automatic.locked) removeRuleLine(automatic)
+    setItems((current) => current.flatMap((item) => {
+      if (item.uuid !== specificationUuid) return [item]
+      return item.quantity > 1 ? [{ ...item, quantity: item.quantity - 1 }] : []
+    }))
   }
-  const canDecreaseItem = (specificationUuid: string) => Boolean(items.find((item) => item.uuid === specificationUuid)) || Boolean(ruleLines.find((line) => line.uuid === specificationUuid && !line.locked))
+  const canDecreaseItem = (specificationUuid: string) => Boolean(items.find((item) => item.uuid === specificationUuid))
   const clearCurrentCart = () => {
     setReviewing(false)
     setItems([])
-    setRemovedRules(new Set())
     setNotes('')
     setCategoryFilter(null)
-    if (!isAdd) setParticipantCount(1)
-    diningMode.setSelectedUuid(null)
   }
-  const choiceRules = diningMode.selected?.rules.filter((rule): rule is ChoiceDiningRule => rule.type === 'choice_group') ?? []
-  const invalidRules = new Set(issues.map((issue) => issue.ruleUuid))
-  const submitDisabled = !orderLines.length || Boolean(issues.length) || ruleCatalog.loading || Boolean(ruleCatalog.error) || diningMode.configured && !diningMode.selected
+  const submitDisabled = !items.length
   const createOrder = () => api.legacyCreateOrder(
     access.store.code,
     table.counter.uuid,
     access.store.currency,
-    orderLines.map(({ specificationId, quantity }) => ({ specificationId, quantity })),
+    items.map(({ specificationId, quantity }) => ({ specificationId, quantity })),
     notes,
-    diningMode.selected ?? undefined,
-    isAdd ? table.session?.participantCount ?? 0 : participantCount,
+    undefined,
+    table.session?.participantCount ?? (isAdd ? 0 : 1),
   )
   const categoryToolbar = !reviewing && categories.length >= 2 ? <MenuCategoryFilter categories={categories} selected={categoryFilter} onChange={setCategoryFilter} /> : null
   const footer = <div className="dining-confirm-bar">{reviewing ? <Button disabled={submitting} onClick={() => setReviewing(false)}>{t('diningEditCart')}</Button> : <Button disabled={submitting} onClick={() => void clearCurrentCart()}>{t('clearCart')}</Button>}<Button block type={reviewing ? 'submit' : 'button'} form={reviewing ? reviewFormId : undefined} color="primary" loading={submitting} disabled={!reviewing && submitDisabled} onClick={reviewing ? undefined : (event) => { event.preventDefault(); setReviewing(true) }}>{reviewing ? createOrderLabel : t('diningConfirm')}</Button></div>
   const content = reviewing ? <MutationForm id={reviewFormId} actions={false} onBusyChange={setSubmitting} submit={createOrder} onDone={done}>
       <Notice subtle>{reviewHint}</Notice>
       <section className="dining-order-review" aria-label={reviewTitle}>
-        <header><div><span>{table.counter.name}</span><strong>{diningMode.selected?.name ?? t('readyToOpen')}</strong></div>{!isAdd && <small>{participantCount} {t('guestUnit')}</small>}</header>
-        <ul className="dining-lines">{orderLines.map((item) => <li key={item.uuid}><span>{item.productName}<small>{item.name}</small></span><b>×{item.quantity}</b><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: table.currency }).format(item.price * item.quantity / 100)}</strong></li>)}</ul>
+        <header><div><span>{table.counter.name}</span><strong>{t(isAdd ? 'addDining' : 'placeNewDining')}</strong></div></header>
+        <ul className="dining-lines">{items.map((item) => <li key={item.uuid}><span>{item.productName}<small>{item.name}</small></span><b>×{item.quantity}</b><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: table.currency }).format(item.price * item.quantity / 100)}</strong></li>)}</ul>
         <div className="dining-quote-total"><span>{t('amount')}</span><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: table.currency }).format(totalAmount / 100)}</strong></div>
         {notes && <p className="dining-notes">{t('orderNote')} · {notes}</p>}
       </section>
     </MutationForm> : <>
       <Notice subtle>{t(hint)}</Notice>
-      <DiningModePicker state={diningMode} timeZone={access.store.timezone} participantCount={participantCount} onParticipantCount={setParticipantCount} showGuests={!isAdd} onSelect={switchMode} />
-      {!isAdd && diningMode.selected && <ModeRuleGuide mode={diningMode.selected} lines={orderLines} issues={issues} />}
-      {!isAdd && choiceRules.map((rule) => <ChoiceRulePicker key={rule.uuid} rule={rule} items={menu.items} lines={orderLines} currency={table.currency} invalid={invalidRules.has(rule.uuid)} disabled={ruleCatalog.loading} onSelect={addItem} onClear={clearItem} />)}
-      {ruleCatalog.error && <Notice>{t(ruleCatalog.error)}</Notice>}
       <div className="form-stack">
         <ListFeedback state={visibleMenu} empty="noProducts" hint="noProductsHint" icon={ReceiptText} />
-        <ul className="dining-menu">{visibleMenu.items.map((item) => <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: item.categoryName, recommendationLevel: item.recommendationLevel }} quantity={itemQuantity(item)} currency={table.currency} soldOut={!item.available} disabled={!item.available || orderLines.length >= 30 && !itemQuantity(item) || itemQuantity(item) >= 99 || choiceBlocked(item)} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem(item)} onDecrease={() => decreaseItem(item.uuid)} />)}</ul>
+        <ul className="dining-menu">{visibleMenu.items.map((item) => <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: item.categoryName, recommendationLevel: item.recommendationLevel }} quantity={itemQuantity(item)} currency={table.currency} soldOut={!item.available} disabled={!item.available || items.length >= 30 && !itemQuantity(item) || itemQuantity(item) >= 99} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem(item)} onDecrease={() => decreaseItem(item.uuid)} />)}</ul>
         <PageControls state={menu} />
-        {ruleCatalog.loading && <p className="helper" role="status">{t('diningRulesLoading')}</p>}
         <label className="field">{t('orderNote')}<textarea maxLength={1000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
         <div className="dining-quote-total"><span>{t('amount')}</span><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: table.currency }).format(totalAmount / 100)}</strong></div>
       </div>

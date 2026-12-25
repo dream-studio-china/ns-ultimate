@@ -31,6 +31,7 @@ describe('exact minor-unit money', () => {
     expect(lineAmountMinor(5500n, { grams: 2500n })).toBe(13750n)
     expect(lineAmountMinor(1n, { grams: 499n })).toBe(0n)
     expect(lineAmountMinor(1n, { grams: 500n })).toBe(1n)
+    expect(lineAmountMinor(5000n, { jinHundredths: 250n })).toBe(12500n)
     expect(lineAmountMinor(1234n, { pieces: 3n })).toBe(3702n)
     expect(addChecked(MAX_INT64, 1n)).toBeNull()
     expect(addChecked(-MAX_INT64, -1n)).toBeNull()
@@ -38,21 +39,26 @@ describe('exact minor-unit money', () => {
 })
 
 describe('quantities and dates', () => {
-  it('parses kg, g and whole piece quantities', () => {
+  it('parses kg, g, jin and whole piece quantities', () => {
     expect(parseQuantity('2.5', 'kg')).toEqual({ ok: true, value: { quantity: '2.5', grams: 2500n } })
     expect(parseQuantity('0.001', 'kg')).toEqual({ ok: true, value: { quantity: '0.001', grams: 1n } })
     expect(parseQuantity('2.500', 'kg')).toEqual({ ok: true, value: { quantity: '2.5', grams: 2500n } })
     expect(parseQuantity('2500', 'g')).toEqual({ ok: true, value: { quantity: '2500', grams: 2500n } })
+    expect(parseQuantity('2.5', 'jin')).toEqual({ ok: true, value: { quantity: '2.5', grams: 1250n, jinHundredths: 250n } })
     expect(parseQuantity('3', 'piece')).toEqual({ ok: true, value: { quantity: '3', pieces: 3n } })
     expect(parseQuantity('0.001', 'g')).toEqual({ ok: false, reason: 'invalid' })
     expect(parseQuantity('1.5', 'piece')).toEqual({ ok: false, reason: 'invalid' })
+    expect(parseQuantity('0.001', 'jin')).toEqual({ ok: false, reason: 'invalid' })
     expect(parseQuantity('0', 'kg')).toEqual({ ok: false, reason: 'zero' })
+    expect(parseQuantity('0', 'jin')).toEqual({ ok: false, reason: 'zero' })
     expect(parseQuantity('0.0001', 'kg')).toEqual({ ok: false, reason: 'invalid' })
   })
 
   it('formats quantities and validates business dates', () => {
     expect(formatQuantity('2500', 'kg', 'en-US')).toBe('2.5 kg')
     expect(formatQuantity('2500', 'g', 'en-US')).toBe('2,500 g')
+    expect(formatQuantity('2.5', 'jin', 'zh-CN')).toBe('2.5 斤')
+    expect(formatQuantity('2.50', 'jin', 'en-US')).toBe('2.5 jin')
     expect(formatQuantity('3', 'piece', 'en-US')).toBe('3 pcs')
     expect(isIsoDate('2026-02-29')).toBe(false)
     expect(isIsoDate('2028-02-29')).toBe(true)
