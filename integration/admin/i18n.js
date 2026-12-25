@@ -6,9 +6,10 @@ import ja from '../../business/admin/i18n/ja'
 import { printAuditMessages } from '../../business/admin/i18n/order-print-audit.js'
 import { aiAnalysisMessages } from '../../business/admin/i18n/ai-analysis.js'
 import { lotteryMessages } from '../../business/admin/i18n/lottery.js'
+import { advertisementMessages } from '../../business/admin/i18n/advertisement.js'
 
 const businessMessages = { en, zh, 'zh-Hant': zhHant, ja }
-const featureMessages = Object.fromEntries(Object.keys(businessMessages).map(locale => [locale, { ...printAuditMessages(locale), ...aiAnalysisMessages(locale), ...lotteryMessages(locale) }]))
+const featureMessages = Object.fromEntries(Object.keys(businessMessages).map(locale => [locale, { ...printAuditMessages(locale), ...aiAnalysisMessages(locale), ...lotteryMessages(locale), ...advertisementMessages(locale) }]))
 
 export function t(key, ...args) {
   const locale = getCoreLocale()
