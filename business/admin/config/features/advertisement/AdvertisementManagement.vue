@@ -82,7 +82,7 @@
             <el-option
               v-for="store in stores"
               :key="store.uuid"
-              :label="storeLabel(store.uuid)"
+              :label="store.label"
               :value="store.uuid"
             />
           </el-select>
@@ -131,7 +131,7 @@
             <el-option
               v-for="item in couponActivities"
               :key="item.uuid"
-              :label="optionLabel(item)"
+              :label="item.label"
               :value="item.uuid"
             />
           </el-select>
@@ -141,7 +141,7 @@
             <el-option
               v-for="item in lotteryCampaigns"
               :key="item.uuid"
-              :label="optionLabel(item)"
+              :label="item.label"
               :value="item.uuid"
             />
           </el-select>
@@ -169,7 +169,6 @@ import { onMounted, reactive, ref } from 'vue'
 import { t } from '@/i18n'
 import request from '@/utils/request'
 import { API_PREFIX, apiPath } from '@/api/prefix'
-import { loadRelationRecords } from '@/utils/relation'
 import { getUploadData, getUploadHeaders, getUploadUrl } from '@/utils/upload'
 import SIP from '@/utils/simple-image-process'
 import { createUiFeedback } from '@/easyadmin/ui/vue/feedback'
@@ -183,6 +182,9 @@ import {
 } from './advertisement-admin.mjs'
 
 const contentsPath = apiPath(API_PREFIX, 'manage/contents')
+const storesPath = apiPath(API_PREFIX, 'manage/stores')
+const couponActivitiesPath = apiPath(API_PREFIX, 'manage/coupon-activities')
+const lotteryCampaignsPath = apiPath(API_PREFIX, 'manage/lottery-campaigns')
 const uploadUrl = getUploadUrl()
 const uploadHeaders = getUploadHeaders()
 const uploadData = getUploadData()
@@ -214,19 +216,24 @@ function imageSrc(url) {
 }
 
 function optionLabel(record) {
-  return record?.__toString || record?.name || record?.code || record?.uuid || ''
+  return record?.name || record?.__toString || record?.code || record?.uuid || ''
+}
+
+function optionFromRecord(record) {
+  const uuid = typeof record?.uuid === 'string' ? record.uuid : ''
+  return { uuid, label: optionLabel(record) }
 }
 
 function storeLabel(storeUuid) {
   if (!storeUuid) return t('All stores')
   const store = stores.value.find(item => item.uuid === storeUuid)
-  return store ? optionLabel(store) : storeUuid
+  return store ? store.label : storeUuid
 }
 
 function targetLabel(targetUuid, options) {
   if (!targetUuid) return ''
   const target = options.find(item => item.uuid === targetUuid)
-  return target ? optionLabel(target) : targetUuid
+  return target ? target.label : targetUuid
 }
 
 function linkLabel(row) {
@@ -259,15 +266,31 @@ async function loadContents() {
   return contents
 }
 
+async function loadOptionPages(path) {
+  const options = []
+  let page = 1
+  let pages = 1
+  do {
+    const response = await request.get(path, { params: { page, limit: 100 } })
+    const batch = Array.isArray(response?.data) ? response.data : []
+    options.push(...batch.map(optionFromRecord).filter(option => option.uuid))
+    const paginator = response?.paginator || {}
+    pages = Math.max(1, Number(paginator.pages) || 1)
+    if (!batch.length) break
+    page++
+  } while (page <= pages)
+  return options
+}
+
 async function loadOptions() {
-  const [storeRecords, activityRecords, campaignRecords] = await Promise.all([
-    loadRelationRecords({ name: 'Store', valueKey: 'uuid' }).catch(() => []),
-    loadRelationRecords({ name: 'CouponActivity', valueKey: 'uuid' }).catch(() => []),
-    loadRelationRecords({ name: 'LotteryCampaign', valueKey: 'uuid' }).catch(() => [])
+  const [storeOptions, activityOptions, campaignOptions] = await Promise.all([
+    loadOptionPages(storesPath).catch(() => []),
+    loadOptionPages(couponActivitiesPath).catch(() => []),
+    loadOptionPages(lotteryCampaignsPath).catch(() => [])
   ])
-  stores.value = storeRecords.filter(record => typeof record.uuid === 'string' && record.uuid)
-  couponActivities.value = activityRecords.filter(record => typeof record.uuid === 'string' && record.uuid)
-  lotteryCampaigns.value = campaignRecords.filter(record => typeof record.uuid === 'string' && record.uuid)
+  stores.value = storeOptions
+  couponActivities.value = activityOptions
+  lotteryCampaigns.value = campaignOptions
 }
 
 async function load() {

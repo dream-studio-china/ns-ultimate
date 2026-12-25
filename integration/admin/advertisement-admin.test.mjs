@@ -171,6 +171,15 @@ test('admin router exposes advertisement management under content management', (
   assert.equal(contentRoute.children.length, 0)
 })
 
+test('advertisement management loads option lists through standard list endpoints', () => {
+  const source = readFileSync(new URL('../../business/admin/config/features/advertisement/AdvertisementManagement.vue', import.meta.url), 'utf8')
+  assert.match(source, /manage\/stores/)
+  assert.match(source, /manage\/coupon-activities/)
+  assert.match(source, /manage\/lottery-campaigns/)
+  assert.doesNotMatch(source, /loadRelationRecords/)
+  assert.doesNotMatch(source, /@display/)
+})
+
 test('advertisement management copy exists in every business locale', () => {
   const keys = [
     'Advertisement management',
