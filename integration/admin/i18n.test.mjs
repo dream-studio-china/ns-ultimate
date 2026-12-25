@@ -9,6 +9,7 @@ import ja from '../../business/admin/i18n/ja.js'
 import { printAuditMessages } from '../../business/admin/i18n/order-print-audit.js'
 import { aiAnalysisMessages } from '../../business/admin/i18n/ai-analysis.js'
 import { lotteryMessages } from '../../business/admin/i18n/lottery.js'
+import { advertisementMessages } from '../../business/admin/i18n/advertisement.js'
 
 function translationHarness(locale = 'zh') {
   const source = readFileSync(new URL('./i18n.js', import.meta.url), 'utf8')
@@ -17,7 +18,7 @@ function translationHarness(locale = 'zh') {
     .replace('export default', 'globalThis.plugin =')
   const fallbacks = []
   const context = {
-    en, zh, zhHant, ja, printAuditMessages, aiAnalysisMessages, lotteryMessages,
+    en, zh, zhHant, ja, printAuditMessages, aiAnalysisMessages, lotteryMessages, advertisementMessages,
     coreI18n: { install(app) { app.config.globalProperties.$coreInstalled = true } },
     coreTranslate: (key, ...args) => { fallbacks.push([key, ...args]); return 'core result' },
     getCoreLocale: () => locale,
