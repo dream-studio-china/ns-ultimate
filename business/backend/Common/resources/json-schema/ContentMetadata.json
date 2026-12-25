@@ -3,7 +3,39 @@
   "type": "object",
   "properties": {
     "featured": { "type": "boolean" },
-    "layout": { "type": "string", "enum": ["article", "landing"] }
+    "layout": { "type": "string", "enum": ["article", "landing"] },
+    "advertisement": {
+      "type": "object",
+      "properties": {
+        "placement": { "type": "string", "enum": ["order_page"] },
+        "storeUuid": {
+          "type": ["string", "null"],
+          "pattern": "^(?:$|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^(?:/(?!/)|https?://)[^\\s<>]+$"
+        },
+        "linkType": {
+          "type": "string",
+          "enum": ["coupon_activity", "lottery_campaign", "custom_url", "none"]
+        },
+        "targetUuid": {
+          "type": ["string", "null"],
+          "pattern": "^(?:$|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+        },
+        "customUrl": {
+          "type": ["string", "null"],
+          "maxLength": 2048,
+          "pattern": "^(?:$|(?:/(?!/)|https?://)[^\\s<>]+)$"
+        },
+        "enabled": { "type": "boolean" }
+      },
+      "required": ["placement", "imageUrl", "linkType", "enabled"],
+      "additionalProperties": false
+    }
   },
   "additionalProperties": false
 }
