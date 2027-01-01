@@ -266,6 +266,27 @@ export function resolveTableDiningModeDisplay(table: TableDiningModeSnapshot, st
   return { mode, uuid: mode?.uuid ?? uuid, name: mode?.name || name }
 }
 
+export interface UnpaidDiningModeOrderSnapshot extends TableDiningModeOrderSnapshot {
+  paymentStatus?: string | null
+}
+
+const settledPaymentStatuses = new Set(['paid', 'partial_refunded', 'partially_refunded', 'refunded'])
+
+/** Add-round orders inherit the first mode recorded on an unpaid order at the table. */
+export function resolveUnpaidOrderDiningMode(orders: readonly UnpaidDiningModeOrderSnapshot[], storeModes: unknown): TableDiningModeDisplay | null {
+  const recordedOrder = [...orders]
+    .filter((order) => (order.status === 'pending' || order.status === 'confirmed')
+      && !settledPaymentStatuses.has(text(order.paymentStatus).trim().toLowerCase()))
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || (left.uuid ?? '').localeCompare(right.uuid ?? ''))
+    .find((order) => Boolean(text(order.diningModeUuid).trim() || text(order.diningModeName).trim()))
+  if (!recordedOrder) return null
+
+  const uuid = text(recordedOrder.diningModeUuid).trim() || null
+  const name = text(recordedOrder.diningModeName).trim() || null
+  const mode = resolveRecordedDiningMode(null, uuid, name, storeModes)
+  return { mode, uuid: mode?.uuid ?? uuid, name: mode?.name || name }
+}
+
 interface LocalClock { day: number; minute: number }
 
 function localClock(date: Date, timeZone: string): LocalClock {

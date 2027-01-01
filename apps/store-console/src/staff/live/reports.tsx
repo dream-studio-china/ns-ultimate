@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarDays, ChartNoAxesCombined, ChevronRight, ReceiptText } from 'lucide-react'
+import { ChartNoAxesCombined, ChevronRight, ReceiptText } from 'lucide-react'
 import { useI18n } from '../../shared/i18n'
 import { can, type StoreAccess, type StoreApi, type TradeOrderDetail } from '../adapters/live'
 import {
@@ -8,8 +8,10 @@ import {
   loadTradeReportingOrders,
   ordersForRefundReporting,
   readReportTimePreference,
+  reportDateKey,
+  reportDateTimeRangeForBusinessDay,
+  reportingDateRange,
   summarizeReport,
-  todayReportDateTimeRange,
   writeReportTimePreference,
   type ReportDateTimeRange,
   type ReportPaymentMethod,
@@ -28,15 +30,16 @@ const paymentOrder: ReportPaymentMethod[] = ['wechat', 'alipay', 'cash', 'other'
 const reportRanges: ReportRange[] = ['today', 'week', 'month', 'custom']
 
 function initialReportDateTimeRange(access: StoreAccess): ReportDateTimeRange {
-  const range = todayReportDateTimeRange(new Date(), access.store.timezone)
-  return { ...range, ...readReportTimePreference(access.store.uuid) }
+  const businessDate = reportDateKey(new Date(), access.store.timezone)
+  return reportDateTimeRangeForBusinessDay(businessDate, readReportTimePreference(access.store.uuid))
 }
 
-export function LiveReports({ api, access, openDailyReport, openOrders, openCashier }: { api: StoreApi; access: StoreAccess; openDailyReport: () => void; openOrders: (range: ReportDateTimeRange) => void; openCashier: () => void }) {
+export function LiveReports({ api, access, initialDate = null, openDailyReport, openOrders, openCashier }: { api: StoreApi; access: StoreAccess; initialDate?: string | null; openDailyReport: () => void; openOrders: (range: ReportDateTimeRange) => void; openCashier: (date: string, pendingOnly?: boolean) => void }) {
   const { t, locale } = useI18n()
-  const [range, setRange] = useState<ReportRange>('today')
-  const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => initialReportDateTimeRange(access))
-  const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(() => initialReportDateTimeRange(access))
+  const initialRange = () => initialDate ? reportingDateRange(initialDate, initialDate) : initialReportDateTimeRange(access)
+  const [range, setRange] = useState<ReportRange>(initialDate ? 'custom' : 'today')
+  const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => initialRange())
+  const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(() => initialRange())
   const reportingDay = useReportingDay(access.store.uuid)
   const load = useCallback(async () => ({
     items: await loadTradeReportingOrders(api),
@@ -115,20 +118,27 @@ export function LiveReports({ api, access, openDailyReport, openOrders, openCash
   const orderRange = { startDate: summary.window.start, startTime: summary.window.startTime, endDate: summary.window.end, endTime: summary.window.endTime }
   const canOpenOrders = can(access, 'counter_order', 'read')
   const canOpenCashier = can(access, 'counter_session', 'read')
+  const collectedAmount = reportingReady ? Math.max(0, netAmount - summary.pendingAmount) : null
   const amountRows = [
     { key: 'reportRevenue', value: summary.orderAmount, percent: null },
+    { key: 'reportPendingAmount', value: summary.pendingAmount, percent: percentage(summary.pendingAmount, summary.orderAmount) },
     { key: 'reportDiscountAmount', value: summary.discountAmount, percent: percentage(summary.discountAmount, summary.orderAmount) },
     { key: 'refundAmount', value: reportingReady ? refunds.amount : null, percent: reportingReady ? percentage(refunds.amount, summary.orderAmount) : null },
     { key: 'reportPaymentFee', value: paymentFee, percent: percentage(paymentFee, paymentAmount) },
     { key: 'reportNetAmount', value: reportingReady ? netAmount : null, percent: reportingReady ? percentage(netAmount, summary.orderAmount) : null },
+    ...(summary.pendingAmount > 0 ? [{
+      key: 'reportCollectedAmount' as const,
+      value: collectedAmount,
+      percent: collectedAmount === null ? null : percentage(collectedAmount, summary.orderAmount),
+    }] : []),
   ] as const
   const payments = paymentOrder.flatMap((method) => {
     const row = summary.payments.find((payment) => payment.method === method)
     return row ? [row] : []
   })
   const rangeLabel = summary.window.start === summary.window.end
-    ? `${formatDateKey(summary.window.start, locale)} ${summary.window.startTime} - ${summary.window.endTime}`
-    : `${formatDateKey(summary.window.start, locale)} ${summary.window.startTime} - ${formatDateKey(summary.window.end, locale)} ${summary.window.endTime}`
+    ? `${formatDateKey(summary.window.start, locale)} ${summary.window.startTime.slice(0, 5)} - ${summary.window.endTime.slice(0, 5)}`
+    : `${formatDateKey(summary.window.start, locale)} ${summary.window.startTime.slice(0, 5)} - ${formatDateKey(summary.window.end, locale)} ${summary.window.endTime.slice(0, 5)}`
   return <>
     <PageHeading eyebrow="reportEyebrow" title="reportTitle" subtitle="reportLiveSubtitle">
       <button type="button" className="report-daily-link" onClick={openDailyReport}><ChartNoAxesCombined size={16} /><span>{t('dailyReportButton')}</span><ChevronRight size={15} /></button>
@@ -154,7 +164,7 @@ export function LiveReports({ api, access, openDailyReport, openOrders, openCash
     <ListFeedback state={{ ...list, items: summary.orders }} empty="noReportOrders" hint="noReportOrdersHint" icon={ChartNoAxesCombined} />
     {!list.loading && !list.error && <>
       <section className="report-hero report-financials" aria-label={t('reportRevenue')}>
-        <div className="report-financial-heading"><p>{t('reportRevenue')}</p><span className="report-window-label"><CalendarDays size={13} />{t(range)} · {rangeLabel}</span></div>
+        <div className="report-financial-heading"><p>{t('reportRevenue')}</p><span className="report-window-label">{t(range)} · {rangeLabel}</span></div>
         <div className="report-amount-list">
           {amountRows.map(({ key, value, percent }, index) => <div className={`report-amount-row ${key === 'reportNetAmount' ? 'is-net' : ''}`} key={key}>
             <span>{t(key)}</span>
@@ -165,7 +175,7 @@ export function LiveReports({ api, access, openDailyReport, openOrders, openCash
         <p className="report-fee-hint">{t('reportFeeHint')}</p>
         <div className="report-order-counts">
           <button type="button" disabled={!canOpenOrders} title={canOpenOrders ? undefined : t('reportOrderAccessRequired')} onClick={() => openOrders(orderRange)}><ReceiptText size={17} /><span>{t('settledOrders')}</span><strong>{summary.settledBatchCount}</strong><ChevronRight size={15} /></button>
-          <button type="button" disabled={!canOpenCashier} title={canOpenCashier ? undefined : t('cashierAccessHint')} onClick={openCashier}><ChartNoAxesCombined size={17} /><span>{t('pendingOrders')}</span><strong>{summary.pendingTableCount}</strong><ChevronRight size={15} /></button>
+          <button type="button" disabled={!canOpenCashier} title={canOpenCashier ? undefined : t('cashierAccessHint')} onClick={() => openCashier(summary.window.start, true)}><ChartNoAxesCombined size={17} /><span>{t('pendingOrders')}</span><strong>{summary.pendingTableCount}</strong><ChevronRight size={15} /></button>
         </div>
       </section>
       {refunds.failed > 0 && !refunds.loading && <p className="workspace-report-hint" role="status">{t('reportRefundPartial').replace('{count}', String(refunds.failed))}</p>}

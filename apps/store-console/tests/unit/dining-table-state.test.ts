@@ -41,11 +41,17 @@ describe('dining table occupancy', () => {
     expect(isOccupiedDiningTable(value)).toBe(false)
   })
 
-  it('only exposes the latest confirmed order and ignores pending or merged batches', () => {
+  it('exposes pending orders and the latest confirmed order while ignoring merged batches', () => {
     const value = table(['pending', 'confirmed', 'merged', 'confirmed'])
     if (!value.ordersVisible) throw new Error('Expected visible orders')
     expect(value.orders.every((order) => order.canCancel === false)).toBe(true)
-    expect(cancellableDiningOrders(value).map((order) => order.uuid)).toEqual([value.orders[3]!.uuid])
+    expect(cancellableDiningOrders(value).map((order) => order.uuid)).toEqual([value.orders[0]!.uuid, value.orders[3]!.uuid])
+  })
+
+  it('allows cancelling a pending order without a confirmed batch', () => {
+    const value = table(['pending'])
+    if (!value.ordersVisible) throw new Error('Expected visible orders')
+    expect(cancellableDiningOrders(value).map((order) => order.uuid)).toEqual([value.orders[0]!.uuid])
   })
 
   it('does not expose an older confirmed batch when the current batch already has payment', () => {

@@ -66,21 +66,23 @@ export function usePage<T>(load: (page: number) => Promise<{ items: T[]; hasNext
   const [page, setPage] = useState(1)
   const [state, setState] = useState({ items: [] as T[], hasNext: false, total: undefined as number | undefined, loading: true, error: null as MessageKey | null })
   const request = useRef(0)
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (silent = false) => {
     const requestId = ++request.current
     if (!enabled) { setState({ items: [], hasNext: false, total: undefined, loading: false, error: 'noPermission' }); return }
-    setState((current) => ({ ...current, loading: true, error: null }))
+    if (!silent) setState((current) => ({ ...current, loading: true, error: null }))
     try {
       const data = await load(page)
       if (requestId === request.current) setState({ total: undefined, ...data, loading: false, error: null })
     } catch (error) {
-      if (requestId === request.current) setState({ items: [], hasNext: false, total: undefined, loading: false, error: errorKey(error) })
+      if (requestId === request.current && !silent) setState({ items: [], hasNext: false, total: undefined, loading: false, error: errorKey(error) })
     }
   }, [enabled, load, page])
   useEffect(() => { void refresh() }, [refresh])
   useEffect(() => () => { request.current += 1 }, [])
   usePageRefresh(refresh)
-  return { ...state, page, setPage, reload: () => { void refresh() } }
+  const reload = useCallback(() => { void refresh() }, [refresh])
+  const silentReload = useCallback(() => { void refresh(true) }, [refresh])
+  return { ...state, page, setPage, reload, silentReload }
 }
 interface PageState { page: number; loading: boolean; hasNext: boolean; error: MessageKey | null; setPage: (page: number) => void; reload: () => void }
 export function PageControls({ state, detail = false }: { state: PageState; detail?: boolean }) {
