@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveTableDiningModeDisplay, type DiningMode } from '../../src/staff/dining-mode'
+import { resolveTableDiningModeDisplay, resolveUnpaidOrderDiningMode, type DiningMode } from '../../src/staff/dining-mode'
 
 function mode(uuid: string, name: string): DiningMode {
   return {
@@ -116,5 +116,40 @@ describe('table dining mode display', () => {
     }, { modes: [currentHotpot] })
 
     expect(display).toEqual({ mode: null, uuid: 'mode-removed', name: 'Hotpot' })
+  })
+})
+
+describe('unpaid order dining mode inheritance', () => {
+  it('matches the earliest unpaid order that has a recorded mode', () => {
+    const hotpot = mode('mode-hotpot', 'Hotpot')
+    const breakfast = mode('mode-breakfast', 'Breakfast')
+    const display = resolveUnpaidOrderDiningMode([
+      { uuid: 'order-1', status: 'confirmed', createdAt: '2026-11-02T09:00:00Z', diningModeUuid: null, diningModeName: null },
+      { uuid: 'order-2', status: 'confirmed', createdAt: '2026-11-02T10:00:00Z', diningModeUuid: hotpot.uuid, diningModeName: hotpot.name },
+      { uuid: 'order-3', status: 'confirmed', createdAt: '2026-11-02T11:00:00Z', diningModeUuid: breakfast.uuid, diningModeName: breakfast.name },
+    ], { modes: [breakfast, hotpot] })
+
+    expect(display).toMatchObject({ mode: hotpot, uuid: hotpot.uuid, name: hotpot.name })
+  })
+
+  it('ignores paid, refunded and terminal orders', () => {
+    const hotpot = mode('mode-hotpot', 'Hotpot')
+    const breakfast = mode('mode-breakfast', 'Breakfast')
+    const display = resolveUnpaidOrderDiningMode([
+      { uuid: 'order-paid', status: 'confirmed', paymentStatus: 'paid', createdAt: '2026-11-02T08:00:00Z', diningModeUuid: breakfast.uuid, diningModeName: breakfast.name },
+      { uuid: 'order-refunded', status: 'confirmed', paymentStatus: 'refunded', createdAt: '2026-11-02T09:00:00Z', diningModeUuid: breakfast.uuid, diningModeName: breakfast.name },
+      { uuid: 'order-cancelled', status: 'cancelled', createdAt: '2026-11-02T10:00:00Z', diningModeUuid: breakfast.uuid, diningModeName: breakfast.name },
+      { uuid: 'order-open', status: 'pending', paymentStatus: 'paying', createdAt: '2026-11-02T11:00:00Z', diningModeUuid: hotpot.uuid, diningModeName: hotpot.name },
+    ], { modes: [breakfast, hotpot] })
+
+    expect(display).toMatchObject({ mode: hotpot, uuid: hotpot.uuid, name: hotpot.name })
+  })
+
+  it('preserves a removed mode identity recorded on an unpaid order', () => {
+    const display = resolveUnpaidOrderDiningMode([
+      { uuid: 'order-1', status: 'confirmed', createdAt: '2026-11-02T09:00:00Z', diningModeUuid: 'mode-removed', diningModeName: 'Old mode' },
+    ], { modes: [] })
+
+    expect(display).toEqual({ mode: null, uuid: 'mode-removed', name: 'Old mode' })
   })
 })

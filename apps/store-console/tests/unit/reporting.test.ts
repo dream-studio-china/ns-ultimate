@@ -7,13 +7,16 @@ import {
   ordersForRefundReporting,
   readReportTimePreference,
   readReportingDay,
+  reportDateKey,
   reportDateTimeKey,
   reportMonthRange,
   reportTimeRangeStorageKey,
   reportWindow,
   reportingCycle,
+  reportingDateRange,
   reportingDayStorageKey,
   reportingMonthRange,
+  shiftReportDate,
   shiftReportMonth,
   summarizeDailyReport,
   summarizeReport,
@@ -27,7 +30,7 @@ import {
 const now = new Date('2026-12-04T10:00:00+08:00')
 const timeZone = 'Asia/Shanghai'
 
-function order(uuid: string, createdAt: string, status = 'paid', paymentStatus = 'paid'): ReportingOrder {
+function order(uuid: string, createdAt: string, status = 'paid', paymentStatus: string | null = 'paid'): ReportingOrder {
   return {
     uuid,
     status,
@@ -56,6 +59,12 @@ describe('reporting date-time ranges', () => {
   it('compares order timestamps in the store timezone to the second', () => {
     expect(reportDateTimeKey(new Date('2026-12-04T15:59:59Z'), timeZone)).toBe('2026-12-04T23:59:59')
     expect(reportDateTimeKey(new Date('2026-12-04T16:00:00Z'), timeZone)).toBe('2026-12-05T00:00:00')
+  })
+
+  it('assigns timestamps before 06:00 to the previous reporting day', () => {
+    expect(reportDateKey(new Date('2026-12-04T05:59:59+08:00'), timeZone)).toBe('2026-12-03')
+    expect(reportDateKey(new Date('2026-12-04T06:00:00+08:00'), timeZone)).toBe('2026-12-04')
+    expect(reportDateKey(new Date('2026-12-05T02:00:00+08:00'), timeZone)).toBe('2026-12-04')
   })
 
   it('supports a same-day range and includes both exact boundaries', () => {
@@ -180,26 +189,34 @@ describe('reporting date-time ranges', () => {
     expect(isValidReportDateTimeRange(range('2026-12-04', '12:00:00', '2026-12-04', '12:00:00'))).toBe(true)
   })
 
-  it('keeps preset ranges as full calendar days', () => {
-    expect(reportWindow('today', 1, now, timeZone)).toEqual({ start: '2026-12-04', end: '2026-12-04', startTime: '00:00:00', endTime: '23:59:59' })
+  it('keeps preset ranges as 06:00-to-next-06:00 reporting days', () => {
+    expect(reportWindow('today', 1, now, timeZone)).toEqual({ start: '2026-12-04', end: '2026-12-05', startTime: '06:00:00', endTime: '05:59:59' })
+    expect(reportWindow('today', 1, new Date('2026-12-05T02:00:00+08:00'), timeZone)).toEqual({
+      start: '2026-12-04', end: '2026-12-05', startTime: '06:00:00', endTime: '05:59:59',
+    })
+    expect(reportWindow('week', 1, now, timeZone)).toEqual({
+      start: '2026-11-30', end: '2026-12-07', startTime: '06:00:00', endTime: '05:59:59',
+    })
   })
 
-  it('builds calendar month ranges and moves between months', () => {
-    expect(reportMonthRange('2026-02')).toEqual(range('2026-02-01', '00:00:00', '2026-02-28', '23:59:59'))
-    expect(reportMonthRange('2024-02')).toEqual(range('2024-02-01', '00:00:00', '2024-02-29', '23:59:59'))
+  it('builds reporting-month ranges and moves between months', () => {
+    expect(reportMonthRange('2026-02')).toEqual(range('2026-02-01', '06:00:00', '2026-03-01', '05:59:59'))
+    expect(reportMonthRange('2024-02')).toEqual(range('2024-02-01', '06:00:00', '2024-03-01', '05:59:59'))
     expect(shiftReportMonth('2026-01', -1)).toBe('2025-12')
     expect(shiftReportMonth('2026-12', 1)).toBe('2027-01')
+    expect(shiftReportDate('2026-12-01', -1)).toBe('2026-11-30')
+    expect(shiftReportDate('2026-12-31', 1)).toBe('2027-01-01')
   })
 
   it('adapts reporting cycles and month ranges to the saved reporting day', () => {
-    expect(reportingMonthRange('2026-10', 10)).toEqual(range('2026-10-10', '00:00:00', '2026-11-09', '23:59:59'))
-    expect(reportingMonthRange('2026-10', 1)).toEqual(range('2026-10-01', '00:00:00', '2026-10-31', '23:59:59'))
-    expect(reportingMonthRange('2026-02', 4)).toEqual(range('2026-02-04', '00:00:00', '2026-03-03', '23:59:59'))
+    expect(reportingMonthRange('2026-10', 10)).toEqual(range('2026-10-10', '06:00:00', '2026-11-10', '05:59:59'))
+    expect(reportingMonthRange('2026-10', 1)).toEqual(range('2026-10-01', '06:00:00', '2026-11-01', '05:59:59'))
+    expect(reportingMonthRange('2026-02', 4)).toEqual(range('2026-02-04', '06:00:00', '2026-03-04', '05:59:59'))
     expect(reportingCycle('2026-10-22', 10)).toEqual({
-      start: '2026-10-10', end: '2026-11-09', startTime: '00:00:00', endTime: '23:59:59',
+      start: '2026-10-10', end: '2026-11-10', startTime: '06:00:00', endTime: '05:59:59',
     })
     expect(reportingCycle('2026-10-05', 10)).toEqual({
-      start: '2026-09-10', end: '2026-10-09', startTime: '00:00:00', endTime: '23:59:59',
+      start: '2026-09-10', end: '2026-10-10', startTime: '06:00:00', endTime: '05:59:59',
     })
     const storage = { value: null as string | null, getItem() { return this.value }, setItem(_key: string, value: string) { this.value = value } }
     expect(readReportingDay('store-a', storage)).toBe(1)
@@ -209,23 +226,38 @@ describe('reporting date-time ranges', () => {
     expect(reportingDayStorageKey('store-a')).toBe('ns-store-console.reporting-day.v1:store-a')
   })
 
-  it('groups settled amounts by day and deducts confirmed refunds', () => {
+  it('groups all included orders by reporting day, including unpaid orders, and deducts confirmed refunds', () => {
     const result = summarizeDailyReport([
       { ...order('first-day', '2026-02-03T10:00:00+08:00'), totalAmount: 1000, originalAmount: 1200, discountAmount: 200 },
       { ...order('pending-first-day', '2026-02-03T11:00:00+08:00', 'confirmed', 'pending'), totalAmount: 900 },
       { ...order('second-day', '2026-02-04T12:00:00+08:00'), totalAmount: 2500, originalAmount: 3000, discountAmount: 500 },
-      order('outside', '2026-03-01T00:00:00+08:00'),
+      { ...order('early-boundary', '2026-02-05T05:59:59+08:00'), totalAmount: 400 },
+      order('outside', '2026-03-01T06:00:00+08:00'),
     ], reportMonthRange('2026-02'), now, timeZone, new Map([['first-day', 300]]))
 
     expect(result.days).toHaveLength(28)
-    expect(result.days[2]).toMatchObject({ date: '2026-02-03', grossAmount: 1000, refundAmount: 300, netAmount: 700, settledOrderCount: 1 })
-    expect(result.days[3]).toMatchObject({ date: '2026-02-04', grossAmount: 2500, refundAmount: 0, netAmount: 2500, settledOrderCount: 1 })
-    expect(result.totalGrossAmount).toBe(3500)
+    expect(result.days[2]).toMatchObject({ date: '2026-02-03', grossAmount: 1900, refundAmount: 300, netAmount: 1600, orderCount: 2, settledOrderCount: 1 })
+    expect(result.days[3]).toMatchObject({ date: '2026-02-04', grossAmount: 2900, refundAmount: 0, netAmount: 2900, orderCount: 2, settledOrderCount: 2 })
+    expect(result.totalGrossAmount).toBe(4800)
     expect(result.totalRefundAmount).toBe(300)
     expect(result.totalDiscountAmount).toBe(700)
-    expect(result.totalNetAmount).toBe(3200)
+    expect(result.totalNetAmount).toBe(4500)
     expect(result.averageDayCount).toBe(2)
-    expect(result.averageNetAmount).toBe(1600)
+    expect(result.averageNetAmount).toBe(2250)
+  })
+
+  it('includes historical unpaid orders in report totals while excluding cancelled ones', () => {
+    const result = summarizeReport([
+      order('historical-unpaid', '2026-11-20T10:00:00+08:00', 'confirmed', 'pending'),
+      order('historical-paid', '2026-11-20T11:00:00+08:00'),
+      order('historical-cancelled', '2026-11-20T12:00:00+08:00', 'cancelled', null),
+    ], 'custom', 1, now, timeZone, reportingDateRange('2026-11-20', '2026-11-20'))
+
+    expect(result.orders.map((item) => item.uuid)).toEqual(['historical-unpaid', 'historical-paid'])
+    expect(result.orderAmount).toBe(2000)
+    expect(result.totalAmount).toBe(2000)
+    expect(result.settledAmount).toBe(1000)
+    expect(result.pendingAmount).toBe(1000)
   })
 
   it('marks statutory holidays and weekends without treating ordinary weekdays as holidays', () => {
@@ -244,8 +276,8 @@ describe('reporting date-time ranges', () => {
     })
 
     expect(readReportTimePreference(storeUuid, storage)).toEqual({ startTime: '08:00:00', endTime: '07:59:59' })
-    expect(readReportTimePreference('00000000-0000-4000-8000-000000000002', storage)).toEqual({ startTime: '00:00:00', endTime: '23:59:59' })
-    expect(todayReportDateTimeRange(now, timeZone)).toEqual(range('2026-12-04', '00:00:00', '2026-12-04', '23:59:59'))
+    expect(readReportTimePreference('00000000-0000-4000-8000-000000000002', storage)).toEqual({ startTime: '06:00:00', endTime: '05:59:59' })
+    expect(todayReportDateTimeRange(now, timeZone)).toEqual(range('2026-12-04', '06:00:00', '2026-12-05', '05:59:59'))
   })
 
   it('writes report times exactly and reads them back', () => {
@@ -262,7 +294,7 @@ describe('reporting date-time ranges', () => {
     const key = reportTimeRangeStorageKey(storeUuid)
 
     for (const value of ['not-json', '{}', JSON.stringify({ startTime: '24:00:00', endTime: '23:59:59' })]) {
-      expect(readReportTimePreference(storeUuid, memoryStorage({ [key]: value }))).toEqual({ startTime: '00:00:00', endTime: '23:59:59' })
+      expect(readReportTimePreference(storeUuid, memoryStorage({ [key]: value }))).toEqual({ startTime: '06:00:00', endTime: '05:59:59' })
     }
   })
 
@@ -273,7 +305,7 @@ describe('reporting date-time ranges', () => {
       setItem: () => { throw new Error('storage unavailable') },
     }
 
-    expect(readReportTimePreference(storeUuid, unavailable)).toEqual({ startTime: '00:00:00', endTime: '23:59:59' })
+    expect(readReportTimePreference(storeUuid, unavailable)).toEqual({ startTime: '06:00:00', endTime: '05:59:59' })
     expect(writeReportTimePreference(storeUuid, { startTime: '08:00:00', endTime: '18:00:00' }, unavailable)).toBe(false)
   })
 })

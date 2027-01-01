@@ -10,6 +10,11 @@ export interface ReportDateTimeRange {
   endTime: string
 }
 
+export interface ReportingDateRange {
+  startDate: string
+  endDate: string
+}
+
 export interface ReportTimePreference {
   startTime: string
   endTime: string
@@ -20,6 +25,7 @@ export interface DailyReportDay {
   grossAmount: number
   refundAmount: number
   netAmount: number
+  orderCount: number
   settledOrderCount: number
 }
 
@@ -34,6 +40,10 @@ export interface DailyReportSummary {
 }
 
 export const DEFAULT_PAYMENT_FEE_RATE = 0.0038
+
+/** A reporting day runs from 06:00 to 05:59:59 on the next calendar day. */
+export const REPORTING_DAY_START_TIME = '06:00:00'
+export const REPORTING_DAY_END_TIME = '05:59:59'
 
 export function calculatePaymentFee(paymentBaseAmount: number, rate = DEFAULT_PAYMENT_FEE_RATE): number {
   if (!Number.isFinite(paymentBaseAmount) || !Number.isFinite(rate) || paymentBaseAmount <= 0 || rate <= 0) return 0
@@ -277,20 +287,15 @@ export function orderPaymentState(order: ReportingOrder): { settled: boolean; me
   return { settled, method }
 }
 
-function storeDateParts(date: Date, timeZone: string): { year: number; month: number; day: number; weekday: string } {
-  let formatter: Intl.DateTimeFormat
-  try {
-    formatter = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' })
-  } catch {
-    formatter = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' })
-  }
-  const parts = Object.fromEntries(formatter.formatToParts(date).map((part) => [part.type, part.value]))
-  return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), weekday: parts.weekday ?? 'Mon' }
+/** Maps a store-local timestamp to the reporting day that contains it. */
+export function reportingDateOfDateTime(dateTime: string): string {
+  const date = dateTime.slice(0, 10)
+  const time = dateTime.slice(11, 19)
+  return time < REPORTING_DAY_START_TIME ? addDays(date, -1) : date
 }
 
 export function reportDateKey(date: Date, timeZone: string): string {
-  const parts = storeDateParts(date, timeZone)
-  return calendarKey(parts.year, parts.month, parts.day)
+  return reportingDateOfDateTime(reportDateTimeKey(date, timeZone))
 }
 
 export function reportDateTimeKey(date: Date, timeZone: string): string {
@@ -348,7 +353,18 @@ export function isValidReportDateTimeRange(range: ReportDateTimeRange): boolean 
 
 export function todayReportDateTimeRange(now: Date, timeZone: string): ReportDateTimeRange {
   const today = reportDateKey(now, timeZone)
-  return { startDate: today, startTime: '00:00:00', endDate: today, endTime: '23:59:59' }
+  return reportingDateRange(today, today)
+}
+
+/** Places a stored time pair inside the selected 06:00-to-06:00 reporting day. */
+export function reportDateTimeRangeForBusinessDay(businessDate: string, preference: ReportTimePreference): ReportDateTimeRange {
+  const dateForTime = (time: string) => time < REPORTING_DAY_START_TIME ? addDays(businessDate, 1) : businessDate
+  const startDate = dateForTime(preference.startTime)
+  let endDate = dateForTime(preference.endTime)
+  if (endDate < startDate || (endDate === startDate && preference.endTime < preference.startTime)) {
+    endDate = addDays(endDate, 1)
+  }
+  return { startDate, startTime: preference.startTime, endDate, endTime: preference.endTime }
 }
 
 export function reportMonthKey(now: Date, timeZone: string): string {
@@ -361,10 +377,10 @@ export function reportMonthRange(month: string): ReportDateTimeRange {
     const safeYear = Number.isInteger(year) && year! >= 1 ? year! : 1970
     const safeMonth = Number.isInteger(monthNumber) && monthNumber! >= 1 && monthNumber! <= 12 ? monthNumber! : 1
     const days = lastDayOfMonth(safeYear, safeMonth)
-    return allDayDateRange(calendarKey(safeYear, safeMonth, 1), calendarKey(safeYear, safeMonth, days))
+    return reportingDateRange(calendarKey(safeYear, safeMonth, 1), calendarKey(safeYear, safeMonth, days))
   }
   const [year, monthNumber] = month.split('-').map(Number)
-  return allDayDateRange(calendarKey(year!, monthNumber!, 1), calendarKey(year!, monthNumber!, lastDayOfMonth(year!, monthNumber!)))
+  return reportingDateRange(calendarKey(year!, monthNumber!, 1), calendarKey(year!, monthNumber!, lastDayOfMonth(year!, monthNumber!)))
 }
 
 export function shiftReportMonth(month: string, amount: number): string {
@@ -379,14 +395,25 @@ export function allDayDateRange(startDate: string, endDate: string): ReportDateT
   return { startDate, startTime: '00:00:00', endDate, endTime: '23:59:59' }
 }
 
-function allDayWindow(start: string, end: string): ReportingWindow {
-  return { start, end, startTime: '00:00:00', endTime: '23:59:59' }
+/** Physical range covering every 06:00-to-next-06:00 reporting day from startDate through endDate. */
+export function reportingDateRange(startDate: string, endDate: string): ReportDateTimeRange {
+  return { startDate, startTime: REPORTING_DAY_START_TIME, endDate: addDays(endDate, 1), endTime: REPORTING_DAY_END_TIME }
+}
+
+function reportingDateWindow(start: string, end: string): ReportingWindow {
+  const range = reportingDateRange(start, end)
+  return { start: range.startDate, end: range.endDate, startTime: range.startTime, endTime: range.endTime }
 }
 
 function addDays(key: string, amount: number): string {
   const date = calendarDate(key)
   date.setUTCDate(date.getUTCDate() + amount)
   return calendarKey(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate())
+}
+
+/** Move between reporting-day date keys without changing the day boundary rules. */
+export function shiftReportDate(date: string, amount: number): string {
+  return addDays(date, amount)
 }
 
 function lastDayOfMonth(year: number, month: number): number {
@@ -397,7 +424,7 @@ function reportingCutoff(year: number, month: number, reportingDay: number): str
   return calendarKey(year, month, Math.min(reportingDay, lastDayOfMonth(year, month)))
 }
 
-function reportingCycleWindow(year: number, month: number, reportingDay: number): ReportingWindow {
+function reportingCycleDates(year: number, month: number, reportingDay: number): ReportingDateRange {
   const normalizedDay = Number.isFinite(reportingDay) ? Math.trunc(reportingDay) : 1
   const cutoff = Math.min(Math.max(1, normalizedDay), 31)
   const start = reportingCutoff(year, month, cutoff)
@@ -405,7 +432,12 @@ function reportingCycleWindow(year: number, month: number, reportingDay: number)
   let nextMonth = month + 1
   if (nextMonth === 13) { nextMonth = 1; nextYear += 1 }
   const nextStart = reportingCutoff(nextYear, nextMonth, cutoff)
-  return allDayWindow(start, addDays(nextStart, -1))
+  return { startDate: start, endDate: addDays(nextStart, -1) }
+}
+
+function reportingCycleWindow(year: number, month: number, reportingDay: number): ReportingWindow {
+  const dates = reportingCycleDates(year, month, reportingDay)
+  return reportingDateWindow(dates.startDate, dates.endDate)
 }
 
 /** A reporting day of 1 is the natural month; other values form rollover monthly cycles. */
@@ -424,8 +456,8 @@ export function reportingCycle(today: string, reportingDay: number): ReportingWi
   return reportingCycleWindow(startYear, startMonth, cutoff)
 }
 
-/** The reporting cycle whose start date falls in the selected calendar month. */
-export function reportingMonthRange(month: string, reportingDay: number): ReportDateTimeRange {
+/** Business dates belonging to the reporting cycle whose start falls in the selected month. */
+export function reportingMonthDates(month: string, reportingDay: number): ReportingDateRange {
   let year = 1970
   let monthNumber = 1
   const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month)
@@ -437,8 +469,13 @@ export function reportingMonthRange(month: string, reportingDay: number): Report
     if (Number.isInteger(yearValue) && yearValue! >= 1) year = yearValue!
     if (Number.isInteger(monthValue) && monthValue! >= 1 && monthValue! <= 12) monthNumber = monthValue!
   }
-  const window = reportingCycleWindow(year, monthNumber, reportingDay)
-  return { startDate: window.start, startTime: window.startTime, endDate: window.end, endTime: window.endTime }
+  return reportingCycleDates(year, monthNumber, reportingDay)
+}
+
+/** Physical range from 06:00 on the cycle start date to the end of its last reporting day. */
+export function reportingMonthRange(month: string, reportingDay: number): ReportDateTimeRange {
+  const dates = reportingMonthDates(month, reportingDay)
+  return reportingDateRange(dates.startDate, dates.endDate)
 }
 
 export function reportWindow(range: ReportRange, reportingDay: number, now: Date, timeZone: string, customRange?: ReportDateTimeRange): ReportingWindow {
@@ -451,30 +488,34 @@ export function reportWindow(range: ReportRange, reportingDay: number, now: Date
       endTime: customRange.endTime,
     }
   }
-  if (range === 'today' || range === 'custom') return allDayWindow(today, today)
+  if (range === 'today' || range === 'custom') return reportingDateWindow(today, today)
   if (range === 'month') return reportingCycle(today, reportingDay)
-  const weekday = storeDateParts(now, timeZone).weekday
-  const weekdayIndex = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(weekday)
-  const daysSinceMonday = weekdayIndex <= 0 ? 6 : weekdayIndex - 1
+  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay()
+  const daysSinceMonday = weekday === 0 ? 6 : weekday - 1
   const start = addDays(today, -daysSinceMonday)
-  return allDayWindow(start, addDays(start, 6))
+  return reportingDateWindow(start, addDays(start, 6))
 }
 
 export function reportingLoadWindow(reportingDay: number, now: Date, timeZone: string): ReportingWindow {
   const today = reportDateKey(now, timeZone)
   const week = reportWindow('week', reportingDay, now, timeZone)
   const month = reportWindow('month', reportingDay, now, timeZone)
-  return allDayWindow([today, week.start, month.start].sort()[0]!, [today, week.end, month.end].sort().at(-1)!)
+  const start = [today, week.start, month.start].sort()[0]!
+  const end = [
+    today,
+    reportingDateOfDateTime(`${week.end}T${week.endTime}`),
+    reportingDateOfDateTime(`${month.end}T${month.endTime}`),
+  ].sort().at(-1)!
+  return reportingDateWindow(start, end)
 }
 
-export function isOrderInReportingWindow(order: ReportingOrder, window: ReportingWindow, today: string, timeZone: string): boolean {
+export function isOrderInReportingWindow(order: ReportingOrder, window: ReportingWindow, _today: string, timeZone: string): boolean {
   const created = new Date(order.createdAt)
   if (Number.isNaN(created.getTime())) return false
   const orderDateTime = reportDateTimeKey(created, timeZone)
   if (orderDateTime < `${window.start}T${window.startTime}` || orderDateTime > `${window.end}T${window.endTime}`) return false
-  const orderDate = orderDateTime.slice(0, 10)
   if (excludedStatuses.has(order.status.toLowerCase()) || order.paymentStatus?.toLowerCase() === 'refunded') return false
-  return orderDate === today || orderPaymentState(order).settled
+  return true
 }
 
 /**
@@ -586,9 +627,9 @@ export function summarizeReport(orders: ReportingOrder[], range: ReportRange, re
 }
 
 /**
- * Builds a net-collection series by attributing settled orders and confirmed
- * refunds to the original order date. The series always includes zero-value
- * dates so calendar navigation remains visually stable.
+ * Builds a daily series by attributing every included order (paid or unpaid)
+ * and confirmed refund to its 06:00-to-06:00 reporting day. The series always
+ * includes zero-value dates so calendar navigation remains visually stable.
  */
 export function summarizeDailyReport(
   orders: ReportingOrder[],
@@ -598,34 +639,33 @@ export function summarizeDailyReport(
   refundsByOrder: ReadonlyMap<string, number> = new Map(),
 ): DailyReportSummary {
   if (!isValidReportDateTimeRange(range)) return { days: [], totalGrossAmount: 0, totalRefundAmount: 0, totalDiscountAmount: 0, totalNetAmount: 0, averageNetAmount: 0, averageDayCount: 0 }
+  const startDate = reportingDateOfDateTime(`${range.startDate}T${range.startTime}`)
+  const endDate = reportingDateOfDateTime(`${range.endDate}T${range.endTime}`)
+  if (startDate > endDate) return { days: [], totalGrossAmount: 0, totalRefundAmount: 0, totalDiscountAmount: 0, totalNetAmount: 0, averageNetAmount: 0, averageDayCount: 0 }
   const report = summarizeReport(orders, 'custom', 1, now, timeZone, range)
   const days = new Map<string, DailyReportDay>()
-  for (let date = range.startDate; date <= range.endDate; date = addDays(date, 1)) {
-    days.set(date, { date, grossAmount: 0, refundAmount: 0, netAmount: 0, settledOrderCount: 0 })
+  for (let date = startDate; date <= endDate; date = addDays(date, 1)) {
+    days.set(date, { date, grossAmount: 0, refundAmount: 0, netAmount: 0, orderCount: 0, settledOrderCount: 0 })
   }
-  for (const order of report.settledOrders) {
+  for (const order of report.orders) {
     const created = new Date(order.createdAt)
     if (Number.isNaN(created.getTime())) continue
-    const date = reportDateTimeKey(created, timeZone).slice(0, 10)
+    const date = reportingDateOfDateTime(reportDateTimeKey(created, timeZone))
     const day = days.get(date)
     if (!day) continue
     const refund = Math.max(0, refundsByOrder.get(order.tradeOrderUuid ?? order.uuid) ?? 0)
     day.grossAmount += order.totalAmount
     day.refundAmount += Math.min(order.totalAmount, refund)
-    day.settledOrderCount += 1
+    day.orderCount += 1
+    if (orderPaymentState(order).settled) day.settledOrderCount += 1
   }
   const series = [...days.values()]
   for (const day of series) day.netAmount = Math.max(0, day.grossAmount - day.refundAmount)
   const totalGrossAmount = series.reduce((total, day) => total + day.grossAmount, 0)
   const totalRefundAmount = series.reduce((total, day) => total + day.refundAmount, 0)
-  const totalDiscountAmount = report.settledOrders.reduce((total, order) => {
-    const recorded = order.discountAmount
-    if (recorded !== null && recorded !== undefined && Number.isFinite(recorded) && recorded >= 0) return total + recorded
-    const original = order.originalAmount
-    return total + (original !== null && original !== undefined && Number.isFinite(original) ? Math.max(0, original - order.totalAmount) : 0)
-  }, 0)
+  const totalDiscountAmount = report.orders.reduce((total, order) => total + reportingDiscountAmount(order), 0)
   const totalNetAmount = series.reduce((total, day) => total + day.netAmount, 0)
-  const averageDayCount = series.filter((day) => day.settledOrderCount > 0).length
+  const averageDayCount = series.filter((day) => day.orderCount > 0).length
   return {
     days: series,
     totalGrossAmount,
@@ -706,7 +746,7 @@ export function reportTimeRangeStorageKey(storeUuid: string): string {
 }
 
 export function readReportTimePreference(storeUuid: string, storage?: Pick<Storage, 'getItem'>): ReportTimePreference {
-  const fallback = { startTime: '00:00:00', endTime: '23:59:59' }
+  const fallback = { startTime: REPORTING_DAY_START_TIME, endTime: REPORTING_DAY_END_TIME }
   try {
     const raw = (storage ?? window.localStorage).getItem(reportTimeRangeStorageKey(storeUuid))
     if (!raw) return fallback

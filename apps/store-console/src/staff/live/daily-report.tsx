@@ -4,17 +4,18 @@ import { useI18n, type MessageKey } from '../../shared/i18n'
 import type { StoreAccess, StoreApi } from '../adapters/live'
 import { loadRefundBreakdown } from '../refund-summary'
 import {
-  allDayDateRange,
   dailyReportCalendarMarker,
   isValidReportDateTimeRange,
   loadTradeReportingOrders,
   reportDateKey,
   reportingCycle,
-  reportingMonthRange,
+  reportingDateRange,
+  reportingMonthDates,
   shiftReportMonth,
   summarizeDailyReport,
   summarizeReport,
   type ReportDateTimeRange,
+  type ReportingDateRange,
   type DailyReportCalendarMarkerName,
 } from '../reporting'
 import { PageHeading, usePage } from './ui'
@@ -38,30 +39,31 @@ function monthDate(month: string): Date {
   return new Date(Date.UTC(year ?? 1970, (value ?? 1) - 1, 1))
 }
 
-export function LiveDailyReport({ api, access, onBack }: { api: StoreApi; access: StoreAccess; onBack: () => void }) {
+export function LiveDailyReport({ api, access, onBack, onSelectDate }: { api: StoreApi; access: StoreAccess; onBack: () => void; onSelectDate: (date: string) => void }) {
   const { t, locale } = useI18n()
   const reportingDay = useReportingDay(access.store.uuid)
   const currentMonth = useMemo(() => reportingCycle(reportDateKey(new Date(), access.store.timezone), reportingDay).start.slice(0, 7), [access.store.timezone, reportingDay])
-  const initialRange = useMemo(() => reportingMonthRange(currentMonth, reportingDay), [currentMonth, reportingDay])
+  const initialDates = useMemo(() => reportingMonthDates(currentMonth, reportingDay), [currentMonth, reportingDay])
   const [mode, setMode] = useState<PeriodMode>('month')
   const [month, setMonth] = useState(currentMonth)
-  const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(initialRange)
-  const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(initialRange)
+  const [customDraft, setCustomDraft] = useState<ReportingDateRange>(initialDates)
+  const [customApplied, setCustomApplied] = useState<ReportingDateRange>(initialDates)
   useEffect(() => {
     setMonth(currentMonth)
-    setCustomDraft(initialRange)
-    setCustomApplied(initialRange)
+    setCustomDraft(initialDates)
+    setCustomApplied(initialDates)
     setMode('month')
-  }, [currentMonth, initialRange, reportingDay])
+  }, [currentMonth, initialDates, reportingDay])
   const load = useCallback(async () => ({
     items: await loadTradeReportingOrders(api),
     page: 1,
     hasNext: false,
   }), [api])
   const list = usePage(load)
-  const range = useMemo(() => mode === 'month' ? reportingMonthRange(month, reportingDay) : customApplied, [customApplied, mode, month, reportingDay])
-  const customRange = useMemo(() => allDayDateRange(customDraft.startDate, customDraft.endDate), [customDraft.endDate, customDraft.startDate])
-  const customValid = isValidReportDateTimeRange(customRange) && customDraft.startDate <= customDraft.endDate
+  const periodDates = useMemo(() => mode === 'month' ? reportingMonthDates(month, reportingDay) : customApplied, [customApplied, mode, month, reportingDay])
+  const range = useMemo<ReportDateTimeRange>(() => reportingDateRange(periodDates.startDate, periodDates.endDate), [periodDates])
+  const customRange = useMemo(() => reportingDateRange(customDraft.startDate, customDraft.endDate), [customDraft])
+  const customValid = isValidReportDateTimeRange(customRange)
   const settledOrders = useMemo(() => summarizeReport(list.items, 'custom', 1, new Date(), access.store.timezone, range).settledOrders, [access.store.timezone, list.items, range])
   const refundKey = settledOrders.map((order) => order.tradeOrderUuid ?? order.uuid).sort().join(',')
   const [refunds, setRefunds] = useState<{ loading: boolean; byOrder: ReadonlyMap<string, number>; failed: number }>({ loading: true, byOrder: new Map(), failed: 0 })
@@ -83,9 +85,9 @@ export function LiveDailyReport({ api, access, onBack }: { api: StoreApi; access
   const maximum = Math.max(1, ...report.days.map((day) => day.netAmount))
   const money = (cents: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: access.store.currency }).format(cents / 100)
   const monthLabel = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(monthDate(month))
-  const rangeLabel = range.startDate === range.endDate
-    ? new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(new Date(`${range.startDate}T12:00:00Z`))
-    : `${range.startDate} — ${range.endDate}`
+  const rangeLabel = periodDates.startDate === periodDates.endDate
+    ? new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(new Date(`${periodDates.startDate}T12:00:00Z`))
+    : `${periodDates.startDate} — ${periodDates.endDate}`
   const periodLabel = mode === 'month'
     ? reportingDay === 1 ? monthLabel : `${monthLabel} · ${rangeLabel}`
     : rangeLabel
@@ -94,7 +96,7 @@ export function LiveDailyReport({ api, access, onBack }: { api: StoreApi; access
   const changeMonth = (amount: number) => {
     const next = shiftReportMonth(month, amount)
     setMonth(next)
-    setCustomDraft(reportingMonthRange(next, reportingDay))
+    setCustomDraft(reportingMonthDates(next, reportingDay))
     setMode('month')
   }
   const ready = !list.loading && !refunds.loading
@@ -115,7 +117,7 @@ export function LiveDailyReport({ api, access, onBack }: { api: StoreApi; access
       <form className="daily-report-custom" onSubmit={(event) => {
         event.preventDefault()
         if (!customValid) return
-        setCustomApplied(customRange)
+        setCustomApplied(customDraft)
         setMode('custom')
       }}>
         <div className="daily-report-custom-heading"><CalendarDays size={16} /><strong>{t('dailyReportCustom')}</strong><span>{t('dailyReportCustomHint')}</span></div>
@@ -143,19 +145,19 @@ export function LiveDailyReport({ api, access, onBack }: { api: StoreApi; access
         <div className="daily-report-chart-heading"><div><p className="workspace-eyebrow">DAILY NET COLLECTION</p><h2>{t('dailyReportChartTitle')}</h2><span>{t('dailyReportChartHint')}</span><div className="daily-report-chart-legend"><span className="is-holiday">{t('dailyReportHoliday')}</span><span className="is-weekend">{t('dailyReportWeekend')}</span></div></div><strong>{ready ? money(report.totalNetAmount) : '…'}</strong></div>
         {list.loading || refunds.loading
           ? <div className="daily-report-chart-loading" role="status"><span /><span /><span /><p>{t('loadingRecords')}</p></div>
-          : <div className="daily-report-bars" role="list">
+          : <div className="daily-report-bars">
             {report.days.map((day) => {
               const marker = dailyReportCalendarMarker(day.date)
               const markerLabel = marker ? t(calendarMarkerLabels[marker.name]) : weekdayLabel(day.date)
-              const details = `${day.date} · ${money(day.netAmount)} · ${t('dailyReportSettledOrderCount').replace('{count}', String(day.settledOrderCount))}${marker ? ` · ${markerLabel}` : ''}`
-              return <div className={`daily-report-bar-row ${marker ? `is-${marker.kind}` : ''}`} role="listitem" aria-label={details} title={details} key={day.date}>
+              const details = `${day.date} · ${money(day.netAmount)} · ${t('dailyReportOrderCount').replace('{count}', String(day.orderCount))}${marker ? ` · ${markerLabel}` : ''}`
+              return <button type="button" className={`daily-report-bar-row ${marker ? `is-${marker.kind}` : ''}`} aria-label={details} title={`${details} · ${t('reportTitle')}`} onClick={() => onSelectDate(day.date)} key={day.date}>
                 <div className="daily-report-bar-label">
                   <time dateTime={day.date}>{dayLabel(day.date)}</time>
                   <span className="daily-report-day-marker">{markerLabel}</span>
                 </div>
                 <div className="daily-report-bar-track" aria-hidden="true"><span style={{ width: day.netAmount ? `${Math.max(2, day.netAmount / maximum * 100)}%` : '0%' }} /></div>
                 <strong className={`daily-report-bar-value ${day.netAmount ? '' : 'is-empty'}`}>{day.netAmount ? money(day.netAmount) : '—'}</strong>
-              </div>
+              </button>
             })}
           </div>}
       </section>

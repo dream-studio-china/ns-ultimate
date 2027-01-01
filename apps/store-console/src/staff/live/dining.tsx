@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button, CenterPopup } from 'antd-mobile'
-import { ArrowLeft, CheckCircle2, ChevronDown, CircleHelp, Clock3, CreditCard, LayoutGrid, Minus, Pencil, Plus, ReceiptText, UsersRound } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, CreditCard, LayoutGrid, Minus, Pencil, Plus, ReceiptText, UsersRound } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useI18n, type MessageKey } from '../../shared/i18n'
 import { can, legacyCounterSession, StoreApi, type StoreAccess, type CounterSessionView, type SessionOrder, type OrderQuote, type OrderCart, type CounterCommand, type LegacyCatalogItem, type LiveCounter } from '../adapters/live'
-import { availableDiningModes, diningModeLabel, isChoiceRuleCandidate, isChoiceSelectionBlocked, normalizeDiningModes, resolveRecordedDiningMode, resolveTableDiningModeDisplay, ruleQuantity, validateDiningRules, type ChoiceDiningRule, type DiningLine, type DiningMode, type DiningRule, type DiningRuleIssue, type FixedDiningRule, type PerGuestDiningRule } from '../dining-mode'
+import { availableDiningModes, diningModeLabel, isChoiceRuleCandidate, isChoiceSelectionBlocked, normalizeDiningModes, resolveRecordedDiningMode, resolveTableDiningModeDisplay, resolveUnpaidOrderDiningMode, ruleQuantity, validateDiningRules, type ChoiceDiningRule, type DiningLine, type DiningMode, type DiningRule, type DiningRuleIssue, type FixedDiningRule, type PerGuestDiningRule } from '../dining-mode'
 import { reconcileCheckoutQuantities } from '../checkout-reconciliation'
 import { checkoutMergeBlockers, type CheckoutMergeBlocker } from '../checkout-merge'
 import { submitCheckoutReplacement } from '../checkout-replacement'
@@ -12,13 +12,15 @@ import { waitForStoreOrderProjection } from '../checkout-store-order'
 import { confirmedOrderCanCollect, failedInvoiceNeedsRelease, invoiceReferenceUuid, paymentStatusIsPaid, paymentStatusIsPaying } from '../order-payment'
 import { CancellationInvoiceError, paymentCloseCommandUuid, releaseInvoiceBeforeCancellation } from '../order-cancellation'
 import { customerPaymentUrl } from '../order-payment-url'
-import { cancellableDiningOrders, currentConfirmedDiningOrder, diningOrderCanCancel, isOccupiedDiningTable as isDining, unsettledDiningOrders as effectiveDiningOrders } from '../dining-table-state'
+import { cancelModeDiningOrders, cancellableDiningOrders, diningOrderCanCancel, isOccupiedDiningTable as isDining, unsettledDiningOrders as effectiveDiningOrders } from '../dining-table-state'
 import { ApiError } from '../adapters/api-client'
 import {
   mergeReportingOrders,
   reportDateKey,
+  reportingDateRange,
   reportingOrdersFromCounterSessions,
   reportingOrdersFromTradeOrders,
+  shiftReportDate,
   summarizeReport,
   type ReportingOrder,
 } from '../reporting'
@@ -31,6 +33,17 @@ import './dining.css'
 const tradeLabels: Record<string, MessageKey> = { draft: 'diningDraft', pending: 'diningPending', confirmed: 'diningConfirmed', paid: 'diningPaid', fulfilled: 'stateFulfilled', completed: 'diningCompleted', cancelled: 'stateCancelled', refunded: 'diningRefunded', merged: 'diningMerged' }
 function effectiveDiningAmount(table: CounterSessionView): number {
   return effectiveDiningOrders(table).reduce((total, order) => total + order.totalAmount, 0)
+}
+
+function tableOrdersOnReportingDate(table: CounterSessionView, date: string, timeZone: string): CounterSessionView {
+  if (!table.ordersVisible) return table
+  return {
+    ...table,
+    orders: table.orders.filter((order) => {
+      const created = new Date(order.createdAt)
+      return !Number.isNaN(created.getTime()) && reportDateKey(created, timeZone) === date
+    }),
+  }
 }
 
 const staffProjectionTimeout = 10_000
@@ -280,12 +293,13 @@ export function DiningSummary({ tables, loading, currency, locale, available = t
   </section>
 }
 
-function DailyTransactionSummary({ api, access, tables, loading, error, locale, pendingActive = false, onPendingToggle }: { api: StoreApi; access: StoreAccess; tables: CounterSessionView[]; loading: boolean; error: MessageKey | null; locale: string; pendingActive?: boolean; onPendingToggle?: () => void }) {
+function DailyTransactionSummary({ api, access, tables, loading, error, locale, selectedDate, onSelectedDateChange, pendingActive = false, onPendingToggle }: { api: StoreApi; access: StoreAccess; tables: CounterSessionView[]; loading: boolean; error: MessageKey | null; locale: string; selectedDate: string; onSelectedDateChange: (date: string) => void; pendingActive?: boolean; onPendingToggle?: () => void }) {
   const { t } = useI18n()
   const timezone = access.store.timezone
   const currency = access.store.currency
   const historyEnabled = can(access, 'counter_order', 'read')
   const today = useMemo(() => reportDateKey(new Date(), timezone), [timezone])
+  const selectedRange = useMemo(() => reportingDateRange(selectedDate, selectedDate), [selectedDate])
   const request = useRef(0)
   const [history, setHistory] = useState<{ orders: ReportingOrder[]; loading: boolean; error: MessageKey | null }>({
     orders: [],
@@ -301,16 +315,16 @@ function DailyTransactionSummary({ api, access, tables, loading, error, locale, 
     }
     if (loading) return () => { request.current += 1 }
     setHistory((current) => ({ ...current, loading: true, error: null }))
-    void api.allTradeOrders({ startDate: today, endDate: today }).then((result) => {
+    void api.allTradeOrders({ startDate: selectedRange.startDate, endDate: selectedRange.endDate }).then((result) => {
       if (requestId === request.current) setHistory({ orders: reportingOrdersFromTradeOrders(result.items), loading: false, error: null })
     }).catch((cause: unknown) => {
       if (requestId === request.current) setHistory({ orders: [], loading: false, error: errorKey(cause) })
     })
     return () => { request.current += 1 }
-  }, [api, historyEnabled, loading, tables, today])
+  }, [api, historyEnabled, loading, selectedRange, tables])
 
   const orders = useMemo(() => mergeReportingOrders(history.orders, reportingOrdersFromCounterSessions(tables)), [history.orders, tables])
-  const summary = useMemo(() => summarizeReport(orders, 'today', 1, new Date(), timezone), [orders, timezone])
+  const summary = useMemo(() => summarizeReport(orders, 'custom', 1, new Date(), timezone, selectedRange), [orders, selectedRange, timezone])
   const ready = !loading && !error && tables.every((table) => table.ordersVisible)
     && (!historyEnabled || (!history.loading && !history.error))
   const money = (value: number) => ready
@@ -321,15 +335,24 @@ function DailyTransactionSummary({ api, access, tables, loading, error, locale, 
     { key: 'diningSummaryCollected' as MessageKey, value: summary.settledAmount },
     { key: 'diningSummaryPending' as MessageKey, value: summary.pendingAmount },
   ]
+  const changeDate = (delta: number) => onSelectedDateChange(shiftReportDate(selectedDate, delta))
   return <section className="dining-daily-summary" aria-label={t('diningDailyAmounts')}>
-    <p>{t('diningDailyAmounts')}</p>
-    <div>{metrics.map(({ key, value }) => key === 'diningSummaryPending' && onPendingToggle
+    <div className="dining-daily-date-bar">
+      <button type="button" aria-label={t('diningDatePrevious')} onClick={() => changeDate(-1)}><ChevronLeft size={16} /></button>
+      <label className="dining-daily-date-field">
+        <span>{t('diningSummaryDate')}</span>
+        <input type="date" aria-label={t('diningSummaryDate')} value={selectedDate} onChange={(event) => { if (event.target.value) onSelectedDateChange(event.target.value) }} />
+      </label>
+      <button type="button" aria-label={t('diningDateNext')} onClick={() => changeDate(1)}><ChevronRight size={16} /></button>
+    </div>
+    <p>{t(selectedDate === today ? 'diningDailyAmounts' : 'diningDailyAmountsSelected')}</p>
+    <div className="dining-daily-metrics">{metrics.map(({ key, value }) => key === 'diningSummaryPending' && onPendingToggle
       ? <article key={key} className={`dining-daily-metric-card ${pendingActive ? 'is-active' : ''}`}><button type="button" className="dining-daily-metric" aria-pressed={pendingActive} onClick={onPendingToggle}><span>{t(key)}</span><strong>{money(value)}</strong></button></article>
       : <article key={key}><span>{t(key)}</span><strong>{money(value)}</strong></article>)}</div>
   </section>
 }
 
-export function LiveDining({ api, access, onEdit, refreshKey = 0, sessions }: { api: StoreApi; access: StoreAccess; onEdit?: (counter: LiveCounter) => void; refreshKey?: number; sessions?: DiningSessionList }) {
+export function LiveDining({ api, access, onEdit, refreshKey = 0, sessions, initialDate = null, initialPendingOnly = false }: { api: StoreApi; access: StoreAccess; onEdit?: (counter: LiveCounter) => void; refreshKey?: number; sessions?: DiningSessionList; initialDate?: string | null; initialPendingOnly?: boolean }) {
   const { t, locale } = useI18n()
   const ownSessions = useDiningSessions(api, access, refreshKey, !sessions)
   const list = sessions ?? ownSessions
@@ -338,9 +361,15 @@ export function LiveDining({ api, access, onEdit, refreshKey = 0, sessions }: { 
   const [returnTo, setReturnTo] = useState<string | null>(null)
   const [settling, setSettling] = useState<CounterSessionView | null>(null)
   const [actionError, setActionError] = useState<MessageKey | null>(null)
+  const timezone = access.store.timezone
+  const today = useMemo(() => reportDateKey(new Date(), timezone), [timezone])
+  const [selectedDate, setSelectedDate] = useState(() => initialDate ?? today)
   // The pending-amount metric toggles the board between every table and occupied tables only.
-  const [diningOnly, setDiningOnly] = useState(false)
-  const diningTables = useMemo(() => list.allItems.filter(isDining), [list.allItems])
+  const [diningOnly, setDiningOnly] = useState(initialPendingOnly)
+  const diningTables = useMemo(
+    () => list.allItems.filter((table) => isDining(tableOrdersOnReportingDate(table, selectedDate, timezone))),
+    [list.allItems, selectedDate, timezone],
+  )
   const visibleTables = diningOnly
     ? diningTables.slice((list.page - 1) * counterPageSize, list.page * counterPageSize)
     : list.items
@@ -376,23 +405,25 @@ export function LiveDining({ api, access, onEdit, refreshKey = 0, sessions }: { 
     }
     setOrdering({ table, mode: effectiveDiningOrders(table).length === 0 ? 'new' : 'add' })
   }
-  return <><DailyTransactionSummary api={api} access={access} tables={list.allItems} loading={list.loading} error={list.error} locale={locale} pendingActive={diningOnly} onPendingToggle={toggleDiningOnly} /><ListFeedback state={boardList} empty={diningOnly ? 'noSearchResults' : 'firstTable'} hint={diningOnly ? 'adjustSearch' : 'existingTablesHint'} icon={LayoutGrid} />
+  return <><DailyTransactionSummary api={api} access={access} tables={list.allItems} loading={list.loading} error={list.error} locale={locale} selectedDate={selectedDate} onSelectedDateChange={setSelectedDate} pendingActive={diningOnly} onPendingToggle={toggleDiningOnly} /><ListFeedback state={boardList} empty={diningOnly ? 'noSearchResults' : 'firstTable'} hint={diningOnly ? 'adjustSearch' : 'existingTablesHint'} icon={LayoutGrid} />
     {actionError && <Notice>{t(actionError)}</Notice>}
-    <div className="dining-board">{visibleTables.map((table) => {
+    <div className="dining-board">{visibleTables.map((rawTable) => {
+      const table = tableOrdersOnReportingDate(rawTable, selectedDate, timezone)
       const orders = effectiveDiningOrders(table)
       const hasOrders = orders.length > 0
       const hasPendingOrders = orders.some((order) => order.status === 'pending')
       const dining = isDining(table)
+      const hasOtherDateOrders = rawTable.ordersVisible && !hasOrders && effectiveDiningOrders(rawTable).length > 0
       const showTableDiningMode = hasOrders
       const tableDiningModeName = showTableDiningMode ? resolveTableDiningModeName(table, access.store.settings?.diningModes) : null
       return <article className={`dining-card ${hasOrders ? 'has-orders' : ''} ${table.counter.enabled ? '' : 'is-disabled'}`} key={table.counter.uuid} onClick={() => setSelected(table.counter.uuid)}>
         <div className="dining-card-heading"><h2><button type="button" className="dining-card-title">{table.counter.name}</button></h2><div className="dining-card-heading-actions"><StatusPill muted={!dining}>{t(dining ? 'dining' : table.counter.enabled ? 'idle' : 'tableDisabled')}</StatusPill>{onEdit && can(access, 'counter', 'update') && <Button size="mini" className="dining-card-edit" aria-label={t('edit')} onClick={(event) => { event.stopPropagation(); void api.legacyCounter(table.counter.uuid, access.store.code).then(onEdit).catch((error: unknown) => setActionError(errorKey(error))) }}><Pencil size={12} /></Button>}</div></div>
         {hasOrders && <div className="dining-card-meta"><span><UsersRound size={14} />{table.session?.participantCount ?? '—'} {t('guestUnit')}</span>{table.session && <span><Clock3 size={14} /><time dateTime={table.session.startedAt}>{formatDiningDate(table.session.startedAt, locale)}</time></span>}</div>}
         {showTableDiningMode && <p className="dining-card-mode"><span>{t('diningMode')}</span><strong>{tableDiningModeName ?? t('diningModeNotRecorded')}</strong></p>}
-        {hasOrders ? <><div className="dining-card-total"><span>{t('diningOpenAmount')}</span><strong>{amount(effectiveDiningAmount(table), table.currency)}</strong></div><p className="dining-card-caption">{orders.length} {t('diningBatches')}{hasPendingOrders ? ` · ${t('diningPendingConfirmation').replace('{count}', String(orders.filter((order) => order.status === 'pending').length))}` : ''}</p></> : table.ordersVisible ? <p className="dining-card-idle">{t(table.counter.enabled ? 'readyToOpen' : 'tableDisabled')}</p> : <p className="dining-card-caption">{t('sessionOrdersRestricted')}</p>}
+        {hasOrders ? <><div className="dining-card-total"><span>{t('diningOpenAmount')}</span><strong>{amount(effectiveDiningAmount(table), table.currency)}</strong></div><p className="dining-card-caption">{orders.length} {t('diningBatches')}{hasPendingOrders ? ` · ${t('diningPendingConfirmation').replace('{count}', String(orders.filter((order) => order.status === 'pending').length))}` : ''}</p></> : table.ordersVisible ? <p className="dining-card-idle">{t(table.counter.enabled ? (hasOtherDateOrders ? 'diningDateNoOrders' : 'readyToOpen') : 'tableDisabled')}</p> : <p className="dining-card-caption">{t('sessionOrdersRestricted')}</p>}
       </article>
     })}</div><PageControls state={boardList} />
-    {selected && <LiveSheet open title={t('viewDining')} className="dining-detail-sheet" onClose={() => setSelected(null)}><DiningDetail api={api} access={access} legacy={list.legacy} orderable={orderable} id={selected} changed={list.reload} onClose={() => setSelected(null)} onOrder={(table) => { setSelected(null); if (effectiveDiningOrders(table).length === 0) setReturnTo(table.counter.uuid); startOrder(table) }} onCheckout={(table) => void startCheckout(table)} /></LiveSheet>}
+    {selected && <LiveSheet open title={t('viewDining')} className="dining-detail-sheet" onClose={() => setSelected(null)}><DiningDetail api={api} access={access} legacy={list.legacy} orderable={orderable} id={selected} selectedDate={selectedDate} changed={list.reload} onClose={() => setSelected(null)} onOrder={(table) => { setSelected(null); if (effectiveDiningOrders(table).length === 0) setReturnTo(table.counter.uuid); startOrder(table) }} onCheckout={(table) => void startCheckout(table)} /></LiveSheet>}
     {ordering && <LegacyDiningEditor api={api} access={access} table={ordering.table} mode={ordering.mode} onClose={() => { setOrdering(null); setReturnTo(null) }} done={() => { setOrdering(null); list.reload(); setSelected(returnTo); setReturnTo(null) }} />}
     {settling && <CheckoutFlow api={api} access={access} table={settling} onClose={() => { setSettling(null); list.reload() }} />}
   </>
@@ -412,12 +443,19 @@ function ConfirmPendingOrder({ api, table, order, onDone }: { api: StoreApi; tab
   </MutationForm>
 }
 
-function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, onOrder, onCheckout }: { api: StoreApi; access: StoreAccess; legacy: boolean; orderable: boolean; id: string; changed: () => void; onClose: () => void; onOrder: (table: CounterSessionView) => void; onCheckout: (table: CounterSessionView) => void }) {
+function DiningDetail({ api, access, legacy, orderable, id, selectedDate, changed, onClose, onOrder, onCheckout }: { api: StoreApi; access: StoreAccess; legacy: boolean; orderable: boolean; id: string; selectedDate: string; changed: () => void; onClose: () => void; onOrder: (table: CounterSessionView) => void; onCheckout: (table: CounterSessionView) => void }) {
   const { t, locale } = useI18n()
   const load = useCallback(async () => ({ items: [legacy
     ? await loadLegacyCounterSession(api, access, id)
     : await loadCounterSession(api, access, id)], hasNext: false }), [access, api, id, legacy])
   const detail = usePage(load)
+  const projectionPending = detail.items.some((table) => table.ordersVisible && table.orders.some((order) =>
+    order.changeBlockedReason === 'projection_pending' || order.replaceBlockedReason === 'projection_pending'))
+  useEffect(() => {
+    if (!projectionPending) return
+    const timer = window.setInterval(() => detail.silentReload(), 1_000)
+    return () => window.clearInterval(timer)
+  }, [detail.silentReload, projectionPending])
   const [replaceOrder, setReplaceOrder] = useState<{ table: CounterSessionView; order: SessionOrder } | null>(null)
   const [collectOrder, setCollectOrder] = useState<{ table: CounterSessionView; order: SessionOrder } | null>(null)
   const [printOrder, setPrintOrder] = useState<SessionOrder | null>(null)
@@ -492,7 +530,8 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
         : releaseFeedback === 'unconfirmed' ? 'paymentReleaseUnconfirmed'
           : releaseFeedback === 'failed' ? 'paymentReleaseFailed'
             : null
-  return <><ListFeedback state={detail} empty="emptyLive" hint="diningScopeHint" icon={LayoutGrid} />{feedbackMessage && <Notice>{t(feedbackMessage)}</Notice>}{detail.items.map((table) => {
+  return <><ListFeedback state={detail} empty="emptyLive" hint="diningScopeHint" icon={LayoutGrid} />{feedbackMessage && <Notice>{t(feedbackMessage)}</Notice>}{detail.items.map((rawTable) => {
+    const table = tableOrdersOnReportingDate(rawTable, selectedDate, access.store.timezone)
     const orders = effectiveDiningOrders(table)
     const hasOrders = orders.length > 0
     const hasPendingOrders = orders.some((order) => order.status === 'pending')
@@ -508,9 +547,9 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
       return order.diningModeName ?? order.diningModeUuid ?? t('diningModeNotRecorded')
     }
     const cancellableOrders = cancellableDiningOrders(table)
-    const currentCancelOrder = currentConfirmedDiningOrder(table)
-    const displayedOrders = cancelMode ? currentCancelOrder ? [currentCancelOrder] : [] : orders
-    const showOrderRows = cancelMode ? currentCancelOrder !== null : hasOrders
+    const cancelModeOrders = cancelModeDiningOrders(table)
+    const displayedOrders = cancelMode ? cancelModeOrders : orders
+    const showOrderRows = cancelMode ? cancelModeOrders.length > 0 : hasOrders
     const selectedCancelOrders = cancellableOrders.filter((order) => cancelSelection.has(order.uuid))
     const allCancellableSelected = cancellableOrders.length > 0 && selectedCancelOrders.length === cancellableOrders.length
     const toggleCancelOrder = (uuid: string) => setCancelSelection((current) => {
@@ -523,7 +562,7 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
       <div className="dining-detail-fixed">
         <div className="dining-detail-hero"><div className="dining-detail-heading"><div><h3>{table.counter.name}</h3></div><StatusPill muted={!dining}>{t(dining ? 'dining' : table.counter.enabled ? 'idle' : 'tableDisabled')}</StatusPill></div>{hasOrders && table.session && <div className="dining-detail-summary"><span><UsersRound size={15} />{table.session.participantCount ?? '—'} {t('guestUnit')}</span><span><Clock3 size={15} /><time dateTime={table.session.startedAt}>{formatDiningDate(table.session.startedAt, locale)}</time></span></div>}{showTableDiningMode && <div className="dining-detail-mode"><span>{t('diningMode')}</span><strong>{tableDiningModeName ?? t('diningModeNotRecorded')}</strong></div>}{hasOrders && <div className="dining-detail-amount"><span>{t('diningOpenAmount')}</span><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: table.currency }).format(effectiveDiningAmount(table) / 100)}</strong></div>}</div>
         {hasOrders && table.session?.notes && <p className="dining-notes dining-party-notes"><strong>{t('diningPartyNotes')}</strong>{table.session.notes}</p>}
-        <div className="order-operation-actions">{orderable && <Button color="primary" disabled={!table.counter.enabled || hasPendingOrders} onClick={() => onOrder(table)}>{t(hasOrders ? 'addDining' : 'placeNewDining')}</Button>}{(hasOrders || cancellableOrders.length > 0) && <Button color="danger" fill="outline" disabled={!canCancelOrders} onClick={() => cancelMode ? closeCancelSelection() : setCancelMode(true)}>{t(cancelMode ? 'cancelSelectionExit' : 'cancelOrder')}</Button>}{hasOrders && (permitted(access, 'create') || permitted(access, 'replace')) && <Button disabled={hasPendingOrders} onClick={() => onCheckout(table)}>{t('checkoutDining')}</Button>}</div>
+        <div className="order-operation-actions">{orderable && <Button color="primary" disabled={!table.counter.enabled || hasPendingOrders} onClick={() => onOrder(rawTable)}>{t(hasOrders ? 'addDining' : 'placeNewDining')}</Button>}{(hasOrders || cancellableOrders.length > 0) && <Button color="danger" fill="outline" disabled={!canCancelOrders} onClick={() => cancelMode ? closeCancelSelection() : setCancelMode(true)}>{t(cancelMode ? 'cancelSelectionExit' : 'cancelOrder')}</Button>}{hasOrders && (permitted(access, 'create') || permitted(access, 'replace')) && <Button disabled={hasPendingOrders} onClick={() => onCheckout(rawTable)}>{t('checkoutDining')}</Button>}</div>
         {hasPendingOrders && <p className="helper dining-pending-confirmation" role="status">{t('confirmPendingBeforeContinue')}</p>}
         {hasOrders && !canCancelOrders && <p className="helper dining-cancel-permission" role="status">{t('cancelOrderPermissionRequired')}</p>}
       </div>
@@ -538,16 +577,16 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
             <DiningLines items={order.items} currency={order.currency} /><OrderAmountSummary order={order} />
             {order.notes && <p className="dining-notes">{order.notes}</p>}
             {cancelMode && !diningOrderCanCancel(order) && <p className="dining-cancel-unavailable" role="status">{cancelBlockedMessage(order, t)}</p>}
-            {order.status === 'pending' && permitted(access, 'confirm') && <ConfirmPendingOrder api={api} table={table} order={order} onDone={() => { detail.reload(); changed() }} />}
+            {order.status === 'pending' && permitted(access, 'confirm') && <ConfirmPendingOrder api={api} table={rawTable} order={order} onDone={() => { detail.reload(); changed() }} />}
             {(permitted(access, 'replace') || canManuallyPrintOrderStatus(order.status) || (confirmedOrderCanCollect(order) && !failedInvoiceNeedsRelease(order) && !paymentAlreadyConfirmed.has(order.tradeOrderUuid))) && <div className="dining-round-actions">
-              {permitted(access, 'replace') && <Button disabled={order.status !== 'confirmed' || !order.canReplace} aria-label={order.status === 'confirmed' && order.canReplace ? t('reduceProducts') : t('reduceProductsUnavailable')} onClick={() => orderTotalQuantity(order) === 1 ? setSingleCancelOrder({ table, order }) : setReduceOrder({ table, order })}><Minus size={16} />{t('reduceProducts')}</Button>}
+              {permitted(access, 'replace') && <Button disabled={order.status !== 'confirmed' || !order.canReplace} aria-label={order.status === 'confirmed' && order.canReplace ? t('reduceProducts') : t('reduceProductsUnavailable')} onClick={() => orderTotalQuantity(order) === 1 ? setSingleCancelOrder({ table: rawTable, order }) : setReduceOrder({ table: rawTable, order })}><Minus size={16} />{t('reduceProducts')}</Button>}
               {can(access, 'order', 'print') && canManuallyPrintOrderStatus(order.status) && <ManualPrintButton label="manualPrintAction" onClick={() => setPrintOrder(order)} />}
-              {confirmedOrderCanCollect(order) && !failedInvoiceNeedsRelease(order) && !paymentAlreadyConfirmed.has(order.tradeOrderUuid) && <Button className="dining-collect-payment" color="primary" fill="outline" onClick={() => setCollectOrder({ table, order })}><CreditCard size={16} />{t('collectPayment')}</Button>}
+              {confirmedOrderCanCollect(order) && !failedInvoiceNeedsRelease(order) && !paymentAlreadyConfirmed.has(order.tradeOrderUuid) && <Button className="dining-collect-payment" color="primary" fill="outline" onClick={() => setCollectOrder({ table: rawTable, order })}><CreditCard size={16} />{t('collectPayment')}</Button>}
             </div>}
           </article>)}
           {cancelMode && <div className="dining-cancel-selection">
             <header><span>{selectedCancelOrders.length} / {cancellableOrders.length} · {t('selectedOrders')}</span><button type="button" disabled={!cancellableOrders.length} onClick={() => setCancelSelection(allCancellableSelected ? new Set() : new Set(cancellableOrders.map((order) => order.uuid)))}>{t(allCancellableSelected ? 'cancelClearSelection' : 'cancelSelectAll')}</button></header>
-            {cancellableOrders.length > 0 ? <CancelSelectedOrders api={api} access={access} legacy={legacy} table={table} selectedOrders={selectedCancelOrders} onDone={() => { closeCancelSelection(); detail.reload(); changed(); onClose() }} /> : <Notice>{t('cancelPendingNoEligible')}</Notice>}
+            {cancellableOrders.length > 0 ? <CancelSelectedOrders api={api} access={access} legacy={legacy} table={rawTable} selectedOrders={selectedCancelOrders} onDone={() => { closeCancelSelection(); detail.reload(); changed(); onClose() }} /> : <Notice>{t('cancelPendingNoEligible')}</Notice>}
           </div>}
         </> : cancelMode ? <Notice>{t('cancelPendingNoEligible')}</Notice> : <p className="dining-empty-orders">{t('noItems')}</p>}
         <PageControls state={detail} detail />
@@ -556,7 +595,7 @@ function DiningDetail({ api, access, legacy, orderable, id, changed, onClose, on
     {collectOrder && <OrderPaymentSheet api={api} access={access} table={collectOrder.table} order={collectOrder.order} onClose={() => setCollectOrder(null)} onSettled={() => { detail.reload(); changed() }} />}
     {printOrder && <ManualPrintSheet api={api} access={access} tradeOrderUuid={printOrder.tradeOrderUuid} orderLabel={`#${printOrder.uuid.slice(0, 8).toUpperCase()}`} purpose="reprint" onClose={() => setPrintOrder(null)} />}
     {singleCancelOrder && <CancelSingleOrderSheet api={api} access={access} legacy={legacy} table={singleCancelOrder.table} order={singleCancelOrder.order} onClose={() => setSingleCancelOrder(null)} onDone={() => { setSingleCancelOrder(null); detail.reload(); changed(); onClose() }} />}
-    {reduceOrder && <OrderReductionSheet api={api} access={access} table={reduceOrder.table} order={reduceOrder.order} onClose={() => setReduceOrder(null)} onDone={() => { setReduceOrder(null); detail.reload(); changed() }} />}</>
+    {reduceOrder && <OrderReductionSheet api={api} access={access} legacy={legacy} table={reduceOrder.table} order={reduceOrder.order} onClose={() => setReduceOrder(null)} onDone={() => { setReduceOrder(null); detail.reload(); changed() }} />}</>
 }
 
 function orderTotalQuantity(order: SessionOrder): number {
@@ -643,9 +682,10 @@ function orderReductionFingerprint(order: SessionOrder): string {
   })
 }
 
-function OrderReductionSheet({ api, access, table, order, onClose, onDone }: {
+function OrderReductionSheet({ api, access, legacy, table, order, onClose, onDone }: {
   api: StoreApi
   access: StoreAccess
+  legacy: boolean
   table: CounterSessionView
   order: SessionOrder
   onClose: () => void
@@ -663,11 +703,15 @@ function OrderReductionSheet({ api, access, table, order, onClose, onDone }: {
   })))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<MessageKey | null>(null)
+  const [cancelError, setCancelError] = useState<string | null>(null)
   const lock = useRef(false)
+  const cancelCommandUuids = useRef(new Map<string, string>())
   const baseline = useMemo(() => orderReductionFingerprint(order), [order])
   const changed = lines.some((line) => line.quantity < line.originalQuantity)
   const remaining = lines.some((line) => line.quantity > 0)
+  const allRemoved = changed && !remaining
   const editable = lines.every((line) => line.specificationUuid !== null)
+  const canCancel = permitted(access, 'cancel')
   const estimatedTotal = lines.reduce((total, line) => total + line.unitPrice * line.quantity, 0)
   const items = lines.flatMap((line) => line.specificationUuid && line.quantity > 0 ? [{ specificationUuid: line.specificationUuid, quantity: line.quantity }] : [])
   const commandUuid = useCommand({ orderUuid: order.uuid, items, reason: t('reduceProductsReason') })
@@ -691,12 +735,31 @@ function OrderReductionSheet({ api, access, table, order, onClose, onDone }: {
     if (lock.current) return
     if (!navigator.onLine) { setError('offline'); return }
     setError(null)
+    setCancelError(null)
     if (!editable) { setError('reduceProductsUnavailable'); return }
     if (!changed) { setError('reduceProductsNoChange'); return }
-    if (!remaining) { setError('reduceProductsKeepOne'); return }
+    if (!remaining && !canCancel) { setError('cancelOrderPermissionRequired'); return }
     lock.current = true
     setBusy(true)
     try {
+      if (!remaining) {
+        const result = await cancelDiningOrder({
+          api,
+          access,
+          legacy,
+          table,
+          target: order,
+          commandUuids: cancelCommandUuids.current,
+          reason: t('cancelConfirmedReason'),
+          t,
+        })
+        if (!result.ok) {
+          setCancelError(result.detail)
+          return
+        }
+        onDone()
+        return
+      }
       await submitCheckoutReplacement({
         loadTable: loadCheckedTable,
         quote: (cart) => api.orderQuote(table.counter.uuid, cart),
@@ -719,7 +782,7 @@ function OrderReductionSheet({ api, access, table, order, onClose, onDone }: {
 
   const footer = <div className="dining-confirm-bar">
     <Button disabled={busy} onClick={onClose}>{t('cancel')}</Button>
-    <Button block color="primary" loading={busy} disabled={busy || !editable || !changed || !remaining} onClick={() => void submit()}>{t('reduceProductsConfirm')}</Button>
+    <Button block color={allRemoved ? 'danger' : 'primary'} loading={busy} disabled={busy || !editable || !changed || (allRemoved && !canCancel)} onClick={() => void submit()}>{t(allRemoved ? 'reduceProductsCancelConfirm' : 'reduceProductsConfirm')}</Button>
   </div>
 
   return <LiveSheet open title={t('reduceProductsTitle')} className="order-reduction-sheet" footer={footer} onClose={() => { if (!busy) onClose() }}>
@@ -736,13 +799,15 @@ function OrderReductionSheet({ api, access, table, order, onClose, onDone }: {
           <span><strong>{line.productName}</strong><small>{line.specificationName} · {t('reduceProductsUnitPrice').replace('{price}', money(line.unitPrice))}</small><small>{line.originalQuantity} → {line.quantity}</small></span>
           {reduction > 0 && <em>{t('reduceProductsReduction').replace('{count}', String(reduction))}</em>}
           <div className="order-reduction-control">
-            <Button className="dining-step-button" aria-label={`${t('decrease')} ${itemLabel}`} disabled={busy || line.quantity <= 0} onClick={() => setLines((current) => current.map((candidate) => candidate.key === line.key ? { ...candidate, quantity: Math.max(0, candidate.quantity - 1) } : candidate))}><Minus size={18} /></Button>
+            <Button className="dining-step-button" aria-label={`${t('decrease')} ${itemLabel}`} disabled={busy || line.quantity <= 0} onClick={() => { setCancelError(null); setLines((current) => current.map((candidate) => candidate.key === line.key ? { ...candidate, quantity: Math.max(0, candidate.quantity - 1) } : candidate)) }}><Minus size={18} /></Button>
             <strong aria-live="polite">×{line.quantity}</strong>
           </div>
         </li>
       })}
     </ul>
-    {changed && !remaining && <Notice>{t('reduceProductsKeepOne')}</Notice>}
+    {allRemoved && <Notice>{t('reduceProductsCancelHint')}</Notice>}
+    {allRemoved && !canCancel && <Notice>{t('cancelOrderPermissionRequired')}</Notice>}
+    {cancelError && <div role="alert"><Notice>{cancelError}</Notice></div>}
     {error && <Notice>{t(error)}</Notice>}
   </LiveSheet>
 }
@@ -1087,6 +1152,20 @@ function DiningModePicker({ state, timeZone, participantCount, onParticipantCoun
     <div className="dining-mode-current"><span>{t('diningMode')}</span><strong>{state.selected.name}</strong><small>{t('diningModeStoreTimezone').replace('{timezone}', timeZone)}</small></div>
     {!state.locked && state.available.length > 1 && <div className="dining-mode-switches">{state.available.map((mode) => <button type="button" key={mode.uuid} aria-pressed={mode.uuid === state.selected?.uuid} className={mode.uuid === state.selected?.uuid ? 'is-active' : ''} onClick={() => onSelect(mode)}>{diningModeLabel(mode)}</button>)}</div>}
     {showGuests && (guestBased || forceGuests) && <div className="dining-guest-picker"><span>{t('diningGuestCount')}</span><div className="dining-guest-quick" role="group" aria-label={t('diningGuestQuick')}>{[1, 2, 3, 4, 5, 6, 7, 8, 9].map((value) => <button type="button" key={value} className={participantCount === value ? 'is-active' : ''} aria-pressed={participantCount === value} onClick={() => onParticipantCount(value)}>{value}</button>)}</div><label className="dining-guest-input"><span>{t('diningOtherGuests')}</span><input aria-label={t('diningGuestCount')} required inputMode="numeric" pattern="[0-9]*" type="number" min={1} max={100} step={1} value={participantCount} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { const value = Number(event.target.value); if (Number.isInteger(value) && value >= 1) onParticipantCount(Math.min(100, value)) }} /></label></div>}
+  </section>
+}
+
+type DiningModeReference = Pick<DiningMode, 'uuid' | 'name'>
+
+function RecordedDiningModePicker({ options, selected, locked, autoMatched, onSelect }: {
+  options: DiningMode[]; selected: DiningModeReference | null; locked: boolean; autoMatched: boolean; onSelect: (mode: DiningMode) => void
+}) {
+  const { t } = useI18n()
+  if (!options.length && !selected) return null
+  const selectedLabel = selected ? selected.name.trim() || selected.uuid : null
+  return <section className="dining-mode-picker" aria-label={t('diningMode')}>
+    <div className="dining-mode-current"><span>{t('diningMode')}</span><strong>{selectedLabel ?? t('diningModeSelectHint')}</strong>{autoMatched && <small>{t('diningModeAutoMatched')}</small>}</div>
+    {!locked && options.length > 1 && <div className="dining-mode-switches">{options.map((mode) => <button type="button" key={mode.uuid} aria-pressed={mode.uuid === selected?.uuid} className={mode.uuid === selected?.uuid ? 'is-active' : ''} onClick={() => onSelect(mode)}>{diningModeLabel(mode)}</button>)}</div>}
   </section>
 }
 
@@ -1797,8 +1876,24 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [reviewing, setReviewing] = useState(false)
-  // Ordering and add-rounds no longer bind a dining mode. Staff choose from the
-  // full sellable catalog across every category and adjust quantities directly.
+  const storeDiningModes = access.store.settings?.diningModes
+  const diningModes = useMemo(() => normalizeDiningModes(storeDiningModes).filter((mode) => mode.enabled), [storeDiningModes])
+  const inheritedDiningMode = useMemo<DiningModeReference | null>(() => {
+    if (!isAdd) return null
+    const display = resolveUnpaidOrderDiningMode(effectiveDiningOrders(table), storeDiningModes)
+    const uuid = display?.mode?.uuid ?? display?.uuid
+    return uuid ? { uuid, name: display?.mode?.name || display?.name || '' } : null
+  }, [isAdd, storeDiningModes, table])
+  const [selectedDiningModeUuid, setSelectedDiningModeUuid] = useState<string | null>(null)
+  const selectedDiningMode = useMemo<DiningModeReference | null>(() => {
+    if (inheritedDiningMode) return inheritedDiningMode
+    const selected = selectedDiningModeUuid ? diningModes.find((mode) => mode.uuid === selectedDiningModeUuid) : null
+    if (selected) return { uuid: selected.uuid, name: selected.name }
+    const onlyMode = diningModes.length === 1 ? diningModes[0] : null
+    return onlyMode ? { uuid: onlyMode.uuid, name: onlyMode.name } : null
+  }, [diningModes, inheritedDiningMode, selectedDiningModeUuid])
+  // Dining mode is recorded on the order only. It never filters the menu or
+  // applies ordering rules, guest counts or immediate-settlement behavior here.
   const load = useCallback((_page: number) => api.legacyCatalogAll('', access.store.code, undefined, true), [access.store.code, api])
   const menu = usePage(load)
   const categories = useMemo(() => categoryOptions(menu.items, t('uncategorized')), [menu.items, t])
@@ -1837,14 +1932,15 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
     setNotes('')
     setCategoryFilter(null)
   }
-  const submitDisabled = !items.length
+  const diningModeRequired = !selectedDiningMode && diningModes.length > 1
+  const submitDisabled = !items.length || diningModeRequired
   const createOrder = () => api.legacyCreateOrder(
     access.store.code,
     table.counter.uuid,
     access.store.currency,
     items.map(({ specificationId, quantity }) => ({ specificationId, quantity })),
     notes,
-    undefined,
+    selectedDiningMode ?? undefined,
     table.session?.participantCount ?? (isAdd ? 0 : 1),
   )
   const categoryToolbar = !reviewing && categories.length >= 2 ? <MenuCategoryFilter categories={categories} selected={categoryFilter} onChange={setCategoryFilter} /> : null
@@ -1852,13 +1948,14 @@ function LegacyDiningEditor({ api, access, table, mode, onClose, done, standalon
   const content = reviewing ? <MutationForm id={reviewFormId} actions={false} onBusyChange={setSubmitting} submit={createOrder} onDone={done}>
       <Notice subtle>{reviewHint}</Notice>
       <section className="dining-order-review" aria-label={reviewTitle}>
-        <header><div><span>{table.counter.name}</span><strong>{t(isAdd ? 'addDining' : 'placeNewDining')}</strong></div></header>
+        <header><div><span>{table.counter.name}</span><strong>{t(isAdd ? 'addDining' : 'placeNewDining')}</strong>{selectedDiningMode && <small>{t('diningMode')} · {selectedDiningMode.name || selectedDiningMode.uuid}</small>}</div></header>
         <ul className="dining-lines">{items.map((item) => <li key={item.uuid}><span>{item.productName}<small>{item.name}</small></span><b>×{item.quantity}</b><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: table.currency }).format(item.price * item.quantity / 100)}</strong></li>)}</ul>
         <div className="dining-quote-total"><span>{t('amount')}</span><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: table.currency }).format(totalAmount / 100)}</strong></div>
         {notes && <p className="dining-notes">{t('orderNote')} · {notes}</p>}
       </section>
     </MutationForm> : <>
       <Notice subtle>{t(hint)}</Notice>
+      <RecordedDiningModePicker options={diningModes} selected={selectedDiningMode} locked={inheritedDiningMode !== null} autoMatched={inheritedDiningMode !== null} onSelect={(mode) => setSelectedDiningModeUuid(mode.uuid)} />
       <div className="form-stack">
         <ListFeedback state={visibleMenu} empty="noProducts" hint="noProductsHint" icon={ReceiptText} />
         <ul className="dining-menu">{visibleMenu.items.map((item) => <DiningMenuRow key={item.uuid} item={{ productName: item.productName, specificationName: item.name, price: item.price, categoryName: item.categoryName, recommendationLevel: item.recommendationLevel }} quantity={itemQuantity(item)} currency={table.currency} soldOut={!item.available} disabled={!item.available || items.length >= 30 && !itemQuantity(item) || itemQuantity(item) >= 99} canDecrease={canDecreaseItem(item.uuid)} onIncrease={() => addItem(item)} onDecrease={() => decreaseItem(item.uuid)} />)}</ul>

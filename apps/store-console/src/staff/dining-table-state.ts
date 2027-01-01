@@ -20,18 +20,25 @@ export function currentConfirmedDiningOrder(table: CounterSessionView): SessionO
     .sort((left, right) => timestamp(right.createdAt) - timestamp(left.createdAt) || right.uuid.localeCompare(left.uuid))[0] ?? null
 }
 
+/** Cancel mode targets pending orders plus the latest confirmed order on the table. */
+export function cancelModeDiningOrders(table: CounterSessionView): SessionOrder[] {
+  if (!table.ordersVisible) return []
+  const pending = table.orders.filter((order) => order.status === 'pending' && !order.mergedIntoOrderUuid)
+  const current = currentConfirmedDiningOrder(table)
+  return current ? [...pending, current] : pending
+}
+
 /** Linked invoices are closed first; the payment-close endpoint remains authoritative for paid/window states. */
 export function diningOrderCanCancel(order: SessionOrder): boolean {
   const paymentStatus = order.paymentStatus?.toLowerCase() ?? ''
-  return order.status === 'confirmed'
+  return (order.status === 'pending' || order.status === 'confirmed')
     && !order.mergedIntoOrderUuid
     && !paymentStatusIsPaid(paymentStatus)
     && paymentStatus !== 'refunded'
 }
 
 export function cancellableDiningOrders(table: CounterSessionView): SessionOrder[] {
-  const current = currentConfirmedDiningOrder(table)
-  return current && diningOrderCanCancel(current) ? [current] : []
+  return cancelModeDiningOrders(table).filter(diningOrderCanCancel)
 }
 
 function timestamp(value: string): number {
