@@ -46,10 +46,10 @@ function guarded<T>(promise: Promise<T>, fallback: T): Promise<{ value: T; compl
   })
 }
 
-function formatLedgerAmount(value: string, currency: string, scale: number, locale: string): string {
+function formatLedgerAmount(value: string, scale: number, locale: string): string {
   if (!/^[1-9]\d{0,18}$/.test(value)) return value
   try {
-    return formatMoney(BigInt(value), currency, scale, locale)
+    return formatMoney(BigInt(value), '', scale, locale).trimStart()
   } catch {
     return value
   }
@@ -211,8 +211,10 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
   const accountsByCode = useMemo(() => new Map(workspace.accounts.map((account) => [account.code, account])), [workspace.accounts])
   const storeNames = useMemo(() => new Map((workspace.stores ?? []).map((entry) => [entry.uuid, entry.name ? `${entry.name}${entry.code ? ` · ${entry.code}` : ''}` : entry.uuid])), [workspace.stores])
 
+  const formatHomeAmount = (value: bigint | string) => formatMoney(value, '', book.scale, locale).trimStart()
+
   function showMoney(value: bigint | null | undefined, complete: boolean): string {
-    return complete && value !== null && value !== undefined ? formatMoney(value, book.currency, book.scale, locale) : '—'
+    return complete && value !== null && value !== undefined ? formatHomeAmount(value) : '—'
   }
 
   function applyCustom() {
@@ -327,7 +329,7 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
         </div>
         <div className="metric-card card highlight">
           <span className="metric-label">{t('postedPurchaseNet')}</span>
-          <strong className="money-value">{storeMetricsAvailable && purchaseNet !== null ? formatMoney(purchaseNet, book.currency, book.scale, locale) : '—'}</strong>
+          <strong className="money-value">{storeMetricsAvailable && purchaseNet !== null ? formatHomeAmount(purchaseNet) : '—'}</strong>
           <small>{storeMetricsAvailable && analysis?.anomalies.length === 0 ? (purchaseCount > 0 ? t('purchaseDocCount', { count: purchaseCount }) : t('noPostedPurchaseYet')) : t('purchaseNetUnavailable')}</small>
         </div>
       </div>}
@@ -374,7 +376,7 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
             <div className="cost-draft-amount">
               <StateBadge state="draft" />
               <small>{t('expenseAmount')}</small>
-              <strong>{costMinor !== null ? formatMoney(costMinor, book.currency, book.scale, locale) : '—'}</strong>
+              <strong>{costMinor !== null ? formatHomeAmount(costMinor) : '—'}</strong>
             </div>
           </div>
           <div className="table-wrap">
@@ -385,7 +387,7 @@ export function HomePage({ client, bookId, workspace, scope, storeUuid, store, d
                 return <tr key={`${detail.id}:${line.position ?? index}:${line.account_code}`}>
                   <td><strong>{line.account_code}</strong><small>{account?.name ?? t('unknown')}</small></td>
                   <td>{t(line.side === 'debit' ? 'debit' : 'credit')}</td>
-                  <td className="num">{formatLedgerAmount(line.amount, book.currency, book.scale, locale)}</td>
+                  <td className="num">{formatLedgerAmount(line.amount, book.scale, locale)}</td>
                 </tr>
               })}</tbody>
             </table>
