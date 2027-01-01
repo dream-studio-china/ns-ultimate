@@ -50,6 +50,9 @@ export function LiveApp() {
   const [autoConnectSingleStore, setAutoConnectSingleStore] = useState(true)
   const [page, setPage] = useState<WorkspacePage>('mine')
   const [ordersInitialRange, setOrdersInitialRange] = useState<ReportDateTimeRange | null>(null)
+  const [reportsInitialDate, setReportsInitialDate] = useState<string | null>(null)
+  const [cashierInitialDate, setCashierInitialDate] = useState<string | null>(null)
+  const [cashierPendingOnly, setCashierPendingOnly] = useState(false)
   const addOrderRoute = standaloneAddOrderRoute(window.location.search)
   const visibleNavigation = access ? navigation.filter(({ key }) => workspacePages(access).includes(key)) : []
   const api = useRef<StoreApi | null>(null)
@@ -95,6 +98,9 @@ export function LiveApp() {
   }
   const navigateToPage = (next: WorkspacePage) => {
     setOrdersInitialRange(null)
+    setReportsInitialDate(null)
+    setCashierInitialDate(null)
+    setCashierPendingOnly(false)
     setPage(next)
     const url = new URL(window.location.href)
     url.searchParams.set('view', next)
@@ -107,8 +113,10 @@ export function LiveApp() {
     url.searchParams.set('view', 'orders')
     window.history.pushState({ ...window.history.state, nsWorkspacePage: 'orders', nsOrdersFromReports: true }, '', url)
   }
-  const openCashier = () => {
+  const openCashier = (date: string, pendingOnly = false) => {
     setOrdersInitialRange(null)
+    setCashierInitialDate(date)
+    setCashierPendingOnly(pendingOnly)
     setPage('tables')
     const url = new URL(window.location.href)
     url.searchParams.set('view', 'tables')
@@ -123,6 +131,17 @@ export function LiveApp() {
     setPage('daily-report')
   }
   const closeDailyReport = () => {
+    setPage('reports')
+    if (window.history.state?.nsDailyReportFromReports) {
+      window.history.back()
+      return
+    }
+    const url = new URL(window.location.href)
+    url.searchParams.set('view', 'reports')
+    window.history.replaceState({ ...window.history.state, nsWorkspacePage: 'reports' }, '', url)
+  }
+  const openReportsForDate = (date: string) => {
+    setReportsInitialDate(date)
     setPage('reports')
     if (window.history.state?.nsDailyReportFromReports) {
       window.history.back()
@@ -153,10 +172,10 @@ export function LiveApp() {
       {!signedIn ? <Login client={client} done={completeLogin} /> : restoringSession ? <SessionRestore /> : !access ? <StoreSelection client={client} connected={connectStore} autoConnectSingle={autoConnectSingleStore} /> : addOrderRoute ? <StandaloneDiningPage api={api.current!} access={access} counterUuid={addOrderRoute.counterUuid} onExit={exitStandaloneAddOrder} /> : <WorkspaceRefreshProvider>
         <div className="workspace-page" key={`${access.store.uuid}:${page}`}>
           {page === 'products' && <LiveCatalog api={api.current!} access={access} onStoreChange={(store) => setAccess((current) => current && current.store.uuid === store.uuid ? { ...current, store } : current)} />}
-          {page === 'tables' && <LiveTables api={api.current!} access={access} />}
+          {page === 'tables' && <LiveTables key={`${cashierInitialDate ?? 'default'}:${cashierPendingOnly ? 'pending' : 'all'}`} api={api.current!} access={access} initialDate={cashierInitialDate} initialPendingOnly={cashierPendingOnly} />}
           {page === 'orders' && <LiveOrders api={api.current!} access={access} initialRange={ordersInitialRange} />}
-          {page === 'reports' && <LiveReports api={api.current!} access={access} openDailyReport={openDailyReport} openOrders={openOrders} openCashier={openCashier} />}
-          {page === 'daily-report' && <LiveDailyReport api={api.current!} access={access} onBack={closeDailyReport} />}
+          {page === 'reports' && <LiveReports key={reportsInitialDate ?? 'default'} api={api.current!} access={access} initialDate={reportsInitialDate} openDailyReport={openDailyReport} openOrders={openOrders} openCashier={openCashier} />}
+          {page === 'daily-report' && <LiveDailyReport api={api.current!} access={access} onBack={closeDailyReport} onSelectDate={openReportsForDate} />}
           {page === 'cost-analysis' && <LiveCostAnalysis api={api.current!} access={access} />}
            {page === 'mine' && <LiveAccount api={api.current!} access={access} logout={() => void logout()} />}
         </div>

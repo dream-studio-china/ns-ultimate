@@ -11,11 +11,10 @@ const diningModeId = '00000000-0000-4000-8000-000000000021'
 const store = { uuid: storeId, name: 'Contract store', code: 'S1', currency: 'CNY', timezone: 'Asia/Shanghai' }
 const secondStore = { uuid: '00000000-0000-4000-8000-000000000008', name: 'Second contract store', code: 'S2', role: 'manager' }
 
-// The daily summary intentionally excludes earlier settled orders. Keep the
-// fixture inside the current Shanghai calendar day so this test does not start
-// failing once the date it was written on becomes historical.
+// Fixture time stays inside the current 06:00-to-06:00 store reporting day.
 const reportingCreatedAt = (() => {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: store.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
+  const storeBusinessDate = new Date(Date.now() - 6 * 60 * 60 * 1000)
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: store.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(storeBusinessDate)
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value
   return `${part('year')}-${part('month')}-${part('day')}T10:00:00+08:00`
 })()
@@ -542,6 +541,7 @@ test('reports summarize Store trade order history without closing-session gaps',
   await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
   const financials = page.locator('.report-financials')
   await expect(financials.locator('.report-amount-row').filter({ hasText: '订单金额' })).toContainText('¥16.80')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '待支付金额' })).toContainText('¥0.00')
   await expect(financials.locator('.report-amount-row').filter({ hasText: '优惠金额' })).toContainText('¥0.90')
   await expect(financials.locator('.report-amount-row').filter({ hasText: '优惠金额' })).toContainText('5.36%')
   await expect(financials.locator('.report-amount-row').filter({ hasText: '退款金额' })).toContainText('¥0.00')
@@ -549,6 +549,7 @@ test('reports summarize Store trade order history without closing-session gaps',
   await expect(financials.locator('.report-amount-row').filter({ hasText: '支付手续费' })).toContainText('0.38%')
   await expect(financials.locator('.report-amount-row').filter({ hasText: '实收金额' })).toContainText('¥15.84')
   await expect(financials.locator('.report-amount-row').filter({ hasText: '实收金额' })).toContainText('94.29%')
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '已收金额' })).toHaveCount(0)
   await expect(page.locator('.sales-ranking')).toContainText('API product')
   const reportRequests = requests.slice(beforeReports)
   expect(reportRequests.some((request) => request.path.endsWith('/trade-orders'))).toBe(true)
@@ -558,8 +559,8 @@ test('reports summarize Store trade order history without closing-session gaps',
   const reportDate = reportingCreatedAt.slice(0, 10)
   const timeCacheKey = `ns-store-console.report-time-range.v1:${storeId}`
   await expect(customRange).toBeVisible()
-  await expect(customRange.getByLabel('开始时间', { exact: true })).toHaveValue('00:00:00')
-  await expect(customRange.getByLabel('结束时间', { exact: true })).toHaveValue('23:59:59')
+  await expect(customRange.getByLabel('开始时间', { exact: true })).toHaveValue('06:00:00')
+  await expect(customRange.getByLabel('结束时间', { exact: true })).toHaveValue('05:59:59')
   expect(await page.evaluate((key) => localStorage.getItem(key), timeCacheKey)).toBeNull()
   await customRange.getByLabel('开始日期', { exact: true }).fill(reportDate)
   await customRange.getByLabel('开始时间', { exact: true }).fill('09:00:00')
@@ -572,7 +573,7 @@ test('reports summarize Store trade order history without closing-session gaps',
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), timeCacheKey)).toEqual({ startTime: '09:00:00', endTime: '09:59:59' })
   await customRange.getByRole('button', { name: '查询', exact: true }).click()
   await expect(page.locator('.report-financials')).toContainText('¥16.80')
-  await expect(page.locator('.report-window-label')).toContainText('09:00:00 - 10:00:00')
+  await expect(page.locator('.report-window-label')).toContainText('09:00 - 10:00')
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), timeCacheKey)).toEqual({ startTime: '09:00:00', endTime: '10:00:00' })
   await page.reload()
   await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
@@ -603,11 +604,53 @@ test('cashier top totals combine today history with live session orders without 
   await expect(dailySummary.locator('article').filter({ hasText: '待收金额' })).toContainText('¥15.90')
 
   const orderDate = reportingCreatedAt.slice(0, 10)
+  const nextOrderDate = new Date(`${orderDate}T12:00:00Z`)
+  nextOrderDate.setUTCDate(nextOrderDate.getUTCDate() + 1)
   expect(requests.some((request) => {
     if (!request.path.endsWith('/trade-orders')) return false
     const query = new URLSearchParams(request.search)
-    return query.get('startDate') === orderDate && query.get('endDate') === orderDate
+    return query.get('startDate') === orderDate && query.get('endDate') === nextOrderDate.toISOString().slice(0, 10)
   })).toBe(true)
+})
+
+test('cashier summary date navigation filters orders and unsettled amounts by reporting day', async ({ page }) => {
+  const businessToday = new Intl.DateTimeFormat('en-CA', { timeZone: store.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() - 6 * 60 * 60 * 1000))
+  const previous = new Date(`${businessToday}T12:00:00Z`)
+  previous.setUTCDate(previous.getUTCDate() - 1)
+  const previousDate = previous.toISOString().slice(0, 10)
+  const pendingOrderId = '00000000-0000-4000-8000-000000000019'
+  await mockApi(page, {
+    extraHistoricalOrders: [{
+      uuid: pendingOrderId,
+      totalAmount: 2500,
+      createdAt: `${previousDate}T10:00:00+08:00`,
+      status: 'confirmed',
+      paymentStatus: null,
+    }],
+  })
+  await login(page, '/', 'tables')
+
+  const dailySummary = page.locator('.dining-daily-summary')
+  const dateInput = dailySummary.getByLabel('日期', { exact: true })
+  await expect(dateInput).toHaveValue(businessToday)
+  await expect(dailySummary.locator('article').filter({ hasText: '总营业额' })).toContainText('¥15.90')
+  await expect(dailySummary.locator('article').filter({ hasText: '待收金额' })).toContainText('¥0.00')
+
+  await dailySummary.getByRole('button', { name: '上一天', exact: true }).click()
+  await expect(dateInput).toHaveValue(previousDate)
+  await expect(dailySummary).toContainText('交易额')
+  await expect(dailySummary.locator('article').filter({ hasText: '总营业额' })).toContainText('¥25.00')
+  await expect(dailySummary.locator('article').filter({ hasText: '已收金额' })).toContainText('¥0.00')
+  await expect(dailySummary.locator('article').filter({ hasText: '待收金额' })).toContainText('¥25.00')
+
+  await dailySummary.getByRole('button', { name: '下一天', exact: true }).click()
+  await expect(dateInput).toHaveValue(businessToday)
+  await expect(dailySummary.locator('article').filter({ hasText: '总营业额' })).toContainText('¥15.90')
+
+  await dateInput.fill(previousDate)
+  await expect(dateInput).toHaveValue(previousDate)
+  await expect(dailySummary.locator('article').filter({ hasText: '总营业额' })).toContainText('¥25.00')
+  await expect(dailySummary.locator('article').filter({ hasText: '待收金额' })).toContainText('¥25.00')
 })
 
 test('trade orders and reports remain readable when no counter session is active', async ({ page }) => {
@@ -629,6 +672,8 @@ test('unsettled report batches open the cashier board', async ({ page }) => {
   await login(page, '/', 'tables')
   await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
 
+  await expect(page.locator('.report-amount-row').filter({ hasText: '待支付金额' })).toContainText('¥15.90')
+  await expect(page.locator('.report-amount-row').filter({ hasText: '已收金额' })).toContainText('¥0.00')
   const pending = page.locator('.report-order-counts > button').nth(1)
   await expect(pending).toContainText('未结账')
   await expect(pending).toContainText('1')
@@ -636,6 +681,29 @@ test('unsettled report batches open the cashier board', async ({ page }) => {
 
   await expect(page).toHaveURL(/view=tables/)
   await expect(page.getByRole('navigation').getByRole('button', { name: '收银', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('.dining-daily-summary').getByRole('button', { name: /待收金额/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.dining-daily-summary').getByLabel('日期', { exact: true })).toHaveValue(reportingCreatedAt.slice(0, 10))
+})
+
+test('unsettled report navigation carries the selected report date to cashier', async ({ page }) => {
+  await mockApi(page, { confirmedOrder: true, grants: ['store:counter:read', 'store:counter_session:read', 'store:counter_order:read', 'store:order:read'] })
+  await login(page, '/', 'tables')
+  await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
+  const reportDate = reportingCreatedAt.slice(0, 10)
+  const previousDateValue = new Date(`${reportDate}T00:00:00Z`)
+  previousDateValue.setUTCDate(previousDateValue.getUTCDate() - 1)
+  const previousDate = previousDateValue.toISOString().slice(0, 10)
+
+  await page.getByRole('button', { name: '自定义', exact: true }).click()
+  const range = page.locator('.report-date-range')
+  await range.getByLabel('开始日期', { exact: true }).fill(previousDate)
+  await range.getByLabel('结束日期', { exact: true }).fill(reportDate)
+  await range.getByRole('button', { name: '查询', exact: true }).click()
+  await page.locator('.report-order-counts > button').nth(1).click()
+
+  await expect(page).toHaveURL(/view=tables/)
+  await expect(page.locator('.dining-daily-summary').getByLabel('日期', { exact: true })).toHaveValue(previousDate)
+  await expect(page.locator('.dining-daily-summary').getByRole('button', { name: /待收金额/ })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('pending amount metric toggles the dining board between occupied and all tables', async ({ page }) => {
@@ -689,7 +757,7 @@ test('daily report shows net collection by day with month and custom date naviga
   await expect(summary).toContainText('¥0.90')
   const averageCard = summary.locator(':scope > div').filter({ hasText: '日均实收' })
   await expect(averageCard).toContainText('¥10.90')
-  await expect(averageCard).toContainText('按 1 个有结账订单的营业日计算')
+  await expect(averageCard).toContainText('按 1 个有订单的营业日计算')
   await expect(page.locator('.daily-report-chart-legend')).toContainText('法定假日')
 
   const reportDate = reportingCreatedAt.slice(0, 10)
@@ -731,6 +799,30 @@ test('daily report shows net collection by day with month and custom date naviga
   await expect(page).toHaveURL(/view=reports/)
 })
 
+test('daily report day opens business data for that date', async ({ page }) => {
+  await mockApi(page, { partialRefund: true, grants: ['store:counter:read', 'store:counter_session:read', 'store:counter_order:read', 'store:order:read'] })
+  await login(page, '/', 'tables')
+  await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
+  await page.getByRole('button', { name: '日线报表', exact: true }).click()
+
+  const reportDate = reportingCreatedAt.slice(0, 10)
+  const nextDateValue = new Date(`${reportDate}T00:00:00Z`)
+  nextDateValue.setUTCDate(nextDateValue.getUTCDate() + 1)
+  const nextDate = nextDateValue.toISOString().slice(0, 10)
+  await page.locator(`.daily-report-bar-row:has(time[datetime="${reportDate}"])`).click()
+
+  await expect(page).toHaveURL(/view=reports/)
+  await expect(page.getByRole('heading', { name: '经营数据', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '自定义', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  const range = page.locator('.report-date-range')
+  await expect(range).toBeVisible()
+  await expect(range.getByLabel('开始日期', { exact: true })).toHaveValue(reportDate)
+  await expect(range.getByLabel('开始时间', { exact: true })).toHaveValue('06:00:00')
+  await expect(range.getByLabel('结束日期', { exact: true })).toHaveValue(nextDate)
+  await expect(range.getByLabel('结束时间', { exact: true })).toHaveValue('05:59:59')
+  await expect(page.locator('.report-financials').locator('.report-amount-row').filter({ hasText: '订单金额' })).toContainText('¥16.80')
+})
+
 test('saved reporting day adapts report month range and daily report cycle', async ({ page }) => {
   await mockApi(page)
   await login(page, '/', 'tables')
@@ -739,8 +831,8 @@ test('saved reporting day adapts report month range and daily report cycle', asy
   await reportingDaySelect.selectOption('10')
   await expect(reportingDaySelect).toHaveValue('10')
 
-  const storeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
-  const [year, month, day] = storeToday.split('-').map(Number)
+  const storeBusinessDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() - 6 * 60 * 60 * 1000))
+  const [year, month, day] = storeBusinessDate.split('-').map(Number)
   const lastDay = (valueYear: number, valueMonth: number) => new Date(Date.UTC(valueYear, valueMonth, 0)).getUTCDate()
   const effectiveCutoff = Math.min(10, lastDay(year!, month!))
   let startYear = year!
@@ -753,13 +845,14 @@ test('saved reporting day adapts report month range and daily report cycle', asy
   const nextYear = startMonth === 12 ? startYear + 1 : startYear
   const nextMonth = startMonth === 12 ? 1 : startMonth + 1
   const nextStart = new Date(Date.UTC(nextYear, nextMonth - 1, Math.min(10, lastDay(nextYear, nextMonth))))
+  const rangeEnd = nextStart.toISOString().slice(0, 10)
   nextStart.setUTCDate(nextStart.getUTCDate() - 1)
   const endDate = nextStart.toISOString().slice(0, 10)
   const shortDate = (key: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: '2-digit', day: '2-digit' }).format(new Date(`${key}T12:00:00Z`))
 
   await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
   await page.getByRole('button', { name: '本月', exact: true }).click()
-  await expect(page.locator('.report-window-label')).toContainText(`${shortDate(startDate)} 00:00:00 - ${shortDate(endDate)} 23:59:59`)
+  await expect(page.locator('.report-window-label')).toContainText(`${shortDate(startDate)} 06:00 - ${shortDate(rangeEnd)} 05:59`)
 
   await page.getByRole('button', { name: '日线报表', exact: true }).click()
   await expect(page.getByLabel('选择月份', { exact: true })).toHaveValue(startDate.slice(0, 7))
@@ -1170,6 +1263,8 @@ test('order details expose operational state without fulfillment or payment comm
   await page.getByRole('button', { name: '查看', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('API product')
   await expect(page.getByRole('dialog')).toContainText('paid')
+  await expect(page.getByRole('dialog')).toContainText('下单时间')
+  await expect(page.getByRole('dialog')).toContainText('支付时间')
   for (const name of ['接单', '拒单', '完成履约', '核销', '确认结账']) await expect(page.getByRole('dialog').getByRole('button', { name, exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '确认结账', exact: true })).toHaveCount(0)
   expect(requests.some((request) => /payment|refund|manage/.test(request.path))).toBe(false)
@@ -1199,6 +1294,8 @@ test('trade orders default to paid and filter by table and date range', async ({
   await expect(card.locator('.order-card-reference')).toContainText(`#${orderId.slice(0, 8).toUpperCase()}-01`)
   await expect(card.locator('.order-card-reference')).toContainText('#00000000')
   await expect(card.locator('.order-card-table h2')).toHaveText('Real A01')
+  await expect(card.locator('.order-card-table')).toContainText('下单时间')
+  await expect(card.locator('.order-card-table')).toContainText('支付时间')
 
   const table = filters.getByLabel('台号', { exact: true })
   await expect(table.getByRole('option', { name: 'Real A01', exact: true })).toHaveCount(1)

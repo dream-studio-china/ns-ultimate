@@ -496,7 +496,8 @@
 .daily-report-chart-legend .is-holiday::before { background: #c8583f; }
 .daily-report-chart-legend .is-weekend::before { background: #c49a58; }
 .daily-report-bars { display: grid; gap: 0; padding: 0 18px; border-top: 1px solid var(--ws-line); }
-.daily-report-bar-row { display: grid; grid-template-columns: minmax(70px, .9fr) minmax(84px, 3fr) minmax(64px, 1.2fr); align-items: center; gap: 8px; min-height: 31px; padding: 5px 0; border-bottom: 1px solid color-mix(in srgb, var(--ws-line) 62%, transparent); }
+.daily-report-bar-row { display: grid; width: 100%; grid-template-columns: minmax(70px, .9fr) minmax(84px, 3fr) minmax(64px, 1.2fr); align-items: center; gap: 8px; min-height: 31px; padding: 5px 0; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--ws-line) 62%, transparent); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.daily-report-bar-row:focus-visible { outline: 2px solid var(--theme-accent-ink); outline-offset: -2px; }
 .daily-report-bar-row:last-child { border-bottom: 0; }
 .daily-report-bar-row.is-holiday { background: linear-gradient(90deg, #fbe9e2, transparent 70%); }
 .daily-report-bar-row.is-weekend { background: linear-gradient(90deg, #f7efdf, transparent 70%); }

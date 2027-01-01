@@ -22,7 +22,8 @@ const mergedOrderId = '20000000-0000-4000-8000-000000000001'
 const paidOrderId = '30000000-0000-4000-8000-000000000001'
 const store = { uuid: storeId, name: 'Dining contract', code: 'D1', currency: 'USD', timezone: 'UTC' }
 const item = { specificationUuid: specId, productName: 'Soup', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }
-const stamp = '2026-10-31T10:00:00+00:00'
+const businessToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() - 6 * 60 * 60 * 1000))
+const stamp = `${businessToday}T10:00:00+00:00`
 
 async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: boolean; conflict?: boolean; uncertain?: boolean; empty?: boolean; customerOrder?: boolean; pendingOrder?: boolean; payingOrder?: boolean; failedInvoice?: boolean; invoiceOrder?: boolean; mergedOrder?: boolean; paidOrder?: boolean; cancelFailure?: { status: number; message: string }; paymentClose?: 'success' | 'already-paid' | 'network'; paymentCloseAccess?: boolean; printAccess?: boolean; printOptions?: boolean; legacyPrintOptions?: boolean; recommended?: boolean; editOnly?: boolean; cancelOnly?: boolean; noReplace?: boolean; orderCount?: number; itemQuantity?: number; discountedOrder?: boolean; paymentHold?: boolean; restrictedDiningCatalog?: boolean; soldOutProduct?: boolean } = {}) {
   const requests: { path: string; method: string; body: Record<string, unknown> | null }[] = []
@@ -31,12 +32,20 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
     settings: {
       diningModes: {
         version: 1,
-        modes: [{
-          uuid: 'dining-mode-hotpot', name: '火锅', enabled: true,
-          availability: { allDay: true, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], timeWindows: [] },
-          catalog: { categoryUuids: [excludedCategoryId], productUuids: [] },
-          rules: [], checkoutRules: [],
-        }],
+        modes: [
+          {
+            uuid: 'dining-mode-breakfast', name: '早餐', enabled: true,
+            availability: { allDay: true, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], timeWindows: [] },
+            catalog: { categoryUuids: [excludedCategoryId], productUuids: [] },
+            rules: [], checkoutRules: [],
+          },
+          {
+            uuid: 'dining-mode-hotpot', name: '火锅', enabled: true,
+            availability: { allDay: true, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], timeWindows: [] },
+            catalog: { categoryUuids: [excludedCategoryId], productUuids: [] },
+            rules: [], checkoutRules: [],
+          },
+        ],
       },
     },
   } : store
@@ -45,7 +54,7 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
   const initialStatus = options.pendingOrder ? 'pending' : options.customerOrder ? 'confirmed' : 'completed'
   const initialQuantity = options.itemQuantity ?? 1
   const initialAmount = 1590 * initialQuantity
-  let orders: { uuid: string; status: string; operationalStatus: string; paymentStatus: string | null; hasInvoice: boolean; cancelBlockedReason?: string | null; currency: string; totalAmount: number; originalAmount?: number; discountAmount?: number; discounts?: { name: string; type: string | null; amount: number }[]; notes: string; createdAt: string; items: typeof item[]; diningModeUuid: string; diningModeName: string; canReplace: boolean; canCancel: boolean }[] = options.empty ? [] : Array.from({ length: options.orderCount ?? 1 }, (_, index) => ({ uuid: `10000000-0000-4000-8000-${String(9 + index).padStart(12, '0')}`, status: initialStatus, operationalStatus: initialStatus === 'completed' ? 'fulfilled' : 'pending_validation', paymentStatus: options.payingOrder ? 'paying' : options.failedInvoice ? 'failed' : options.invoiceOrder ? 'pending' : null, hasInvoice: Boolean(options.failedInvoice || options.invoiceOrder), ...(options.failedInvoice || options.invoiceOrder ? { cancelBlockedReason: 'payment_started' } : {}), currency: 'USD', totalAmount: options.discountedOrder ? Math.max(0, initialAmount - 200) : initialAmount, ...(options.discountedOrder ? { originalAmount: initialAmount, discountAmount: 200, discounts: [{ name: '会员优惠', type: 'member_discount', amount: 200 }] } : {}), notes: '', createdAt: stamp, items: [{ ...item, quantity: initialQuantity, amount: initialAmount }], diningModeUuid: 'dining-mode-hotpot', diningModeName: '火锅', canReplace: initialStatus === 'confirmed', canCancel: initialStatus === 'pending' || initialStatus === 'confirmed' }))
+  let orders: { uuid: string; status: string; operationalStatus: string; paymentStatus: string | null; hasInvoice: boolean; cancelBlockedReason?: string | null; currency: string; totalAmount: number; originalAmount?: number; discountAmount?: number; discounts?: { name: string; type: string | null; amount: number }[]; notes: string; createdAt: string; items: typeof item[]; diningModeUuid: string | null; diningModeName: string | null; canReplace: boolean; canCancel: boolean }[] = options.empty ? [] : Array.from({ length: options.orderCount ?? 1 }, (_, index) => ({ uuid: `10000000-0000-4000-8000-${String(9 + index).padStart(12, '0')}`, status: initialStatus, operationalStatus: initialStatus === 'completed' ? 'fulfilled' : 'pending_validation', paymentStatus: options.payingOrder ? 'paying' : options.failedInvoice ? 'failed' : options.invoiceOrder ? 'pending' : null, hasInvoice: Boolean(options.failedInvoice || options.invoiceOrder), ...(options.failedInvoice || options.invoiceOrder ? { cancelBlockedReason: 'payment_started' } : {}), currency: 'USD', totalAmount: options.discountedOrder ? Math.max(0, initialAmount - 200) : initialAmount, ...(options.discountedOrder ? { originalAmount: initialAmount, discountAmount: 200, discounts: [{ name: '会员优惠', type: 'member_discount', amount: 200 }] } : {}), notes: '', createdAt: stamp, items: [{ ...item, quantity: initialQuantity, amount: initialAmount }], diningModeUuid: 'dining-mode-hotpot', diningModeName: '火锅', canReplace: initialStatus === 'confirmed', canCancel: initialStatus === 'pending' || initialStatus === 'confirmed' }))
   if (options.mergedOrder && orders[0]) orders.unshift({ ...orders[0], uuid: mergedOrderId, status: 'merged', operationalStatus: 'cancelled', paymentStatus: null, hasInvoice: false, canReplace: false, canCancel: false })
   if (options.paidOrder && orders[0]) orders.push({ ...orders[0], uuid: paidOrderId, status: 'confirmed', paymentStatus: 'paid', hasInvoice: true, canReplace: false, canCancel: false })
   const receipts = new Map<string, Record<string, unknown>>()
@@ -121,7 +130,10 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
       revision++
       const createdUuid = newOrderUuid()
       const quantities = new Map((body!.items as { specificationUuid: string; quantity: number }[]).map((entry) => [entry.specificationUuid, entry.quantity]))
-      orders.push({ uuid: createdUuid, status: 'pending', operationalStatus: 'pending_validation', paymentStatus: null, hasInvoice: false, currency: 'USD', totalAmount: 1590 * (quantities.get(specId) ?? 1), notes: String(body!.notes ?? ''), createdAt: stamp, items: [{ ...item, quantity: quantities.get(specId) ?? 1, amount: 1590 * (quantities.get(specId) ?? 1) }], diningModeUuid: 'dining-mode-hotpot', diningModeName: '火锅', canReplace: true, canCancel: true })
+      const metadata = body!.metadata && typeof body!.metadata === 'object' ? body!.metadata as Record<string, unknown> : {}
+      const diningModeUuid = typeof metadata.diningModeUuid === 'string' ? metadata.diningModeUuid : null
+      const diningModeName = typeof metadata.diningModeName === 'string' ? metadata.diningModeName : null
+      orders.push({ uuid: createdUuid, status: 'pending', operationalStatus: 'pending_validation', paymentStatus: null, hasInvoice: false, currency: 'USD', totalAmount: 1590 * (quantities.get(specId) ?? 1), notes: String(body!.notes ?? ''), createdAt: stamp, items: [{ ...item, quantity: quantities.get(specId) ?? 1, amount: 1590 * (quantities.get(specId) ?? 1) }], diningModeUuid, diningModeName, canReplace: true, canCancel: true })
       return respond({ uuid: createdUuid })
     }
     const appOrderConfirm = path.match(new RegExp('^/api/v1/app/orders/([0-9a-f-]{36})/confirm$'))
@@ -161,7 +173,7 @@ async function setup(page: Page, options: { readOnly?: boolean; sessionOnly?: bo
         expect(body!.reason).toBeTruthy()
         if (options.cancelFailure) return route.fulfill({ status: options.cancelFailure.status, json: { code: options.cancelFailure.status, message: options.cancelFailure.message } })
         const target = orders.find((order) => order.uuid === body!.orderUuid)!
-        expect(target.status).toBe('confirmed')
+        expect(['pending', 'confirmed']).toContain(target.status)
         orders = orders.map((order) => order.uuid === body!.orderUuid ? { ...order, status: 'cancelled', operationalStatus: 'cancelled', canReplace: false, canCancel: false } : order)
         result.orderUuid = body!.orderUuid
         result.status = 'cancelled'
@@ -235,7 +247,7 @@ for (const width of [320, 390, 768, 1280]) {
   })
 }
 
-test('add order navigates in the current page, shows sold-out state, then returns and refreshes tables', async ({ page }) => {
+test('add order inherits the table mode, shows sold-out state, then returns and refreshes tables', async ({ page }) => {
   const requests = await setup(page, { customerOrder: true, paymentHold: true, restrictedDiningCatalog: true, soldOutProduct: true })
   await viewTable(page)
   const addOrder = page.getByRole('button', { name: '加单', exact: true })
@@ -251,7 +263,10 @@ test('add order navigates in the current page, shows sold-out state, then return
   await expect(page.getByRole('heading', { name: '加单', exact: true })).toBeVisible()
   await expect(page.getByRole('navigation')).toHaveCount(0)
   await expect(page.locator('.standalone-order-editor')).toBeVisible()
-  await expect(page.locator('.dining-mode-picker')).toHaveCount(0)
+  const modePicker = page.locator('.dining-mode-picker')
+  await expect(modePicker).toContainText('火锅')
+  await expect(modePicker).toContainText('已按本台未支付订单自动匹配')
+  await expect(modePicker.locator('.dining-mode-switches')).toHaveCount(0)
   // The table mode only exposes an unrelated category, but an add-round still
   // has to offer the store's full sellable catalog.
   await expect(page.getByRole('button', { name: 'Drinks', exact: true })).toBeVisible()
@@ -269,29 +284,37 @@ test('add order navigates in the current page, shows sold-out state, then return
   const postIndex = requests.findIndex((request) => request.path === '/api/v1/app/orders' && request.method === 'POST')
   expect(postIndex).toBeGreaterThanOrEqual(0)
   expect(requests.filter((request) => request.path === '/api/v1/app/orders' && request.method === 'POST')).toHaveLength(1)
-  expect(requests[postIndex]!.body?.metadata).toEqual({ counterUuid: counterId, guests: 3 })
+  expect(requests[postIndex]!.body?.metadata).toEqual({ counterUuid: counterId, guests: 3, diningModeUuid: 'dining-mode-hotpot', diningModeName: '火锅' })
   expect(requests.slice(postIndex + 1).some((request) => request.method === 'GET' && request.path.includes('/counter-operations/counters'))).toBe(true)
 })
 
-test('new ordering does not bind a dining mode and lists every category', async ({ page }) => {
+test('new ordering requires a dining mode with multiple store modes and lists every category', async ({ page }) => {
   const requests = await setup(page, { empty: true, restrictedDiningCatalog: true })
   await page.getByRole('button', { name: 'Window table', exact: true }).click()
   await page.getByRole('button', { name: '点餐', exact: true }).click()
   await expect(page.getByRole('heading', { name: '点餐', exact: true })).toBeVisible()
-  await expect(page.locator('.dining-mode-picker')).toHaveCount(0)
+  const modePicker = page.locator('.dining-mode-picker')
+  await expect(modePicker).toContainText('请选择点餐模式')
+  await expect(modePicker.getByRole('button', { name: '早餐', exact: true })).toBeVisible()
+  await expect(modePicker.getByRole('button', { name: '火锅', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Drinks', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible()
   await expect(page.locator('.dining-menu li').filter({ hasText: 'Tea' })).toBeVisible()
   await page.getByRole('button', { name: '加菜 Tea Hot', exact: true }).click()
   await page.getByRole('button', { name: '增加数量 Tea Hot', exact: true }).click()
   await expect(page.locator('.dining-menu li').filter({ hasText: 'Tea' }).locator('.dining-product-quantity strong')).toHaveText('×2')
-  await page.getByRole('button', { name: '确认下单', exact: true }).click()
+  const confirm = page.getByRole('button', { name: '确认下单', exact: true })
+  await expect(confirm).toBeDisabled()
+  await modePicker.getByRole('button', { name: '早餐', exact: true }).click()
+  await expect(confirm).toBeEnabled()
+  await confirm.click()
   await expect(page.getByRole('button', { name: '创建订单', exact: true })).toBeVisible()
+  await expect(page.locator('.dining-order-review')).toContainText('点餐方式 · 早餐')
   await page.getByRole('button', { name: '创建订单', exact: true }).click()
   await expect(page.locator('.dining-detail')).toContainText('Window table')
   const posted = requests.filter((request) => request.path === '/api/v1/app/orders' && request.method === 'POST')
   expect(posted).toHaveLength(1)
-  expect(posted[0]!.body?.metadata).toEqual({ counterUuid: counterId, guests: 1 })
+  expect(posted[0]!.body?.metadata).toEqual({ counterUuid: counterId, guests: 1, diningModeUuid: 'dining-mode-breakfast', diningModeName: '早餐' })
 })
 
 test('desktop table details can scroll the final order batch fully into view', async ({ page }) => {
@@ -424,6 +447,48 @@ test('confirmed table order can only reduce item quantities from the order actio
   })
   await expect(page.locator('.dining-round')).toHaveCount(1)
   await expect(page.locator('.dining-round')).toContainText('×1')
+})
+
+test('reducing the last quantity of a multi-quantity item to zero cancels the order', async ({ page }) => {
+  const requests = await setup(page, { customerOrder: true, itemQuantity: 2 })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '减产品', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: '减少产品数量', exact: true })
+  const decrease = dialog.getByRole('button', { name: '减少数量 Soup Regular', exact: true })
+  await decrease.click()
+  await expect(dialog).toContainText('2 → 1')
+  await expect(dialog.getByRole('button', { name: '确认减产品', exact: true })).toBeEnabled()
+  await decrease.click()
+  await expect(dialog).toContainText('2 → 0')
+  await expect(dialog).toContainText('商品数量已减到 0，确认后将直接取消该订单。')
+  const confirmCancel = dialog.getByRole('button', { name: '确认取消订单', exact: true })
+  await expect(confirmCancel).toBeEnabled()
+  await confirmCancel.click()
+
+  await expect(page.getByRole('dialog', { name: '减少产品数量', exact: true })).toHaveCount(0)
+  await expect.poll(() => requests.filter((request) => request.path.endsWith('/orders/cancel')).length).toBe(1)
+  const cancellation = requests.find((request) => request.path.endsWith('/orders/cancel'))!
+  expect(cancellation.body).toMatchObject({
+    orderUuid: orderId,
+    reason: '收银端取消已确认订单',
+    commandUuid: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  })
+  expect(requests.some((request) => request.path.endsWith('/orders/quote') || request.path.endsWith('/orders/replace'))).toBe(false)
+})
+
+test('reducing the last quantity to zero requires cancel permission', async ({ page }) => {
+  await setup(page, { customerOrder: true, itemQuantity: 2, editOnly: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '减产品', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: '减少产品数量', exact: true })
+  const decrease = dialog.getByRole('button', { name: '减少数量 Soup Regular', exact: true })
+  await decrease.click()
+  await decrease.click()
+  await expect(dialog).toContainText('商品数量已减到 0，确认后将直接取消该订单。')
+  await expect(dialog).toContainText('当前账号缺少取消订单权限，请联系管理员开通。')
+  await expect(dialog.getByRole('button', { name: '确认取消订单', exact: true })).toBeDisabled()
 })
 
 test('a single-item order asks to cancel directly and uses the cancel endpoint after confirmation', async ({ page }) => {
@@ -659,6 +724,19 @@ test('a pending order is visible and can be manually confirmed by cashier staff'
   await expect(page.getByRole('button', { name: '结账', exact: true })).toBeEnabled()
   const write = requests.find((request) => request.path.endsWith('/orders/confirm'))!
   expect(write.body).toMatchObject({ orderUuid: '10000000-0000-4000-8000-000000000009', commandUuid: expect.any(String), version: expect.any(String) })
+})
+
+test('a pending order can be cancelled from the cancel action', async ({ page }) => {
+  const requests = await setup(page, { pendingOrder: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  await page.getByRole('button', { name: '取消订单', exact: true }).click()
+  const current = page.getByRole('checkbox', { name: '选择订单 #10000000', exact: true })
+  await expect(current).toBeEnabled()
+  await current.check()
+  await page.getByRole('button', { name: '取消所选订单', exact: true }).click()
+  await page.getByRole('button', { name: '确认取消', exact: true }).click()
+  await expect.poll(() => requests.find((request) => request.path.endsWith('/orders/cancel'))?.body?.orderUuid).toBe(orderId)
+  expect(requests.some((request) => request.path.endsWith('/orders/confirm'))).toBe(false)
 })
 
 test('an eligible order can be cancelled and closes the order dialog', async ({ page }) => {
