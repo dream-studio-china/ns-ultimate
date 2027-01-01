@@ -208,7 +208,7 @@ final class OrderCouponApiTest extends KernelTestCase
         $orderUuid = $order['uuid'];
         $coupon = $this->issueCoupon($this->customer, 'fixed_reduction', ['amount' => 1000, 'min_spend' => 0]);
         self::assertSame(200, $this->couponRequest('POST', $orderUuid, ['userCouponUuid' => $coupon])->getStatusCode());
-        $cancel = $this->request('POST', '/api/v1/app/orders/'.$orderUuid.'/cancel', null, $this->customerToken);
+        $cancel = $this->request('POST', '/api/v1/manage/orders/'.$orderUuid.'/do/cancel', null, $this->adminToken);
         self::assertSame(200, $cancel->getStatusCode(), $cancel->getContent());
         $this->em->clear();
         self::assertSame(Order::STATUS_CANCELLED, $this->order($orderUuid)->getStatus());
