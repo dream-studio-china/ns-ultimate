@@ -29,9 +29,13 @@ final readonly class AutoConfirmOnTradeOrderCreatedHandler
         $orderUuid = $payload['orderUuid'] ?? null;
         $storeSnapshot = $payload['store'] ?? null;
         $storeUuid = is_array($storeSnapshot) ? ($storeSnapshot['uuid'] ?? null) : null;
-        $requireAcceptance = is_array($storeSnapshot) ? ($storeSnapshot['requireAcceptance'] ?? null) : null;
-        if (!is_string($orderUuid) || !is_string($storeUuid) || !is_bool($requireAcceptance)) {
-            throw new \InvalidArgumentException('Trade order event does not include a valid Store policy snapshot.');
+        if (!is_string($orderUuid) || !is_string($storeUuid)) {
+            throw new \InvalidArgumentException('Trade order event does not include a valid Store snapshot.');
+        }
+        $requireAcceptance = $storeSnapshot['requireAcceptance'] ?? null;
+        if (!is_bool($requireAcceptance)) {
+            // Older creation events may predate the policy snapshot; leave them pending.
+            return;
         }
         $this->confirmer->confirmIfEligible($orderUuid, $storeUuid, $requireAcceptance);
     }

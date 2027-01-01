@@ -61,6 +61,29 @@ final class AutoConfirmTradeOrderTest extends KernelTestCase
         self::assertSame(StoreOrder::STATUS_ACCEPTED, $this->storeOrder($order->getUuid())->getOperationalStatus());
     }
 
+    public function testAutoConfirmSkipsCurrentStorePolicyUpdatedAfterInitialRead(): void
+    {
+        $this->setSettings(['order' => ['requireAcceptance' => false], self::POLICY_KEY => [self::OPTION => true]]);
+        $order = $this->createOrder();
+        // Leave the managed Store stale while changing the persisted policy, as a
+        // concurrent administrator update would before the worker obtains its lock.
+        $this->em->getConnection()->executeStatement(
+            'UPDATE store SET settings = ? WHERE uuid = ?',
+            [
+                json_encode([
+                    'order' => ['requireAcceptance' => false],
+                    self::POLICY_KEY => [self::OPTION => false],
+                ], JSON_THROW_ON_ERROR),
+                $this->store->getUuid(),
+            ],
+        );
+
+        $this->dispatch($this->createdMessage($order->getUuid()));
+
+        self::assertSame(Order::STATUS_PENDING, $this->orderStatus($order->getUuid()));
+        self::assertSame(StoreOrder::STATUS_ACCEPTED, $this->storeOrder($order->getUuid())->getOperationalStatus());
+    }
+
     public function testAutoConfirmRequiresStrictBooleanTrue(): void
     {
         foreach ([false, 'true', 1, null, [], 'yes'] as $value) {
@@ -134,6 +157,43 @@ final class AutoConfirmTradeOrderTest extends KernelTestCase
         self::assertSame(StoreOrder::STATUS_PENDING_VALIDATION, $this->storeOrder($order->getUuid())->getOperationalStatus());
     }
 
+    public function testAutoConfirmSkipsReplayWithoutStoreOrderProjection(): void
+    {
+        $this->setSettings(['order' => ['requireAcceptance' => false], self::POLICY_KEY => [self::OPTION => true]]);
+        $order = $this->createOrder();
+        $message = $this->createdMessage($order->getUuid());
+        $this->storeRow()->suspend();
+        $this->em->flush();
+
+        // Unavailable stores record a rejection instead of a StoreOrder projection.
+        $this->dispatch($message);
+        self::assertSame(Order::STATUS_PENDING, $this->orderStatus($order->getUuid()));
+        self::assertNull($this->em->getRepository(StoreOrder::class)->findOneBy(['tradeOrderUuid' => $order->getUuid()]));
+
+        // Replaying the consumed creation event after reactivation must not confirm
+        // an order that never received a Store operational projection.
+        $this->storeRow()->activate();
+        $this->em->flush();
+        $this->dispatch($message);
+
+        self::assertSame(Order::STATUS_PENDING, $this->orderStatus($order->getUuid()));
+        self::assertNull($this->em->getRepository(StoreOrder::class)->findOneBy(['tradeOrderUuid' => $order->getUuid()]));
+    }
+
+    public function testAutoConfirmSkipsRejectedStoreOrderProjection(): void
+    {
+        $this->setSettings(['order' => ['requireAcceptance' => false], self::POLICY_KEY => [self::OPTION => true]]);
+        $order = $this->createOrder();
+        $storeOrder = $this->projectOrder($order->getUuid());
+        self::getContainer()->get(StoreOrderServiceInterface::class)
+            ->reject($storeOrder, 'store_unavailable', 'Projection rejected before confirmation.');
+
+        $this->dispatch($this->createdMessage($order->getUuid()));
+
+        self::assertSame(Order::STATUS_PENDING, $this->orderStatus($order->getUuid()));
+        self::assertSame(StoreOrder::STATUS_REJECTED, $this->storeOrder($order->getUuid())->getOperationalStatus());
+    }
+
     public function testAutoConfirmSkipsWhenStoreIsSuspended(): void
     {
         $this->setSettings(['order' => ['requireAcceptance' => false], self::POLICY_KEY => [self::OPTION => true]]);
@@ -178,7 +238,7 @@ final class AutoConfirmTradeOrderTest extends KernelTestCase
     {
         $this->setSettings(['order' => ['requireAcceptance' => false], self::POLICY_KEY => [self::OPTION => true]]);
         $order = $this->createOrder();
-        $storeOrder = $this->projectOrder($order->getUuid());
+        $storeOrder = $this->projectAcceptedOrder($order->getUuid());
         self::assertSame(Order::STATUS_PENDING, $this->orderStatus($order->getUuid()));
 
         $confirmations = 0;
@@ -204,7 +264,7 @@ final class AutoConfirmTradeOrderTest extends KernelTestCase
     public function testAcceptedEventDoesNotConfirmWhenAutoConfirmIsDisabled(): void
     {
         $order = $this->createOrder();
-        $storeOrder = $this->projectOrder($order->getUuid());
+        $storeOrder = $this->projectAcceptedOrder($order->getUuid());
         $this->dispatch($this->acceptedMessage($order->getUuid(), $storeOrder->getUuid()));
 
         self::assertSame(Order::STATUS_PENDING, $this->orderStatus($order->getUuid()));
@@ -218,7 +278,7 @@ final class AutoConfirmTradeOrderTest extends KernelTestCase
     {
         $this->setSettings(['order' => ['requireAcceptance' => true], self::POLICY_KEY => [self::OPTION => true]]);
         $order = $this->createOrder(true);
-        $storeOrder = $this->projectOrder($order->getUuid());
+        $storeOrder = $this->projectAcceptedOrder($order->getUuid());
         $this->dispatch($this->acceptedMessage($order->getUuid(), $storeOrder->getUuid()));
 
         self::assertSame(Order::STATUS_PENDING, $this->orderStatus($order->getUuid()));
@@ -232,7 +292,7 @@ final class AutoConfirmTradeOrderTest extends KernelTestCase
     {
         $this->setSettings(['order' => ['requireAcceptance' => true], self::POLICY_KEY => [self::OPTION => true]]);
         $order = $this->createOrder(true);
-        $storeOrder = $this->projectOrder($order->getUuid());
+        $storeOrder = $this->projectAcceptedOrder($order->getUuid());
         $this->setSettings(['order' => ['requireAcceptance' => false], self::POLICY_KEY => [self::OPTION => true]]);
 
         $this->dispatch($this->acceptedMessage($order->getUuid(), $storeOrder->getUuid()));
@@ -242,6 +302,20 @@ final class AutoConfirmTradeOrderTest extends KernelTestCase
             OrderStoreLifecycle::ACCEPTANCE_ACCEPTED,
             $this->lifecycle($order->getUuid())->getAcceptanceStatus(),
         );
+    }
+
+    public function testCreationEventWithoutAcceptanceSnapshotLeavesOrderPending(): void
+    {
+        $this->setSettings(['order' => ['requireAcceptance' => false], self::POLICY_KEY => [self::OPTION => true]]);
+        $order = $this->createOrder();
+        $message = $this->createdMessage($order->getUuid());
+        $envelope = $message->envelope;
+        unset($envelope['payload']['store']['requireAcceptance']);
+
+        $this->dispatch(new TradeOrderCreatedMessage($envelope));
+
+        self::assertSame(Order::STATUS_PENDING, $this->orderStatus($order->getUuid()));
+        self::assertSame(StoreOrder::STATUS_ACCEPTED, $this->storeOrder($order->getUuid())->getOperationalStatus());
     }
 
     public function testMalformedOrderSettingsFailClosed(): void
@@ -393,6 +467,14 @@ final class AutoConfirmTradeOrderTest extends KernelTestCase
             ->createFromTradeOrderSnapshot($this->storeRow(), $event->getPayload());
         $this->em->refresh($storeOrder);
         return $storeOrder;
+    }
+
+    private function projectAcceptedOrder(string $orderUuid): StoreOrder
+    {
+        $storeOrder = $this->projectOrder($orderUuid);
+        $accepted = self::getContainer()->get(StoreOrderServiceInterface::class)->accept($storeOrder);
+        $this->em->refresh($accepted);
+        return $accepted;
     }
 
     private function orderStatus(string $orderUuid): string

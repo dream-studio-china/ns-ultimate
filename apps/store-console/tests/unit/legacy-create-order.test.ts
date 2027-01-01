@@ -112,6 +112,19 @@ describe('legacy order creation for employee counter rounds', () => {
     expect(calls).toEqual([{ path: '/api/v1/app/orders', method: 'POST' }])
   })
 
+  it('requires an explicit confirmed status from the confirmation response schema', async () => {
+    const { api, data } = legacyOrder()
+
+    await api.legacyCreateOrder(storeCode, counterUuid, 'CNY', [{ specificationId: 1, quantity: 1 }], '')
+
+    const createSchema = data.mock.calls[0]![1] as { safeParse: (value: unknown) => { success: boolean } }
+    const confirmSchema = data.mock.calls[1]![1] as { safeParse: (value: unknown) => { success: boolean } }
+    expect(createSchema.safeParse({ uuid: orderUuid }).success).toBe(false)
+    expect(confirmSchema.safeParse({ uuid: orderUuid }).success).toBe(false)
+    expect(confirmSchema.safeParse({ uuid: orderUuid, status: 'pending' }).success).toBe(false)
+    expect(confirmSchema.safeParse({ uuid: orderUuid, status: 'confirmed' }).success).toBe(true)
+  })
+
   it('does not treat unrelated confirmation errors as an already confirmed order', async () => {
     const { api, calls } = setup((path, method) => {
       if (path === '/api/v1/app/orders' && method === 'POST') return Promise.resolve({ uuid: orderUuid, status: 'pending' })
