@@ -10,6 +10,7 @@ const promotionRoute = coreRoutes.find(route => route.name === 'PromotionManage'
 if (!promotionRoute) throw new Error('The admin core must expose the PromotionManage route.')
 const storeRoute = coreRoutes.find(route => route.name === 'StoreManage')
 if (!storeRoute) throw new Error('The admin core must expose the StoreManage route.')
+const contentRoute = coreRoutes.find(route => route.name === 'ContentManage')
 
 const accountingPath = '/finance/accounting'
 const FinanceResource = () => import('./config/features/accounting/FinanceResource.vue')
@@ -240,34 +241,50 @@ export default {
       ]
     }
   ],
-  replace: [{
-    ...storeRoute,
-    children: [
-      ...storeRoute.children,
-      ...r('Membership', t('Member management'))
-    ]
-  }, {
-    ...orderRoute,
-    children: [
-      ...orderRoute.children,
-      {
-        path: 'refund-records',
-        name: 'OrderRefundRecords',
-        component: OrderRefundRecords,
-        meta: { title: t('Order refund records'), icon: 'el-icon-refresh-left' }
-      }
-    ]
-  }, {
-    ...promotionRoute,
-    children: [
-      ...promotionRoute.children,
-      {
-        path: 'simulation',
-        name: 'PromotionSimulation',
-        component: () => import('./config/features/promotion-simulation/PromotionSimulation.vue'),
-        meta: { title: t('Promotion simulation'), icon: 'el-icon-caret-right' }
-      }
-    ]
-  }],
+  replace: [
+    ...(contentRoute ? [{
+      ...contentRoute,
+      children: [
+        ...contentRoute.children,
+        {
+          path: 'advertisements',
+          name: 'AdvertisementManagement',
+          component: () => import('./config/features/advertisement/AdvertisementManagement.vue'),
+          meta: { title: t('Advertisement management'), icon: 'el-icon-document', roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN'] }
+        }
+      ]
+    }] : []),
+    {
+      ...storeRoute,
+      children: [
+        ...storeRoute.children,
+        ...r('Membership', t('Member management'))
+      ]
+    },
+    {
+      ...orderRoute,
+      children: [
+        ...orderRoute.children,
+        {
+          path: 'refund-records',
+          name: 'OrderRefundRecords',
+          component: OrderRefundRecords,
+          meta: { title: t('Order refund records'), icon: 'el-icon-refresh-left' }
+        }
+      ]
+    },
+    {
+      ...promotionRoute,
+      children: [
+        ...promotionRoute.children,
+        {
+          path: 'simulation',
+          name: 'PromotionSimulation',
+          component: () => import('./config/features/promotion-simulation/PromotionSimulation.vue'),
+          meta: { title: t('Promotion simulation'), icon: 'el-icon-caret-right' }
+        }
+      ]
+    }
+  ],
   remove: []
 }

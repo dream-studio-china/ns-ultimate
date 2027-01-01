@@ -1,5 +1,7 @@
 import { t } from '@/i18n'
 import { orderByIdDesc } from '../../../../../core/crud-admin/src/configs/collections/helpers'
+import HuifuAllowedMethodsField from '../../components/huifu/HuifuAllowedMethodsField.vue'
+import HuifuDefaultMethodField from '../../components/huifu/HuifuDefaultMethodField.vue'
 
 export default {
   StoreHuifuSetting: {
@@ -10,14 +12,16 @@ export default {
       { property: 'merchantUuid', required: false, relation: { entity: 'HuifuMerchant', valueKey: 'uuid' },
         field_options: { label: t('Merchant') } },
       { property: 'enabled', type: 'boolean', required: false, default_value: true },
-      { property: 'allowedMethods', type: 'json', required: false, default_value: ['jspay'],
+      { property: 'allowedMethods', component: HuifuAllowedMethodsField, required: true, default_value: ['jspay'],
+        rules: [{ type: 'array', required: true, min: 1, message: t('Select at least one payment method'), trigger: 'change' }],
         field_options: { label: t('Allowed payment methods') }, help: t('Huifu allowed methods help') },
-      { property: 'defaultMethod', type: 'select', required: true, default_value: 'jspay', type_options: { options: [
-        { value: 'jspay', label: 'jspay' },
-        { value: 'native', label: 'native' },
-        { value: 'alipay', label: t('Alipay QR payment') },
-        { value: 'quickpay', label: 'quickpay' }
-      ] } },
+      { property: 'defaultMethod', component: HuifuDefaultMethodField, type: 'select', required: true, default_value: 'jspay',
+        field_options: { label: t('Default payment method') }, type_options: { options: [
+          { value: 'jspay', label: t('WeChat JSAPI payment') },
+          { value: 'native', label: t('WeChat QR payment') },
+          { value: 'quickpay', label: t('Quick payment') },
+          { value: 'alipay', label: t('Alipay QR payment') }
+        ] } },
       { property: 'posEnabled', type: 'boolean', required: false, default_value: false, field_options: { label: t('POS enabled') } }
     ] },
     list: {
