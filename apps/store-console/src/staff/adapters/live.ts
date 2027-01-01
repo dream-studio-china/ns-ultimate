@@ -800,7 +800,9 @@ export class StoreApi {
   }
   async legacyCreateOrder(storeCode: string, counterUuid: string, currency: string, items: { specificationId: number; quantity: number }[], notes: string, diningMode?: Pick<DiningMode, 'uuid' | 'name'>, participantCount = 0) {
     const headers = { 'X-Store-Code': storeCode }
-    const created = await this.client.data('/api/v1/app/orders', z.object({ uuid }).passthrough(), 'POST', {
+    const orderSchema = z.object({ uuid, status: z.string() }).passthrough()
+    const confirmedOrderSchema = z.object({ uuid, status: z.literal('confirmed') }).passthrough()
+    const created = await this.client.data('/api/v1/app/orders', orderSchema, 'POST', {
       items,
       currency,
       notes: notes.trim() || null,
@@ -811,8 +813,18 @@ export class StoreApi {
       },
     }, headers)
     // Creation submits a Trade order to pending. Employee-created rounds must be
-    // confirmed before payment, merge and checkout can operate on them.
-    return this.client.data(`/api/v1/app/orders/${uuid.parse(created.uuid)}/confirm`, z.object({ uuid, status: z.string() }).passthrough(), 'POST', {}, headers)
+    // confirmed before payment, merge and checkout can operate on them. A store
+    // with automatic Trade-order confirmation may confirm the order before this
+    // request runs, so an already confirmed order is a successful outcome.
+    if (created.status === 'confirmed') return created
+    try {
+      return await this.client.data(`/api/v1/app/orders/${uuid.parse(created.uuid)}/confirm`, confirmedOrderSchema, 'POST', {}, headers)
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 400) throw error
+      const current = await this.client.data(`/api/v1/app/orders/${uuid.parse(created.uuid)}`, orderSchema, 'GET', undefined, headers).catch(() => created)
+      if (current.uuid === created.uuid && current.status === 'confirmed') return current
+      throw error
+    }
   }
   async legacyCreateOrderFromCart(storeCode: string, counterUuid: string, currency: string, items: { specificationUuid: string; quantity: number }[], notes: string, diningMode?: Pick<DiningMode, 'uuid' | 'name'>, participantCount = 0) {
     const catalogItems = await Promise.all(items.map(async ({ specificationUuid, quantity }) => ({

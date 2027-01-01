@@ -25,6 +25,21 @@
       "description": "Payment fee rate as a decimal fraction (0.006 = 0.6%).",
       "default": 0
     },
+    "orderPolicy": {
+      "type": "object",
+      "title": "Order policy",
+      "description": "Order policy help",
+      "additionalProperties": false,
+      "properties": {
+        "autoConfirmTradeOrder": {
+          "type": "boolean",
+          "title": "Auto-confirm Trade order",
+          "description": "Auto-confirm Trade order help",
+          "default": false
+        }
+      },
+      "required": []
+    },
     "order": {
       "type": "object",
       "additionalProperties": false,
