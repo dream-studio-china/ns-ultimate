@@ -16,6 +16,8 @@ The administrator-only Counter order explorer, its history filters, and session 
 
 Store-scoped Trade order history, its filters, counter/session projection, and cancellation capability fields are described in [`store-trade-orders.md`](store-trade-orders.md).
 
+The narrowed customer self-service cancellation rule for the Core App order route is described in [`app-order-cancellation.md`](app-order-cancellation.md).
+
 The anonymous, read-only order payment-page projection is described in [`public-order-payment.md`](public-order-payment.md). It exposes restricted order/Invoice information and Huifu channel configuration, not public payment initiation.
 
 The separate authenticated customer initiation path and its signed notification boundary are described in [`huifu-customer-payments.md`](huifu-customer-payments.md).
