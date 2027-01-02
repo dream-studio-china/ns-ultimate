@@ -170,6 +170,7 @@ export function LiveOrders({ api, access, initialRange }: { api: StoreApi; acces
   const [refunding, setRefunding] = useState<TradeOrderRow | null>(null)
   const [cancelling, setCancelling] = useState<TradeOrderRow | null>(null)
   const [printing, setPrinting] = useState<TradeOrderRow | null>(null)
+  const [checkoutPrinting, setCheckoutPrinting] = useState<TradeOrderRow | null>(null)
   useEffect(() => {
     setKnownCounters((current) => {
       let changed = false
@@ -248,19 +249,20 @@ export function LiveOrders({ api, access, initialRange }: { api: StoreApi; acces
         const confirmed = order.status === 'confirmed'
         return <article key={order.tradeOrderUuid}><div className="order-card-heading"><span className="order-card-reference" title={order.tradeOrderUuid}><ReceiptText size={14} /><small>{t('orderNo')}</small><strong>{orderReference(order)}</strong></span><StatusPill muted={order.status !== 'pending' && order.status !== 'confirmed'}>{statusLabels[order.status] ? t(statusLabels[order.status]) : order.status}</StatusPill></div>
           {paymentLabel && <p>{t('diningPaymentState')} · {t(paymentLabel)}</p>}
-          <div className="order-card-body"><div className="order-card-table"><span>{t('tableNumber')}</span><h2>{order.counter?.name ?? t('orderCounterUnbound')}</h2><p><Clock3 size={12} /><span>{t('orderCreatedAt')}</span><time dateTime={order.createdAt}>{formatDate(order.createdAt, locale)}</time></p><p><Clock3 size={12} /><span>{t('orderPaidAt')}</span>{order.paidAt ? <time dateTime={order.paidAt}>{formatDate(order.paidAt, locale)}</time> : <span>{t('orderUnpaid')}</span>}</p></div><strong className="order-card-amount">{formatOrderAmount(order, locale)}</strong></div><div className="order-card-footer"><span>{t('diningMode')} · {order.diningModeName ?? t('diningModeNotRecorded')}</span><div className="order-card-actions">{canPrintOrders && canManuallyPrintOrderStatus(order.status) && <Button className="order-card-print" onClick={() => setPrinting(order)}><Printer size={14} />{t('manualPrintAction')}</Button>}{confirmed && <Button color="danger" fill="outline" disabled={!canCancelOrders} aria-label={canCancelOrders ? t('cancelOrder') : t('cancelOrderPermissionRequired')} onClick={() => setCancelling(order)}><XCircle size={14} />{t('cancelOrder')}</Button>}{refundable && <Button disabled={!canRefundOrders} aria-label={canRefundOrders ? t('refund') : t('refundPermissionRequired')} onClick={() => openRefund(order)}><RotateCcw size={14} />{t('refund')}</Button>}<Button onClick={() => setSelected({ order })}>{t('view')}<ChevronDown size={14} /></Button></div></div></article>
+          <div className="order-card-body"><div className="order-card-table"><span>{t('tableNumber')}</span><h2>{order.counter?.name ?? t('orderCounterUnbound')}</h2><p><Clock3 size={12} /><span>{t('orderCreatedAt')}</span><time dateTime={order.createdAt}>{formatDate(order.createdAt, locale)}</time></p><p><Clock3 size={12} /><span>{t('orderPaidAt')}</span>{order.paidAt ? <time dateTime={order.paidAt}>{formatDate(order.paidAt, locale)}</time> : <span>{t('orderUnpaid')}</span>}</p></div><strong className="order-card-amount">{formatOrderAmount(order, locale)}</strong></div><div className="order-card-footer"><span>{t('diningMode')} · {order.diningModeName ?? t('diningModeNotRecorded')}</span><div className="order-card-actions">{canPrintOrders && canManuallyPrintOrderStatus(order.status) && <><Button className="order-card-print" onClick={() => setCheckoutPrinting(order)}><Printer size={14} />{t('paymentPrintReceipt')}</Button><Button className="order-card-print" onClick={() => setPrinting(order)}><Printer size={14} />{t('manualPrintAction')}</Button></>}{confirmed && <Button color="danger" fill="outline" disabled={!canCancelOrders} aria-label={canCancelOrders ? t('cancelOrder') : t('cancelOrderPermissionRequired')} onClick={() => setCancelling(order)}><XCircle size={14} />{t('cancelOrder')}</Button>}{refundable && <Button disabled={!canRefundOrders} aria-label={canRefundOrders ? t('refund') : t('refundPermissionRequired')} onClick={() => openRefund(order)}><RotateCcw size={14} />{t('refund')}</Button>}<Button onClick={() => setSelected({ order })}>{t('view')}<ChevronDown size={14} /></Button></div></div></article>
       })}</div>
       <PageControls state={list} />
     </>}
     {selected && <Sheet open title={t('orderDetails')} onClose={() => setSelected(null)}>
       {detail ? <>
-        <OrderDetail detail={detail} canCancel={detail.status === 'confirmed'} cancelAllowed={canCancelOrders} onCancel={() => { setSelected(null); setCancelling(detail) }} canRefund={paidOrderCanRefund(detail)} refundAllowed={canRefundOrders} onRefund={() => openRefund(detail)} canPrint={canPrintOrders && canManuallyPrintOrderStatus(detail.status)} onPrint={() => { setPrinting(detail); setSelected(null) }} />
+        <OrderDetail detail={detail} canCancel={detail.status === 'confirmed'} cancelAllowed={canCancelOrders} onCancel={() => { setSelected(null); setCancelling(detail) }} canRefund={paidOrderCanRefund(detail)} refundAllowed={canRefundOrders} onRefund={() => openRefund(detail)} canPrint={canPrintOrders && canManuallyPrintOrderStatus(detail.status)} onCheckoutPrint={() => { setCheckoutPrinting(detail); setSelected(null) }} onPrint={() => { setPrinting(detail); setSelected(null) }} />
         {detail.hasInvoice && <OrderRefundDetails api={api} tradeOrderUuid={detail.tradeOrderUuid} historyAllowed={canRefundOrders} />}
       </> : selected.error ? <div className="workspace-error" role="alert"><p>{t(selected.error)}</p></div> : <p role="status">{t('loading')}</p>}
     </Sheet>}
     {refunding && <OrderRefundSheet api={api} target={refunding} onClose={() => setRefunding(null)} onRefunded={list.reload} />}
     {cancelling && <CancelOrderSheet api={api} target={cancelling} onClose={() => setCancelling(null)} onCancelled={() => { setCancelling(null); list.reload() }} />}
     {printing && <ManualPrintSheet api={api} access={access} tradeOrderUuid={printing.tradeOrderUuid} orderLabel={orderReference(printing)} purpose="reprint" onClose={() => setPrinting(null)} />}
+    {checkoutPrinting && <ManualPrintSheet api={api} access={access} tradeOrderUuid={checkoutPrinting.tradeOrderUuid} orderLabel={orderReference(checkoutPrinting)} purpose="checkout" onClose={() => setCheckoutPrinting(null)} />}
   </>
 }
 function formatOrderAmount(order: { totalAmount: number; currency: string }, locale: string) { return new Intl.NumberFormat(locale, { style: 'currency', currency: order.currency }).format(order.totalAmount / 100) }
@@ -268,7 +270,7 @@ function formatDate(value: string, locale: string) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date)
 }
-function OrderDetail({ detail, canCancel, cancelAllowed, onCancel, canRefund, refundAllowed, onRefund, canPrint, onPrint }: { detail: TradeOrderDetail; canCancel: boolean; cancelAllowed: boolean; onCancel: () => void; canRefund: boolean; refundAllowed: boolean; onRefund: () => void; canPrint: boolean; onPrint: () => void }) {
+function OrderDetail({ detail, canCancel, cancelAllowed, onCancel, canRefund, refundAllowed, onRefund, canPrint, onCheckoutPrint, onPrint }: { detail: TradeOrderDetail; canCancel: boolean; cancelAllowed: boolean; onCancel: () => void; canRefund: boolean; refundAllowed: boolean; onRefund: () => void; canPrint: boolean; onCheckoutPrint: () => void; onPrint: () => void }) {
   const { t, locale } = useI18n()
   return <div className="workspace-order-detail">
     <div className="order-detail-hero"><span><ReceiptText size={28} strokeWidth={1.3} /></span><p>{t('amount')}</p><strong>{formatOrderAmount(detail, locale)}</strong><StatusPill>{statusLabels[detail.status] ? t(statusLabels[detail.status]) : detail.status}</StatusPill><small>{detail.status}</small></div>
@@ -277,6 +279,7 @@ function OrderDetail({ detail, canCancel, cancelAllowed, onCancel, canRefund, re
     <OrderAmountSummary order={detail} />
     {canCancel && <Button block color="danger" fill="outline" disabled={!cancelAllowed} aria-label={cancelAllowed ? t('cancelOrder') : t('cancelOrderPermissionRequired')} onClick={onCancel}><XCircle size={15} />{t('cancelOrder')}</Button>}
     {canRefund && <Button block className="order-detail-refund" disabled={!refundAllowed} onClick={onRefund}><RotateCcw size={15} />{refundAllowed ? t('refundOrder') : t('refundPermissionRequired')}</Button>}
+    {canPrint && <Button block className="order-detail-print" onClick={onCheckoutPrint}><Printer size={15} />{t('paymentPrintReceipt')}</Button>}
     {canPrint && <Button block className="order-detail-print" onClick={onPrint}><Printer size={15} />{t('manualPrintAction')}</Button>}
   </div>
 }

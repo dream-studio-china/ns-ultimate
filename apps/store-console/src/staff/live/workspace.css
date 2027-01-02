@@ -421,6 +421,13 @@
 .account-reporting-setting select { min-height: 42px; max-width: 130px; border: 1px solid var(--ws-line); border-radius: 10px; padding: 0 28px 0 10px; color: var(--theme-accent-ink); background: var(--theme-paper); font: inherit; font-size: 10px; }
 .workspace-report-storage-error { color: #a57866; font-size: 10px; line-height: 1.7; margin-top: 12px; }
 .report-range-tabs > button { min-width: 0; padding-inline: 5px; font-size: 11px; }
+.report-period-nav { display: grid; grid-template-columns: 42px minmax(0, 1fr) 42px; align-items: center; gap: 10px; margin-top: 12px; }
+.report-period-nav > button { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid var(--ws-line); border-radius: 12px; color: var(--theme-accent-ink); background: #fff; }
+.report-period-nav > button:hover { background: var(--theme-soft); }
+.report-period-value { position: relative; display: grid; place-items: center; min-height: 42px; padding: 0 14px; border: 1px solid var(--ws-line); border-radius: 12px; background: #fff; color: var(--theme-accent-ink); font-size: 13px; font-weight: 600; overflow: hidden; }
+.report-period-value:focus-within { border-color: color-mix(in srgb, var(--brand) 45%, var(--ws-line)); box-shadow: 0 0 0 3px var(--ws-soft); }
+.report-period-picker { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: 0; opacity: 0; cursor: pointer; }
+.report-period-picker::-webkit-calendar-picker-indicator { display: none; }
 .report-date-range { display: grid; gap: 14px; margin-top: 12px; padding: 16px; border: 1px solid var(--ws-line); border-radius: 16px; background: #fff; }
 .report-date-range-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; }
 .report-date-range-heading strong { color: var(--theme-accent-ink); font-size: 12px; font-weight: 600; }

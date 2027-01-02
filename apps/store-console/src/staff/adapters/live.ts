@@ -383,6 +383,7 @@ export const tradeOrderSchema = z.object({
   mergedSourceOrderUuids: z.array(uuid),
   canCancel: z.boolean(),
   cancelBlockedReason: z.string().nullable(),
+  items: z.array(tradeOrderItemSchema).optional(),
 })
 export const tradeOrderDetailSchema = tradeOrderSchema.extend({
   notes: z.string().nullable(),
@@ -411,6 +412,7 @@ export interface TradeOrderQueryFilters {
   startDate?: string
   endDate?: string
   q?: string
+  includeItems?: boolean
   limit?: number
 }
 export type OrderQuote = z.infer<typeof orderQuoteSchema>
@@ -623,6 +625,7 @@ export class StoreApi {
     if (counterCode) params.set('counterCode', counterCode)
     if (filters.startDate) params.set('startDate', filters.startDate)
     if (filters.endDate) params.set('endDate', filters.endDate)
+    if (filters.includeItems) params.set('includeItems', '1')
     const q = filters.q?.trim()
     if (q) params.set('q', uuid.parse(q))
     const result = await this.client.data(`${this.base}/trade-orders?${params}`, z.object({

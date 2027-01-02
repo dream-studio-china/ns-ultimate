@@ -215,7 +215,10 @@ async function mockApi(page: Page, options: { partialRefund?: boolean; readOnly?
           && (!counterCode || entry.counter.code === counterCode)
           && (!startDate || orderDate >= startDate)
           && (!endDate || orderDate <= endDate)
-      })
+      }).map((entry) => url.searchParams.get('includeItems') === '1' ? {
+        ...entry,
+        items: [{ specificationUuid: specId, productName: 'API product', specificationName: 'Regular', quantity: 1, unitPrice: 1590, amount: 1590 }],
+      } : entry)
       return respond({ items, page: Number(url.searchParams.get('page') ?? 1), limit: Number(url.searchParams.get('limit') ?? 30), total: items.length, hasNext: false })
     }
     if (actualPath === `/api/v1/store/${storeId}/trade-orders/${tradeOrderId}` && method === 'GET') {
@@ -539,6 +542,10 @@ test('reports summarize Store trade order history without closing-session gaps',
   await expect(dailySummary).toContainText('¥0.00')
   const beforeReports = requests.length
   await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
+  const reportDate = reportingCreatedAt.slice(0, 10)
+  await expect(page.getByRole('button', { name: '按天', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  const dayInput = page.getByLabel('选择日期', { exact: true })
+  await expect(dayInput).toHaveValue(reportDate)
   const financials = page.locator('.report-financials')
   await expect(financials.locator('.report-amount-row').filter({ hasText: '订单金额' })).toContainText('¥16.80')
   await expect(financials.locator('.report-amount-row').filter({ hasText: '待支付金额' })).toContainText('¥0.00')
@@ -553,10 +560,36 @@ test('reports summarize Store trade order history without closing-session gaps',
   await expect(page.locator('.sales-ranking')).toContainText('API product')
   const reportRequests = requests.slice(beforeReports)
   expect(reportRequests.some((request) => request.path.endsWith('/trade-orders'))).toBe(true)
+  expect(reportRequests.some((request) => {
+    if (!request.path.endsWith('/trade-orders')) return false
+    return new URLSearchParams(request.search).get('includeItems') === '1'
+  })).toBe(true)
+  expect(reportRequests.some((request) => /\/trade-orders\/[0-9a-f-]{36}$/.test(request.path))).toBe(false)
   expect(reportRequests.some((request) => request.path.endsWith('/counter-operations/counters'))).toBe(false)
+
+  const previousDateValue = new Date(`${reportDate}T00:00:00Z`)
+  previousDateValue.setUTCDate(previousDateValue.getUTCDate() - 1)
+  const previousDate = previousDateValue.toISOString().slice(0, 10)
+  await page.getByRole('button', { name: '上一天', exact: true }).click()
+  await expect(dayInput).toHaveValue(previousDate)
+  await page.getByRole('button', { name: '下一天', exact: true }).click()
+  await expect(dayInput).toHaveValue(reportDate)
+  await expect(financials.locator('.report-amount-row').filter({ hasText: '订单金额' })).toContainText('¥16.80')
+
+  await page.getByRole('button', { name: '按月', exact: true }).click()
+  const monthInput = page.getByLabel('选择月份', { exact: true })
+  const reportMonth = reportDate.slice(0, 7)
+  await expect(monthInput).toHaveValue(reportMonth)
+  const [reportYear, reportMonthNumber] = reportMonth.split('-').map(Number)
+  const previousMonthDate = new Date(Date.UTC(reportYear!, reportMonthNumber! - 2, 1))
+  const previousMonth = `${previousMonthDate.getUTCFullYear()}-${String(previousMonthDate.getUTCMonth() + 1).padStart(2, '0')}`
+  await page.getByRole('button', { name: '上个月', exact: true }).click()
+  await expect(monthInput).toHaveValue(previousMonth)
+  await page.getByRole('button', { name: '下个月', exact: true }).click()
+  await expect(monthInput).toHaveValue(reportMonth)
+
   await page.getByRole('button', { name: '自定义', exact: true }).click()
   const customRange = page.locator('.report-date-range')
-  const reportDate = reportingCreatedAt.slice(0, 10)
   const timeCacheKey = `ns-store-console.report-time-range.v1:${storeId}`
   await expect(customRange).toBeVisible()
   await expect(customRange.getByLabel('开始时间', { exact: true })).toHaveValue('06:00:00')
@@ -806,20 +839,13 @@ test('daily report day opens business data for that date', async ({ page }) => {
   await page.getByRole('button', { name: '日线报表', exact: true }).click()
 
   const reportDate = reportingCreatedAt.slice(0, 10)
-  const nextDateValue = new Date(`${reportDate}T00:00:00Z`)
-  nextDateValue.setUTCDate(nextDateValue.getUTCDate() + 1)
-  const nextDate = nextDateValue.toISOString().slice(0, 10)
   await page.locator(`.daily-report-bar-row:has(time[datetime="${reportDate}"])`).click()
 
   await expect(page).toHaveURL(/view=reports/)
   await expect(page.getByRole('heading', { name: '经营数据', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: '自定义', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  const range = page.locator('.report-date-range')
-  await expect(range).toBeVisible()
-  await expect(range.getByLabel('开始日期', { exact: true })).toHaveValue(reportDate)
-  await expect(range.getByLabel('开始时间', { exact: true })).toHaveValue('06:00:00')
-  await expect(range.getByLabel('结束日期', { exact: true })).toHaveValue(nextDate)
-  await expect(range.getByLabel('结束时间', { exact: true })).toHaveValue('05:59:59')
+  await expect(page.getByRole('button', { name: '按天', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('选择日期', { exact: true })).toHaveValue(reportDate)
+  await expect(page.locator('.report-date-range')).toHaveCount(0)
   await expect(page.locator('.report-financials').locator('.report-amount-row').filter({ hasText: '订单金额' })).toContainText('¥16.80')
 })
 
@@ -851,7 +877,8 @@ test('saved reporting day adapts report month range and daily report cycle', asy
   const shortDate = (key: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: '2-digit', day: '2-digit' }).format(new Date(`${key}T12:00:00Z`))
 
   await page.getByRole('navigation').getByRole('button', { name: '经营数据', exact: true }).click()
-  await page.getByRole('button', { name: '本月', exact: true }).click()
+  await page.getByRole('button', { name: '按月', exact: true }).click()
+  await expect(page.getByLabel('选择月份', { exact: true })).toHaveValue(startDate.slice(0, 7))
   await expect(page.locator('.report-window-label')).toContainText(`${shortDate(startDate)} 06:00 - ${shortDate(rangeEnd)} 05:59`)
 
   await page.getByRole('button', { name: '日线报表', exact: true }).click()

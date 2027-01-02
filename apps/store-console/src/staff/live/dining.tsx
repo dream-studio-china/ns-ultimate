@@ -459,6 +459,7 @@ function DiningDetail({ api, access, legacy, orderable, id, selectedDate, change
   const [replaceOrder, setReplaceOrder] = useState<{ table: CounterSessionView; order: SessionOrder } | null>(null)
   const [collectOrder, setCollectOrder] = useState<{ table: CounterSessionView; order: SessionOrder } | null>(null)
   const [printOrder, setPrintOrder] = useState<SessionOrder | null>(null)
+  const [checkoutPrintOrder, setCheckoutPrintOrder] = useState<SessionOrder | null>(null)
   const [reduceOrder, setReduceOrder] = useState<{ table: CounterSessionView; order: SessionOrder } | null>(null)
   const [singleCancelOrder, setSingleCancelOrder] = useState<{ table: CounterSessionView; order: SessionOrder } | null>(null)
   const [cancelMode, setCancelMode] = useState(false)
@@ -580,7 +581,7 @@ function DiningDetail({ api, access, legacy, orderable, id, selectedDate, change
             {order.status === 'pending' && permitted(access, 'confirm') && <ConfirmPendingOrder api={api} table={rawTable} order={order} onDone={() => { detail.reload(); changed() }} />}
             {(permitted(access, 'replace') || canManuallyPrintOrderStatus(order.status) || (confirmedOrderCanCollect(order) && !failedInvoiceNeedsRelease(order) && !paymentAlreadyConfirmed.has(order.tradeOrderUuid))) && <div className="dining-round-actions">
               {permitted(access, 'replace') && <Button disabled={order.status !== 'confirmed' || !order.canReplace} aria-label={order.status === 'confirmed' && order.canReplace ? t('reduceProducts') : t('reduceProductsUnavailable')} onClick={() => orderTotalQuantity(order) === 1 ? setSingleCancelOrder({ table: rawTable, order }) : setReduceOrder({ table: rawTable, order })}><Minus size={16} />{t('reduceProducts')}</Button>}
-              {can(access, 'order', 'print') && canManuallyPrintOrderStatus(order.status) && <ManualPrintButton label="manualPrintAction" onClick={() => setPrintOrder(order)} />}
+              {can(access, 'order', 'print') && canManuallyPrintOrderStatus(order.status) && <><ManualPrintButton label="paymentPrintReceipt" onClick={() => setCheckoutPrintOrder(order)} /><ManualPrintButton label="manualPrintAction" onClick={() => setPrintOrder(order)} /></>}
               {confirmedOrderCanCollect(order) && !failedInvoiceNeedsRelease(order) && !paymentAlreadyConfirmed.has(order.tradeOrderUuid) && <Button className="dining-collect-payment" color="primary" fill="outline" onClick={() => setCollectOrder({ table: rawTable, order })}><CreditCard size={16} />{t('collectPayment')}</Button>}
             </div>}
           </article>)}
@@ -594,6 +595,7 @@ function DiningDetail({ api, access, legacy, orderable, id, selectedDate, change
     </section>})}{replaceOrder && <DiningEditor api={api} access={access} mode="replace" table={replaceOrder.table} order={replaceOrder.order} onClose={() => setReplaceOrder(null)} done={done} />}
     {collectOrder && <OrderPaymentSheet api={api} access={access} table={collectOrder.table} order={collectOrder.order} onClose={() => setCollectOrder(null)} onSettled={() => { detail.reload(); changed() }} />}
     {printOrder && <ManualPrintSheet api={api} access={access} tradeOrderUuid={printOrder.tradeOrderUuid} orderLabel={`#${printOrder.uuid.slice(0, 8).toUpperCase()}`} purpose="reprint" onClose={() => setPrintOrder(null)} />}
+    {checkoutPrintOrder && <ManualPrintSheet api={api} access={access} tradeOrderUuid={checkoutPrintOrder.tradeOrderUuid} orderLabel={`#${checkoutPrintOrder.uuid.slice(0, 8).toUpperCase()}`} purpose="checkout" onClose={() => setCheckoutPrintOrder(null)} />}
     {singleCancelOrder && <CancelSingleOrderSheet api={api} access={access} legacy={legacy} table={singleCancelOrder.table} order={singleCancelOrder.order} onClose={() => setSingleCancelOrder(null)} onDone={() => { setSingleCancelOrder(null); detail.reload(); changed(); onClose() }} />}
     {reduceOrder && <OrderReductionSheet api={api} access={access} legacy={legacy} table={reduceOrder.table} order={reduceOrder.order} onClose={() => setReduceOrder(null)} onDone={() => { setReduceOrder(null); detail.reload(); changed() }} />}</>
 }
