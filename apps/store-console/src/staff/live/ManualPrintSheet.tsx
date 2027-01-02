@@ -47,8 +47,7 @@ function optionsForPurpose(options: PrintOption[], purpose: ManualPrintPurpose) 
   return options.filter((option) => {
     if (!option.events) return false
     const events = new Set(option.events)
-    if (events.has('paid')) return false
-    return events.has('confirmed') && !events.has('manual')
+    return (events.has('confirmed') && !events.has('manual')) || (events.has('paid') && events.has('manual'))
   })
 }
 

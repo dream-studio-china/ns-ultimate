@@ -189,13 +189,16 @@ describe('reporting date-time ranges', () => {
     expect(isValidReportDateTimeRange(range('2026-12-04', '12:00:00', '2026-12-04', '12:00:00'))).toBe(true)
   })
 
-  it('keeps preset ranges as 06:00-to-next-06:00 reporting days', () => {
-    expect(reportWindow('today', 1, now, timeZone)).toEqual({ start: '2026-12-04', end: '2026-12-05', startTime: '06:00:00', endTime: '05:59:59' })
-    expect(reportWindow('today', 1, new Date('2026-12-05T02:00:00+08:00'), timeZone)).toEqual({
+  it('keeps day and month ranges as 06:00-to-next-06:00 reporting periods', () => {
+    expect(reportWindow('day', 1, now, timeZone)).toEqual({ start: '2026-12-04', end: '2026-12-05', startTime: '06:00:00', endTime: '05:59:59' })
+    expect(reportWindow('day', 1, new Date('2026-12-05T02:00:00+08:00'), timeZone)).toEqual({
       start: '2026-12-04', end: '2026-12-05', startTime: '06:00:00', endTime: '05:59:59',
     })
-    expect(reportWindow('week', 1, now, timeZone)).toEqual({
-      start: '2026-11-30', end: '2026-12-07', startTime: '06:00:00', endTime: '05:59:59',
+    expect(reportWindow('month', 1, now, timeZone)).toEqual({
+      start: '2026-12-01', end: '2027-01-01', startTime: '06:00:00', endTime: '05:59:59',
+    })
+    expect(reportWindow('month', 10, now, timeZone, reportingMonthRange('2026-10', 10))).toEqual({
+      start: '2026-10-10', end: '2026-11-10', startTime: '06:00:00', endTime: '05:59:59',
     })
   })
 

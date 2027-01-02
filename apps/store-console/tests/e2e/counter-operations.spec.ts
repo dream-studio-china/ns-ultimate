@@ -389,28 +389,54 @@ test('checkout receipt printing only targets the checkout receipt with a legacy 
   expect(print?.body).toMatchObject({ ruleUuid: printRuleId, commandUuid: expect.any(String), reason: '收银台打印结账小票' })
 })
 
-test('table order reprint only shows rules for order confirmation', async ({ page }) => {
+test('table order reprint includes order confirmation and payment manual print rules', async ({ page }) => {
   const requests = await setup(page, { customerOrder: true })
   await page.getByRole('button', { name: 'Window table', exact: true }).click()
   await page.getByRole('button', { name: '重打', exact: true }).click()
 
   const printDialog = page.getByRole('dialog', { name: '选择重打内容', exact: true })
   await expect(printDialog.getByRole('checkbox', { name: '下单成功小票', exact: true })).toBeVisible()
+  await expect(printDialog.getByRole('checkbox', { name: '付款成功小票', exact: true })).toBeVisible()
   await expect(printDialog.getByRole('checkbox', { name: '手打结账小票', exact: true })).toHaveCount(0)
   await expect(printDialog.getByRole('checkbox', { name: '手打商品标签', exact: true })).toHaveCount(0)
-  await expect(printDialog.getByRole('checkbox', { name: '付款成功小票', exact: true })).toHaveCount(0)
   await expect(printDialog).toContainText('下单成功小票')
+  await expect(printDialog).toContainText('付款成功小票')
 
   await printDialog.getByRole('checkbox', { name: '下单成功小票', exact: true }).click()
-  await expect(printDialog).toContainText('已选 1 条')
-  await printDialog.getByRole('button', { name: '确认重打（1）', exact: true }).click()
+  await printDialog.getByRole('checkbox', { name: '付款成功小票', exact: true }).click()
+  await expect(printDialog).toContainText('已选 2 条')
+  await printDialog.getByRole('button', { name: '确认重打（2）', exact: true }).click()
   await expect(printDialog).toContainText('重打任务已入队')
 
-  await expect.poll(() => requests.filter((request) => request.method === 'POST' && request.path.endsWith(`/trade-orders/${orderId}/print`)).length).toBe(1)
+  await expect.poll(() => requests.filter((request) => request.method === 'POST' && request.path.endsWith(`/trade-orders/${orderId}/print`)).length).toBe(2)
   const prints = requests.filter((request) => request.method === 'POST' && request.path.endsWith(`/trade-orders/${orderId}/print`))
-  expect(prints.map((request) => request.body?.ruleUuid)).toEqual([confirmedPrintRuleId])
-  expect(new Set(prints.map((request) => request.body?.commandUuid)).size).toBe(1)
+  expect(new Set(prints.map((request) => request.body?.ruleUuid))).toEqual(new Set([paidPrintRuleId, confirmedPrintRuleId]))
+  expect(new Set(prints.map((request) => request.body?.commandUuid)).size).toBe(2)
   prints.forEach((request) => expect(request.body).toMatchObject({ commandUuid: expect.stringMatching(/^[0-9a-f-]{36}$/), reason: '收银台重打' }))
+})
+
+test('table order checkout receipt action prints only the checkout receipt', async ({ page }) => {
+  const requests = await setup(page, { customerOrder: true })
+  await page.getByRole('button', { name: 'Window table', exact: true }).click()
+  const checkoutPrint = page.getByRole('button', { name: '打印结账小票', exact: true })
+  const reprint = page.getByRole('button', { name: '重打', exact: true })
+  await expect(checkoutPrint).toBeVisible()
+  await expect(reprint).toBeVisible()
+  const checkoutBox = await checkoutPrint.boundingBox()
+  const reprintBox = await reprint.boundingBox()
+  expect(checkoutBox!.x).toBeLessThan(reprintBox!.x)
+
+  await checkoutPrint.click()
+  const printDialog = page.getByRole('dialog', { name: '结账小票打印', exact: true })
+  await expect(printDialog.getByRole('checkbox', { name: '手打结账小票', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(printDialog.getByRole('checkbox', { name: '付款成功小票', exact: true })).toHaveCount(0)
+  await expect(printDialog.getByRole('checkbox', { name: '下单成功小票', exact: true })).toHaveCount(0)
+  await printDialog.getByRole('button', { name: '打印结账小票（1）', exact: true }).click()
+  await expect(printDialog).toContainText('结账小票打印任务已提交')
+
+  await expect.poll(() => requests.filter((request) => request.method === 'POST' && request.path.endsWith(`/trade-orders/${orderId}/print`)).length).toBe(1)
+  const print = requests.find((request) => request.method === 'POST' && request.path.endsWith(`/trade-orders/${orderId}/print`))
+  expect(print?.body).toMatchObject({ ruleUuid: printRuleId, commandUuid: expect.any(String), reason: '收银台打印结账小票' })
 })
 
 test('confirmed table order can only reduce item quantities from the order action', async ({ page }) => {
@@ -581,7 +607,7 @@ test('manual print explains when no print rule is available', async ({ page }) =
   await page.getByRole('button', { name: 'Window table', exact: true }).click()
   await page.getByRole('button', { name: '重打', exact: true }).click()
   const printDialog = page.getByRole('dialog', { name: '选择重打内容', exact: true })
-  await expect(printDialog).toContainText('门店未配置可重打的下单成功规则')
+  await expect(printDialog).toContainText('门店未配置可重打的订单规则')
   await expect(printDialog.getByRole('button', { name: '确认重打', exact: true })).toBeDisabled()
 })
 

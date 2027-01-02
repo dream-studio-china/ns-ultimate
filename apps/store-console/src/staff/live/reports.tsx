@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChartNoAxesCombined, ChevronRight, ReceiptText } from 'lucide-react'
-import { useI18n } from '../../shared/i18n'
+import { ChartNoAxesCombined, ChevronLeft, ChevronRight, ReceiptText } from 'lucide-react'
+import { useI18n, type MessageKey } from '../../shared/i18n'
 import { can, type StoreAccess, type StoreApi, type TradeOrderDetail } from '../adapters/live'
 import {
   calculatePaymentFee,
@@ -10,7 +10,11 @@ import {
   readReportTimePreference,
   reportDateKey,
   reportDateTimeRangeForBusinessDay,
+  reportingCycle,
   reportingDateRange,
+  reportingMonthRange,
+  shiftReportDate,
+  shiftReportMonth,
   summarizeReport,
   writeReportTimePreference,
   type ReportDateTimeRange,
@@ -26,8 +30,37 @@ function formatDateKey(key: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', month: '2-digit', day: '2-digit' }).format(date)
 }
 
+function formatReportDay(key: string, locale: string): string {
+  const date = new Date(`${key}T12:00:00Z`)
+  return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' }).format(date)
+}
+
+function formatReportMonth(key: string, locale: string): string {
+  const date = new Date(`${key}-01T12:00:00Z`)
+  return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', year: 'numeric', month: 'long' }).format(date)
+}
+
+function openNativePicker(event: { currentTarget: HTMLInputElement }): void {
+  const input = event.currentTarget
+  if (!input.showPicker) return
+  try {
+    input.showPicker()
+  } catch {
+    input.focus()
+  }
+}
+
 const paymentOrder: ReportPaymentMethod[] = ['wechat', 'alipay', 'cash', 'other', 'unrecorded']
-const reportRanges: ReportRange[] = ['today', 'week', 'month', 'custom']
+const reportRanges: { value: ReportRange; label: MessageKey }[] = [
+  { value: 'day', label: 'reportRangeDay' },
+  { value: 'month', label: 'reportRangeMonth' },
+  { value: 'custom', label: 'custom' },
+]
+const reportRangeLabels: Record<ReportRange, MessageKey> = {
+  day: 'reportRangeDay',
+  month: 'reportRangeMonth',
+  custom: 'custom',
+}
 
 function initialReportDateTimeRange(access: StoreAccess): ReportDateTimeRange {
   const businessDate = reportDateKey(new Date(), access.store.timezone)
@@ -36,20 +69,28 @@ function initialReportDateTimeRange(access: StoreAccess): ReportDateTimeRange {
 
 export function LiveReports({ api, access, initialDate = null, openDailyReport, openOrders, openCashier }: { api: StoreApi; access: StoreAccess; initialDate?: string | null; openDailyReport: () => void; openOrders: (range: ReportDateTimeRange) => void; openCashier: (date: string, pendingOnly?: boolean) => void }) {
   const { t, locale } = useI18n()
-  const initialRange = () => initialDate ? reportingDateRange(initialDate, initialDate) : initialReportDateTimeRange(access)
-  const [range, setRange] = useState<ReportRange>(initialDate ? 'custom' : 'today')
-  const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => initialRange())
-  const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(() => initialRange())
   const reportingDay = useReportingDay(access.store.uuid)
+  const todayBusinessDate = useMemo(() => reportDateKey(new Date(), access.store.timezone), [access.store.timezone])
+  const initialDay = initialDate ?? todayBusinessDate
+  const initialCustomRange = () => initialDate ? reportingDateRange(initialDate, initialDate) : initialReportDateTimeRange(access)
+  const [range, setRange] = useState<ReportRange>('day')
+  const [selectedDay, setSelectedDay] = useState(initialDay)
+  const [selectedMonth, setSelectedMonth] = useState(() => reportingCycle(initialDay, reportingDay).start.slice(0, 7))
+  const [customDraft, setCustomDraft] = useState<ReportDateTimeRange>(() => initialCustomRange())
+  const [customApplied, setCustomApplied] = useState<ReportDateTimeRange>(() => initialCustomRange())
   const load = useCallback(async () => ({
-    items: await loadTradeReportingOrders(api),
+    items: await loadTradeReportingOrders(api, { includeItems: true }),
     page: 1,
     hasNext: false,
   }), [api])
   const list = usePage(load)
-  const baseSummary = useMemo(() => summarizeReport(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
+  const selectedDayRange = useMemo(() => reportingDateRange(selectedDay, selectedDay), [selectedDay])
+  const selectedMonthRange = useMemo(() => reportingMonthRange(selectedMonth, reportingDay), [selectedMonth, reportingDay])
+  const activeRange = range === 'day' ? selectedDayRange : range === 'month' ? selectedMonthRange : customApplied
+  const baseSummary = useMemo(() => summarizeReport(list.items, range, reportingDay, new Date(), access.store.timezone, activeRange), [access.store.timezone, activeRange, list.items, range, reportingDay])
   const [orderItems, setOrderItems] = useState<ReadonlyMap<string, TradeOrderDetail['items']>>(() => new Map())
   const missingDetailIds = useMemo(() => [...new Set(baseSummary.orders
+    .filter((order) => !order.orderSnapshot)
     .map((order) => order.tradeOrderUuid ?? order.uuid)
     .filter((tradeOrderUuid) => !orderItems.has(tradeOrderUuid)))].sort(), [baseSummary.orders, orderItems])
   const missingDetailKey = missingDetailIds.join(',')
@@ -87,9 +128,9 @@ export function LiveReports({ api, access, initialDate = null, openDailyReport, 
     const items = orderItems.get(order.tradeOrderUuid ?? order.uuid)
     return items ? { ...order, orderSnapshot: { items: items.map((item) => ({ ...item })) } } : order
   }), [list.items, orderItems])
-  const summary = useMemo(() => summarizeReport(ordersWithItems, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, ordersWithItems, range, reportingDay])
+  const summary = useMemo(() => summarizeReport(ordersWithItems, range, reportingDay, new Date(), access.store.timezone, activeRange), [access.store.timezone, activeRange, ordersWithItems, range, reportingDay])
   const rankingPending = detailState.loading || (missingDetailIds.length > 0 && !detailState.failed)
-  const refundOrders = useMemo(() => ordersForRefundReporting(list.items, range, reportingDay, new Date(), access.store.timezone, customApplied), [access.store.timezone, customApplied, list.items, range, reportingDay])
+  const refundOrders = useMemo(() => ordersForRefundReporting(list.items, range, reportingDay, new Date(), access.store.timezone, activeRange), [access.store.timezone, activeRange, list.items, range, reportingDay])
   const customRangeValid = isValidReportDateTimeRange(customDraft)
   const [refunds, setRefunds] = useState<{ loading: boolean; amount: number; failed: number }>({ loading: true, amount: 0, failed: 0 })
   const refundKey = refundOrders.map((order) => order.tradeOrderUuid ?? order.uuid).sort().join(',')
@@ -143,7 +184,23 @@ export function LiveReports({ api, access, initialDate = null, openDailyReport, 
     <PageHeading eyebrow="reportEyebrow" title="reportTitle" subtitle="reportLiveSubtitle">
       <button type="button" className="report-daily-link" onClick={openDailyReport}><ChartNoAxesCombined size={16} /><span>{t('dailyReportButton')}</span><ChevronRight size={15} /></button>
     </PageHeading>
-    <div className="segmented report-range-tabs" role="group" aria-label={t('reportCustomRange')}>{reportRanges.map((value) => <button key={value} type="button" className={range === value ? 'active' : ''} aria-pressed={range === value} onClick={() => setRange(value)}>{t(value)}</button>)}</div>
+    <div className="segmented report-range-tabs" role="group" aria-label={t('reportRangeTabs')}>{reportRanges.map(({ value, label }) => <button key={value} type="button" className={range === value ? 'active' : ''} aria-pressed={range === value} onClick={() => setRange(value)}>{t(label)}</button>)}</div>
+    {range === 'day' && <div className="report-period-nav" role="group" aria-label={t('reportPeriodNavigation')}>
+      <button type="button" aria-label={t('reportPreviousDay')} onClick={() => setSelectedDay((current) => shiftReportDate(current, -1))}><ChevronLeft size={18} /></button>
+      <label className="report-period-value">
+        <span>{formatReportDay(selectedDay, locale)}</span>
+        <input className="report-period-picker" type="date" aria-label={t('reportSelectDate')} value={selectedDay} onChange={(event) => { if (event.target.value) setSelectedDay(event.target.value) }} onClick={(event) => openNativePicker(event)} />
+      </label>
+      <button type="button" aria-label={t('reportNextDay')} onClick={() => setSelectedDay((current) => shiftReportDate(current, 1))}><ChevronRight size={18} /></button>
+    </div>}
+    {range === 'month' && <div className="report-period-nav" role="group" aria-label={t('reportPeriodNavigation')}>
+      <button type="button" aria-label={t('reportPreviousMonth')} onClick={() => setSelectedMonth((current) => shiftReportMonth(current, -1))}><ChevronLeft size={18} /></button>
+      <label className="report-period-value">
+        <span>{formatReportMonth(selectedMonth, locale)}</span>
+        <input className="report-period-picker" type="month" aria-label={t('reportSelectMonth')} value={selectedMonth} onChange={(event) => { if (event.target.value) setSelectedMonth(event.target.value) }} onClick={(event) => openNativePicker(event)} />
+      </label>
+      <button type="button" aria-label={t('reportNextMonth')} onClick={() => setSelectedMonth((current) => shiftReportMonth(current, 1))}><ChevronRight size={18} /></button>
+    </div>}
     {range === 'custom' && <form className="report-date-range" onSubmit={(event) => {
       event.preventDefault()
       if (customRangeValid) {
@@ -164,7 +221,7 @@ export function LiveReports({ api, access, initialDate = null, openDailyReport, 
     <ListFeedback state={{ ...list, items: summary.orders }} empty="noReportOrders" hint="noReportOrdersHint" icon={ChartNoAxesCombined} />
     {!list.loading && !list.error && <>
       <section className="report-hero report-financials" aria-label={t('reportRevenue')}>
-        <div className="report-financial-heading"><p>{t('reportRevenue')}</p><span className="report-window-label">{t(range)} · {rangeLabel}</span></div>
+        <div className="report-financial-heading"><p>{t('reportRevenue')}</p><span className="report-window-label">{t(reportRangeLabels[range])} · {rangeLabel}</span></div>
         <div className="report-amount-list">
           {amountRows.map(({ key, value, percent }, index) => <div className={`report-amount-row ${key === 'reportNetAmount' ? 'is-net' : ''}`} key={key}>
             <span>{t(key)}</span>

@@ -248,6 +248,14 @@ describe('live counter session boundary', () => {
       createdAt: '2026-10-31T10:00:00+08:00',
     }])
     expect(allTradeOrders).toHaveBeenCalledTimes(1)
+    expect(allTradeOrders).toHaveBeenCalledWith(undefined)
+
+    allTradeOrders.mockResolvedValueOnce({ items: [{ ...tradeOrder, items: [item] }], total: 1 })
+    const [withItems] = await loadTradeReportingOrders({ allTradeOrders }, { includeItems: true })
+    expect(withItems?.orderSnapshot).toEqual({
+      items: [{ productName: 'Soup', quantity: 1, unitPrice: 1590, amount: 1590 }],
+    })
+    expect(allTradeOrders).toHaveBeenLastCalledWith({ includeItems: true })
   })
 
   it('looks up the Store order projection by the new Trade order UUID', async () => {
@@ -345,13 +353,13 @@ describe('live counter session boundary', () => {
       .mockResolvedValueOnce({ items: [tradeOrderRow({ tradeOrderUuid: secondOrderUuid })], page: 2, limit: 100, total: 2, hasNext: false })
     const api = new StoreApi(client, id)
 
-    const result = await api.allTradeOrders({ startDate: '2026-12-15', endDate: '2026-12-15' })
+    const result = await api.allTradeOrders({ startDate: '2026-12-15', endDate: '2026-12-15', includeItems: true })
 
     expect(result.items.map((order) => order.tradeOrderUuid)).toEqual([id, secondOrderUuid])
     expect(result.total).toBe(2)
     expect(data.mock.calls.map(([path]) => path)).toEqual([
-      `/api/v1/store/${id}/trade-orders?page=1&limit=100&startDate=2026-12-15&endDate=2026-12-15`,
-      `/api/v1/store/${id}/trade-orders?page=2&limit=100&startDate=2026-12-15&endDate=2026-12-15`,
+      `/api/v1/store/${id}/trade-orders?page=1&limit=100&startDate=2026-12-15&endDate=2026-12-15&includeItems=1`,
+      `/api/v1/store/${id}/trade-orders?page=2&limit=100&startDate=2026-12-15&endDate=2026-12-15&includeItems=1`,
     ])
   })
 

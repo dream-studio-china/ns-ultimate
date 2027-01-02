@@ -190,6 +190,16 @@ final class StoreTradeOrdersApiTest extends KernelTestCase
         self::assertSame(1000, $detail['invoice']['refundedAmount']);
         self::assertSame('2026-03-08T10:00:00+00:00', $detail['invoice']['paidAt']);
 
+        $plainRows = array_column($this->data($this->request('GET', '/trade-orders?limit=100'))['items'], null, 'tradeOrderUuid');
+        self::assertArrayNotHasKey('items', $plainRows[$order->getUuid()]);
+        $withItems = $this->data($this->request('GET', '/trade-orders?limit=100&includeItems=1'));
+        $itemRows = array_column($withItems['items'], null, 'tradeOrderUuid');
+        self::assertCount(1, $itemRows[$order->getUuid()]['items']);
+        self::assertSame('Lunch', $itemRows[$order->getUuid()]['items'][0]['productName']);
+        self::assertArrayNotHasKey('notes', $itemRows[$order->getUuid()]);
+        self::assertArrayNotHasKey('invoice', $itemRows[$order->getUuid()]);
+        self::assertSame(422, $this->request('GET', '/trade-orders?includeItems=maybe')->getStatusCode());
+
         $sourceDetail = $this->data($this->request('GET', '/trade-orders/'.$source->getUuid()));
         self::assertSame($target->getUuid(), $sourceDetail['mergedIntoOrderUuid']);
         $targetDetail = $this->data($this->request('GET', '/trade-orders/'.$target->getUuid()));

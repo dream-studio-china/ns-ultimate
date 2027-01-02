@@ -80,6 +80,7 @@ final class StoreTradeOrders
     public function list(Store $store, InputBag $input): array
     {
         $filters = $this->filters($input, $store);
+        $includeItems = $this->includeItems($input);
         $query = $this->filteredQuery($store, $filters);
         $count = clone $query;
         $total = (int) $count->select('COUNT(o.id)')->resetDQLPart('orderBy')->getQuery()->getSingleScalarResult();
@@ -89,7 +90,7 @@ final class StoreTradeOrders
             ->setMaxResults($filters['limit'])
             ->getQuery()->getResult();
         $context = $this->context($store, $orders);
-        $items = array_map(fn(Order $order): array => $this->row($store, $order, $context[$order->getUuid()], false), $orders);
+        $items = array_map(fn(Order $order): array => $this->row($store, $order, $context[$order->getUuid()], false, $includeItems), $orders);
 
         return [
             'items' => $items,
@@ -176,6 +177,14 @@ final class StoreTradeOrders
             'endExclusive' => $endExclusive,
             'q' => $q,
         ];
+    }
+
+    private function includeItems(InputBag $input): bool
+    {
+        $value = $this->raw($input, 'includeItems');
+        if ($value === null || $value === '' || $value === '0' || $value === 'false') return false;
+        if ($value === '1' || $value === 'true') return true;
+        throw new HttpException(422, 'invalid_query');
     }
 
     /** @param InputBag<string> $input */
@@ -481,7 +490,7 @@ final class StoreTradeOrders
 
     /** @param OrderContext $context
      * @return array<string, mixed> */
-    private function row(Store $store, Order $order, array $context, bool $detail): array
+    private function row(Store $store, Order $order, array $context, bool $detail, bool $includeItems = false): array
     {
         $lifecycle = $context['lifecycle'];
         $storeOrder = $context['storeOrder'];
@@ -525,27 +534,34 @@ final class StoreTradeOrders
             'canCancel' => $context['canCancel'],
             'cancelBlockedReason' => $context['cancelBlockedReason'],
         ];
-        if (!$detail) return $row;
+        $items = null;
+        if ($detail || $includeItems) {
+            $orderItems = $order->getItems()->toArray();
+            usort($orderItems, static fn(OrderItem $left, OrderItem $right): int => ($left->getId() ?? 0) <=> ($right->getId() ?? 0));
+            $items = array_map(static function (OrderItem $item): array {
+                $product = $item->getProductSnapshot();
+                $productName = is_array($product) && is_string($product['name'] ?? null) ? $product['name'] : '';
+                return [
+                    'specificationUuid' => $item->getSpecificationUuid(),
+                    'productName' => $productName,
+                    'specificationName' => $item->getSpecificationTitle() ?? '',
+                    'quantity' => $item->getQuantity(),
+                    'unitPrice' => $item->getUnitPrice(),
+                    'amount' => $item->getPrice(),
+                ];
+            }, $orderItems);
+        }
+        if (!$detail) {
+            if ($items !== null) $row['items'] = $items;
+            return $row;
+        }
 
-        $items = $order->getItems()->toArray();
-        usort($items, static fn(OrderItem $left, OrderItem $right): int => ($left->getId() ?? 0) <=> ($right->getId() ?? 0));
         $restrictedMetadata = [];
         if ($diningModeUuid !== null) $restrictedMetadata['diningModeUuid'] = $diningModeUuid;
         if ($diningModeName !== null) $restrictedMetadata['diningModeName'] = $diningModeName;
         $row['notes'] = $order->getNotes();
         $row['metadata'] = $restrictedMetadata === [] ? null : $restrictedMetadata;
-        $row['items'] = array_map(static function (OrderItem $item): array {
-            $product = $item->getProductSnapshot();
-            $productName = is_array($product) && is_string($product['name'] ?? null) ? $product['name'] : '';
-            return [
-                'specificationUuid' => $item->getSpecificationUuid(),
-                'productName' => $productName,
-                'specificationName' => $item->getSpecificationTitle() ?? '',
-                'quantity' => $item->getQuantity(),
-                'unitPrice' => $item->getUnitPrice(),
-                'amount' => $item->getPrice(),
-            ];
-        }, $items);
+        $row['items'] = $items ?? [];
         $row['invoice'] = $invoice instanceof Invoice ? [
             'uuid' => $invoice->getUuid(),
             'status' => $invoice->getStatus(),

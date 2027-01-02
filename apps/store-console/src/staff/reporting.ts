@@ -1,6 +1,6 @@
 import type { TradeOrderRow } from './adapters/live'
 
-export type ReportRange = 'today' | 'week' | 'month' | 'custom'
+export type ReportRange = 'day' | 'month' | 'custom'
 export type ReportPaymentMethod = 'wechat' | 'alipay' | 'cash' | 'other' | 'unrecorded'
 
 export interface ReportDateTimeRange {
@@ -100,7 +100,7 @@ export interface ReportingCounterSession {
 }
 
 export interface ReportingOrderSource {
-  allTradeOrders(): Promise<{ items: readonly TradeOrderRow[]; total: number }>
+  allTradeOrders(filters?: { includeItems?: boolean }): Promise<{ items: readonly TradeOrderRow[]; total: number }>
 }
 
 export function reportingOrdersFromCounterSessions(tables: readonly ReportingCounterSession[]): ReportingOrder[] {
@@ -170,6 +170,16 @@ export function reportingOrdersFromTradeOrders(rows: readonly TradeOrderRow[]): 
       refundedAmount: row.refundedAmount,
       currency: row.currency,
       createdAt: row.createdAt,
+      ...(row.items ? {
+        orderSnapshot: {
+          items: row.items.map((item) => ({
+            productName: item.productName,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            amount: item.amount,
+          })),
+        },
+      } : {}),
     })
   }
   return [...orders.values()]
@@ -212,8 +222,8 @@ export function mergeReportingOrders(
   return [...orders.values()]
 }
 
-export async function loadTradeReportingOrders(api: ReportingOrderSource): Promise<ReportingOrder[]> {
-  return reportingOrdersFromTradeOrders((await api.allTradeOrders()).items)
+export async function loadTradeReportingOrders(api: ReportingOrderSource, options: { includeItems?: boolean } = {}): Promise<ReportingOrder[]> {
+  return reportingOrdersFromTradeOrders((await api.allTradeOrders(options.includeItems ? { includeItems: true } : undefined)).items)
 }
 
 export interface ReportingWindow {
@@ -480,7 +490,7 @@ export function reportingMonthRange(month: string, reportingDay: number): Report
 
 export function reportWindow(range: ReportRange, reportingDay: number, now: Date, timeZone: string, customRange?: ReportDateTimeRange): ReportingWindow {
   const today = reportDateKey(now, timeZone)
-  if (range === 'custom' && customRange && isValidReportDateTimeRange(customRange)) {
+  if (customRange && isValidReportDateTimeRange(customRange)) {
     return {
       start: customRange.startDate,
       end: customRange.endDate,
@@ -488,22 +498,16 @@ export function reportWindow(range: ReportRange, reportingDay: number, now: Date
       endTime: customRange.endTime,
     }
   }
-  if (range === 'today' || range === 'custom') return reportingDateWindow(today, today)
-  if (range === 'month') return reportingCycle(today, reportingDay)
-  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay()
-  const daysSinceMonday = weekday === 0 ? 6 : weekday - 1
-  const start = addDays(today, -daysSinceMonday)
-  return reportingDateWindow(start, addDays(start, 6))
+  if (range === 'day' || range === 'custom') return reportingDateWindow(today, today)
+  return reportingCycle(today, reportingDay)
 }
 
 export function reportingLoadWindow(reportingDay: number, now: Date, timeZone: string): ReportingWindow {
   const today = reportDateKey(now, timeZone)
-  const week = reportWindow('week', reportingDay, now, timeZone)
   const month = reportWindow('month', reportingDay, now, timeZone)
-  const start = [today, week.start, month.start].sort()[0]!
+  const start = [today, month.start].sort()[0]!
   const end = [
     today,
-    reportingDateOfDateTime(`${week.end}T${week.endTime}`),
     reportingDateOfDateTime(`${month.end}T${month.endTime}`),
   ].sort().at(-1)!
   return reportingDateWindow(start, end)
